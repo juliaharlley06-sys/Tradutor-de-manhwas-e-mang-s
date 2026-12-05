@@ -21,6 +21,28 @@ class Obra(Base):
         passive_deletes=True,
         order_by="Capitulo.numero",
     )
+    termos: Mapped[list["Termo"]] = relationship(
+        back_populates="obra",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="Termo.original",
+    )
+
+
+class Termo(Base):
+    """Entrada do glossário da obra: como traduzir um nome ou termo, sempre do mesmo jeito."""
+
+    __tablename__ = "termos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id", ondelete="CASCADE"), index=True)
+    original: Mapped[str] = mapped_column(String(200))
+    traducao: Mapped[str] = mapped_column(String(200))
+    observacao: Mapped[str] = mapped_column(String(500), default="")
+    # "ia" = sugerido pela IA durante a tradução; "usuaria" = criado ou editado à mão.
+    origem: Mapped[str] = mapped_column(String(10), default="usuaria")
+
+    obra: Mapped[Obra] = relationship(back_populates="termos")
 
 
 class Capitulo(Base):
@@ -83,5 +105,9 @@ class Bloco(Base):
     linhas_json: Mapped[str] = mapped_column(Text, default="[]")
     # True quando a usuária criou ou corrigiu o bloco à mão.
     editado: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Tradução para o português (None = ainda não traduzido).
+    traducao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # True quando a usuária corrigiu a tradução à mão (a IA não sobrescreve).
+    traducao_editada: Mapped[bool] = mapped_column(Boolean, default=False)
 
     pagina: Mapped[Pagina] = relationship(back_populates="blocos")

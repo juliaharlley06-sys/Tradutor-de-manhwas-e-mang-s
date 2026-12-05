@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErroApi, mensagemDeErro } from "../api/cliente";
 import { useAdicionarBloco, useApagarBloco, useCapitulo, useCorrigirBloco, useObra } from "../api/consultas";
 import { leituraEmAndamento, useLeitura, type Leitura } from "../api/leituras";
+import { traducaoEmAndamento, useTraducao, type Traducao } from "../api/traducoes";
 import type { AreaNova, Bloco, CapituloDetalhe, Idioma, Pagina } from "../api/tipos";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
@@ -17,9 +18,11 @@ import {
   IconeLivro,
   IconeLixeira,
   IconeProximo,
+  IconeTraduzir,
   IconeVoltar,
 } from "../components/Icones";
 import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
+import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { Mascote } from "../components/Mascote";
 import { formatarNumero, plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
@@ -37,6 +40,9 @@ export function RevisarTextos() {
   const leitura = useLeitura(id);
   const [busca, setBusca] = useSearchParams();
   const [pedidoLeitura, setPedidoLeitura] = useState<PedidoLeitura | null>(null);
+  const traducao = useTraducao(id);
+  const traduzindo = traducaoEmAndamento(traducao);
+  const [pedidoTraducao, setPedidoTraducao] = useState<PedidoTraducao | null>(null);
 
   const total = dados?.paginas.length ?? 0;
   const pedida = Math.trunc(Number(busca.get("pagina")) || 1);
@@ -59,7 +65,15 @@ export function RevisarTextos() {
 
   return (
     <div className="min-h-dvh bg-leitor text-espresso">
-      <BarraRevisao capitulo={dados} numero={numero} total={total} irPara={irPara} />
+      <BarraRevisao
+        capitulo={dados}
+        numero={numero}
+        total={total}
+        irPara={irPara}
+        lendo={leituraEmAndamento(leitura)}
+        traduzindo={traduzindo}
+        aoTraduzir={(refazer) => dados && setPedidoTraducao({ capituloId: dados.id, numero: dados.numero, refazer })}
+      />
 
       <main>
         {capitulo.isPending && <Carregando texto="Abrindo os textos…" />}
@@ -96,6 +110,7 @@ export function RevisarTextos() {
             irPara={irPara}
             idioma={obra.data?.idioma_original ?? null}
             leitura={leituraEmAndamento(leitura) ? leitura : null}
+            traducao={traduzindo ? traducao : null}
             podeLer={obra.data != null}
             aoLerTexto={() => setPedidoLeitura({ capituloId: dados.id, numero: dados.numero, refazer: false })}
           />
@@ -111,6 +126,15 @@ export function RevisarTextos() {
           oferecerRevisao={false}
         />
       )}
+
+      {dados && (
+        <TraduzirCapitulo
+          pedido={pedidoTraducao}
+          obraId={dados.obra_id}
+          aoFechar={() => setPedidoTraducao(null)}
+          oferecerRevisao={false}
+        />
+      )}
     </div>
   );
 }
@@ -122,11 +146,17 @@ function BarraRevisao({
   numero,
   total,
   irPara,
+  lendo,
+  traduzindo,
+  aoTraduzir,
 }: {
   capitulo?: CapituloDetalhe;
   numero: number;
   total: number;
   irPara: (n: number) => void;
+  lendo: boolean;
+  traduzindo: boolean;
+  aoTraduzir: (refazer: boolean) => void;
 }) {
   return (
     <header className="sticky top-0 z-30 h-barra border-b border-borda/80 bg-leitor/95 backdrop-blur-sm">
@@ -169,6 +199,11 @@ function BarraRevisao({
           </div>
         )}
 
+        {/* Traduzir só depois que algum texto foi lido */}
+        {capitulo && capitulo.total_blocos > 0 && !lendo && (
+          <BotaoTraduzirBarra capitulo={capitulo} traduzindo={traduzindo} aoTraduzir={aoTraduzir} />
+        )}
+
         {capitulo && (
           <Link
             to={`/capitulos/${capitulo.id}`}
@@ -181,6 +216,38 @@ function BarraRevisao({
         )}
       </nav>
     </header>
+  );
+}
+
+/** Botão da barra de cima: "Traduzir", "Traduzir o resto", "Traduzir de novo" ou "Traduzindo…". */
+function BotaoTraduzirBarra({
+  capitulo,
+  traduzindo,
+  aoTraduzir,
+}: {
+  capitulo: CapituloDetalhe;
+  traduzindo: boolean;
+  aoTraduzir: (refazer: boolean) => void;
+}) {
+  const { blocos_traduzidos: traduzidos, total_blocos: totalBlocos } = capitulo;
+  const tudo = traduzidos > 0 && traduzidos >= totalBlocos;
+  const rotulo = traduzindo ? "Traduzindo…" : tudo ? "Traduzir de novo" : traduzidos > 0 ? "Traduzir o resto" : "Traduzir";
+  const destaque = !traduzindo && !tudo; // o próximo passo fica em rosa
+  return (
+    <button
+      type="button"
+      onClick={() => aoTraduzir(tudo && !traduzindo)}
+      title={tudo ? "Traduz de novo o que foi traduzido automaticamente. As traduções corrigidas à mão ficam." : rotulo}
+      className={
+        "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm transition-colors md:px-3.5 " +
+        (destaque
+          ? "border border-peonia-forte/60 bg-peonia font-medium text-espresso hover:bg-peonia-forte"
+          : "text-cacau hover:bg-rosa-bebe hover:text-rosa-escuro")
+      }
+    >
+      <IconeTraduzir tamanho={18} className={traduzindo ? "motion-safe:animate-brilho" : undefined} />
+      <span className="sr-only md:not-sr-only">{rotulo}</span>
+    </button>
   );
 }
 
@@ -209,6 +276,7 @@ function RevisaoDaPagina({
   irPara,
   idioma,
   leitura,
+  traducao,
   podeLer,
   aoLerTexto,
 }: {
@@ -219,6 +287,7 @@ function RevisaoDaPagina({
   irPara: (n: number) => void;
   idioma: Idioma | null;
   leitura: Leitura | null;
+  traducao: Traducao | null;
   podeLer: boolean;
   aoLerTexto: () => void;
 }) {
@@ -230,6 +299,8 @@ function RevisaoDaPagina({
   const [digitarEm, setDigitarEm] = useState<number | null>(null);
   const adicionar = useAdicionarBloco(capitulo.id);
   const blocos = [...pagina.blocos].sort((a, b) => a.ordem - b.ordem);
+  const comTexto = blocos.filter((b) => b.texto_original.trim()).length;
+  const traduzidosNaPagina = blocos.filter((b) => b.traducao).length;
 
   // Teclado: Esc cancela o desenho; ← → trocam de página (fora dos campos de texto).
   useEffect(() => {
@@ -353,7 +424,14 @@ function RevisaoDaPagina({
               <span className="marca-texto">Textos da página</span>
             </h2>
             {pagina.ocr_feito && (
-              <p className="shrink-0 text-sm text-cacau">{plural(blocos.length, "texto", "textos")}</p>
+              <p className="shrink-0 text-right text-sm text-cacau">
+                {plural(blocos.length, "texto", "textos")}
+                {traduzidosNaPagina > 0 && (
+                  <span className="block text-[0.75rem]">
+                    {traduzidosNaPagina >= comTexto ? "todos traduzidos ✦" : `${traduzidosNaPagina} traduzidos`}
+                  </span>
+                )}
+              </p>
             )}
           </div>
 
@@ -368,6 +446,11 @@ function RevisaoDaPagina({
               {leitura && (
                 <div className="mt-4">
                   <LendoAgora leitura={leitura} compacto />
+                </div>
+              )}
+              {traducao && (
+                <div className="mt-4">
+                  <TraduzindoAgora traducao={traducao} />
                 </div>
               )}
 
@@ -431,8 +514,8 @@ function RevisaoDaPagina({
                   <span aria-hidden="true" className="text-rosa-escuro">
                     ♡{" "}
                   </span>
-                  Clique numa caixa da página para achar o texto aqui. As correções são salvas quando você sai do campo.
-                  As setas ← → trocam de página.
+                  Clique numa caixa da página para achar o texto aqui. As correções do original e da tradução são
+                  salvas quando você sai do campo. As setas ← → trocam de página.
                 </p>
               )}
             </>
@@ -527,6 +610,7 @@ function CaixaBloco({
   aoClicar: () => void;
 }) {
   const resumo = bloco.texto_original.trim();
+  const traducao = bloco.traducao?.trim();
   return (
     <button
       type="button"
@@ -535,7 +619,7 @@ function CaixaBloco({
       tabIndex={inativo ? -1 : undefined}
       aria-pressed={selecionado}
       aria-label={`Texto ${bloco.ordem}: ${resumo ? resumo.slice(0, 80) : "sem texto"}`}
-      title={resumo || "Sem texto"}
+      title={(resumo || "Sem texto") + (traducao ? `\n→ ${traducao}` : "")}
       className={
         "absolute rounded-[3px] border-rosa-escuro shadow-caixa transition-[background-color,border-width] duration-150 " +
         "scroll-my-24 focus-visible:outline-offset-1 " +
@@ -684,6 +768,26 @@ function LendoAgora({ leitura, compacto = false }: { leitura: Leitura; compacto?
   );
 }
 
+function TraduzindoAgora({ traducao }: { traducao: Traducao }) {
+  const tarefa = traducao.tarefa;
+  const etapa = tarefa?.etapa || "Começando a traduzir…";
+  const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
+  return (
+    <div className="rounded-2xl border border-lavanda bg-lavanda/45 px-4 py-3">
+      <p role="status" className="flex items-center gap-1.5 text-sm text-espresso">
+        <IconeTraduzir tamanho={16} className="shrink-0 text-rosa-escuro" />
+        {etapa}
+      </p>
+      <div className="mt-2">
+        <BarraProgresso fracao={fracao} rotulo={etapa} />
+      </div>
+      <p className="mt-1.5 text-[0.75rem] text-cacau">
+        As traduções aparecem aqui sozinhas. O que você corrigir à mão fica como está.
+      </p>
+    </div>
+  );
+}
+
 // ---------- Painel: cada texto ----------
 
 function ItemBloco({
@@ -704,20 +808,29 @@ function ItemBloco({
   aoApagado: () => void;
 }) {
   const corrigir = useCorrigirBloco(capituloId);
+  const corrigirTraducao = useCorrigirBloco(capituloId);
   const apagar = useApagarBloco(capituloId);
   const [rascunho, setRascunho] = useState(bloco.texto_original);
   const [focado, setFocado] = useState(false);
+  const [rascunhoTraducao, setRascunhoTraducao] = useState(bloco.traducao ?? "");
+  const [focadoTraducao, setFocadoTraducao] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [salvo, setSalvo] = useState(false);
   const campo = useRef<HTMLTextAreaElement>(null);
   const botaoApagar = useRef<HTMLButtonElement>(null);
   const idCampo = useId();
   const idAviso = useId();
+  const idTraducao = useId();
 
   // Se o texto mudar no servidor (e não estiver sendo editado), mostra o novo.
   useEffect(() => {
     if (!focado) setRascunho(bloco.texto_original);
   }, [bloco.texto_original, focado]);
+
+  // A tradução também chega do servidor (ex.: a IA terminou uma parte).
+  useEffect(() => {
+    if (!focadoTraducao) setRascunhoTraducao(bloco.traducao ?? "");
+  }, [bloco.traducao, focadoTraducao]);
 
   // Área nova que o leitor não conseguiu ler: já deixa o campo pronto para digitar.
   useEffect(() => {
@@ -736,8 +849,19 @@ function ItemBloco({
     corrigir.mutate({ bloco, correcao: { texto_original: rascunho } }, { onSuccess: () => setSalvo(true) });
   }
 
+  function salvarTraducao() {
+    setFocadoTraducao(false);
+    if (rascunhoTraducao.trim() === (bloco.traducao ?? "").trim()) return;
+    corrigirTraducao.mutate(
+      { bloco, correcao: { traducao: rascunhoTraducao } },
+      { onSuccess: () => setSalvo(true) },
+    );
+  }
+
   const duvida = !bloco.editado && bloco.confianca < 0.8;
   const vazio = !rascunho.trim();
+  const semTraducao = bloco.traducao == null;
+  const salvando = corrigir.isPending || corrigirTraducao.isPending;
   const etiqueta = "rounded-full px-2 py-0.5 text-[0.7rem] font-medium text-espresso";
 
   return (
@@ -767,10 +891,10 @@ function ItemBloco({
             confira
           </span>
         )}
-        {bloco.editado && <span className={`${etiqueta} bg-menta`}>✓ corrigido</span>}
+        {bloco.editado && <span className={`${etiqueta} bg-menta`}>✓ original corrigido</span>}
         <span className="flex-1" />
         <span aria-live="polite" className="text-xs text-rosa-escuro">
-          {corrigir.isPending ? <span className="text-cacau">Salvando…</span> : salvo ? "salvo ♡" : ""}
+          {salvando ? <span className="text-cacau">Salvando…</span> : salvo ? "salvo ♡" : ""}
         </span>
         <BotaoIcone
           ref={botaoApagar}
@@ -784,8 +908,8 @@ function ItemBloco({
         </BotaoIcone>
       </div>
 
-      <label htmlFor={idCampo} className="sr-only">
-        Texto {bloco.ordem}
+      <label htmlFor={idCampo} className="mt-1.5 block text-[0.75rem] font-medium text-cacau">
+        Original<span className="sr-only"> do texto {bloco.ordem}</span>
       </label>
       <textarea
         ref={campo}
@@ -802,7 +926,7 @@ function ItemBloco({
           aoSelecionar(false);
         }}
         onBlur={salvar}
-        className={`${classesEntrada} mt-2 min-h-[3.25rem] resize-y [field-sizing:content] px-3 py-2 text-[0.95rem] leading-relaxed`}
+        className={`${classesEntrada} mt-1 min-h-[3.25rem] resize-y [field-sizing:content] px-3 py-2 text-[0.95rem] leading-relaxed`}
       />
 
       {pedirDigitacao && vazio && (
@@ -813,6 +937,42 @@ function ItemBloco({
       {corrigir.isError && (
         <p role="alert" className="mt-1.5 text-[0.8rem] text-rosa-escuro">
           Não salvou: {mensagemDeErro(corrigir.error)}
+        </p>
+      )}
+
+      {/* Tradução: lado a lado com o original, para comparar */}
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        <label htmlFor={idTraducao} className="text-[0.75rem] font-medium text-cacau">
+          Tradução<span className="sr-only"> do texto {bloco.ordem}</span>
+        </label>
+        {bloco.traducao_editada ? (
+          <span className={`${etiqueta} bg-lavanda`} title="Você corrigiu esta tradução. A tradução automática não vai mudar ela.">
+            ✎ corrigida à mão
+          </span>
+        ) : (
+          semTraducao && <span className="text-[0.75rem] text-cacau/80 italic">ainda não traduzido</span>
+        )}
+      </div>
+      <textarea
+        id={idTraducao}
+        lang="pt-BR"
+        value={rascunhoTraducao}
+        rows={2}
+        placeholder={semTraducao ? "Use “Traduzir” lá em cima, ou escreva aqui" : "Sem tradução"}
+        onChange={(e) => setRascunhoTraducao(e.target.value)}
+        onFocus={() => {
+          setFocadoTraducao(true);
+          aoSelecionar(false);
+        }}
+        onBlur={salvarTraducao}
+        className={
+          `${classesEntrada} mt-1 min-h-[3.25rem] resize-y [field-sizing:content] px-3 py-2 text-[0.95rem] leading-relaxed ` +
+          (semTraducao && !rascunhoTraducao ? "border-dashed" : "")
+        }
+      />
+      {corrigirTraducao.isError && (
+        <p role="alert" className="mt-1.5 text-[0.8rem] text-rosa-escuro">
+          A tradução não salvou: {mensagemDeErro(corrigirTraducao.error)}
         </p>
       )}
 

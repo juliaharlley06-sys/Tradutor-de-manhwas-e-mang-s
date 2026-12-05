@@ -5,14 +5,21 @@ import type {
   Bloco,
   CapituloDetalhe,
   CapituloResumo,
-  ObraDetalhe,
+  ConfiguracaoIA,
   CorrecaoBloco,
+  CorrecaoTermo,
   Idioma,
+  Motor,
+  ObraDetalhe,
   ObraResumo,
   PedidoImportacaoUrl,
   PedidoLerTexto,
+  PedidoTraduzir,
+  ResultadoTesteIA,
   Tarefa,
   TarefaCriada,
+  Termo,
+  TermoNovo,
 } from "./tipos";
 
 const MENSAGEM_GENERICA = "Algo deu errado. Tente de novo em instantes.";
@@ -234,6 +241,46 @@ export const corrigirBloco = (blocoId: number, correcao: CorrecaoBloco) =>
 
 export const apagarBloco = (blocoId: number) =>
   requisitar<void>(`/api/blocos/${blocoId}`, { method: "DELETE" });
+
+// ---------- Tradução com IA ----------
+
+/** Diz se há acesso ao Claude. Nunca devolve a chave inteira (só os 4 últimos caracteres). */
+export const buscarConfiguracaoIA = () => requisitar<ConfiguracaoIA>("/api/configuracoes/ia");
+
+/** Guarda a chave de acesso do Claude neste computador. */
+export const salvarChaveIA = (chave: string) =>
+  enviarJson<ConfiguracaoIA>("/api/configuracoes/ia", "PUT", { chave });
+
+export const removerChaveIA = () =>
+  requisitar<ConfiguracaoIA>("/api/configuracoes/ia", { method: "DELETE" });
+
+/** Escolhe o tradutor padrão: o Claude (pago) ou o gratuito do computador. */
+export const escolherMotor = (motor: Motor) =>
+  enviarJson<ConfiguracaoIA>("/api/configuracoes/ia/motor", "PUT", { motor });
+
+/** Confere se o Claude aceita a chave (não gasta créditos). */
+export const testarConexaoIA = () =>
+  requisitar<ResultadoTesteIA>("/api/configuracoes/ia/testar", { method: "POST" });
+
+/**
+ * Começa a traduzir o capítulo. Responde na hora com o id da tarefa (acompanhe com acompanharTarefa).
+ * 422 = falta a chave do Claude (só com o motor "claude"); 409 = o capítulo já está sendo traduzido.
+ */
+export const traduzirCapitulo = (capituloId: number, pedido: PedidoTraduzir) =>
+  enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/traduzir`, "POST", pedido);
+
+// ---------- Glossário da obra ----------
+
+export const listarGlossario = (obraId: number) => requisitar<Termo[]>(`/api/obras/${obraId}/glossario`);
+
+export const criarTermo = (obraId: number, termo: TermoNovo) =>
+  enviarJson<Termo>(`/api/obras/${obraId}/glossario`, "POST", termo);
+
+export const corrigirTermo = (termoId: number, correcao: CorrecaoTermo) =>
+  enviarJson<Termo>(`/api/termos/${termoId}`, "PATCH", correcao);
+
+export const apagarTermo = (termoId: number) =>
+  requisitar<void>(`/api/termos/${termoId}`, { method: "DELETE" });
 
 // ---------- Mensagens ----------
 

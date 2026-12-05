@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { NavLink, Link } from "react-router-dom";
+import { IconeEngrenagem } from "./Icones";
 
 /** Moldura das telas da biblioteca: cabeçalho discreto + conteúdo. */
 export function Layout({ children, poa = false }: { children: ReactNode; poa?: boolean }) {
@@ -27,6 +28,20 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
               ˚₊‧
             </span>
           </Link>
+          <nav aria-label="Menu" className="ml-auto pl-3">
+            <NavLink
+              to="/configuracoes"
+              title="Configurações"
+              className={({ isActive }) =>
+                "inline-flex h-10 items-center gap-2 rounded-full px-2.5 text-sm text-cacau transition-colors " +
+                "hover:bg-rosa-bebe hover:text-rosa-escuro sm:px-3.5 " +
+                (isActive ? "bg-rosa-bebe text-espresso" : "")
+              }
+            >
+              <IconeEngrenagem tamanho={19} />
+              <span className="sr-only sm:not-sr-only">Configurações</span>
+            </NavLink>
+          </nav>
         </div>
       </header>
       <main id="conteudo" className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8 sm:py-10">

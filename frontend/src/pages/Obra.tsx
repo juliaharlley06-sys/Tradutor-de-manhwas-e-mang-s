@@ -4,6 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi } from "../api/cliente";
 import { chaves, useApagarCapitulo, useApagarObra, useObra, useRenomearObra } from "../api/consultas";
 import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
+import {
+  erroDaTraducao,
+  traducaoEmAndamento,
+  traducaoTerminou,
+  useTraducoes,
+  type Traducao,
+} from "../api/traducoes";
 import type { CapituloResumo } from "../api/tipos";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
@@ -14,16 +21,19 @@ import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados"
 import {
   IconeBalao,
   IconeFechar,
+  IconeGlossario,
   IconeLapis,
   IconeLixeira,
   IconeMais,
   IconeRecomecar,
+  IconeTraduzir,
   IconeVoltar,
 } from "../components/Icones";
 import { ConviteIdioma, SeletorIdioma } from "../components/Idioma";
 import { ImportarCapitulo } from "../components/ImportarCapitulo";
 import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
 import { Layout, TituloSecao } from "../components/Layout";
+import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { formatarNumero, plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
@@ -44,6 +54,8 @@ export function Obra() {
   const [importadoId, setImportadoId] = useState<number | null>(null);
   const [pedidoLeitura, setPedidoLeitura] = useState<PedidoLeitura | null>(null);
   const leituras = useLeituras();
+  const [pedidoTraducao, setPedidoTraducao] = useState<PedidoTraducao | null>(null);
+  const traducoes = useTraducoes();
   useTituloDaAba(obra.data?.titulo);
 
   const atualizar = () => {
@@ -131,6 +143,10 @@ export function Obra() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link to={`/obras/${id}/glossario`} className={classesBotao("secundario")}>
+            <IconeGlossario tamanho={18} />
+            Glossário
+          </Link>
           <Botao variante="primario" onClick={() => setImportando(true)}>
             <IconeMais tamanho={18} />
             Importar capítulo
@@ -193,8 +209,12 @@ export function Obra() {
                 capitulo={capitulo}
                 destacado={capitulo.id === importadoId}
                 leitura={leituras[capitulo.id]}
+                traducao={traducoes[capitulo.id]}
                 aoLerTexto={(refazer) =>
                   setPedidoLeitura({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
+                }
+                aoTraduzir={(refazer) =>
+                  setPedidoTraducao({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
                 }
                 aoApagar={() => {
                   apagarCapitulo.reset();
@@ -241,6 +261,8 @@ export function Obra() {
         idiomaObra={dados.idioma_original}
         aoFechar={() => setPedidoLeitura(null)}
       />
+
+      <TraduzirCapitulo pedido={pedidoTraducao} obraId={id} aoFechar={() => setPedidoTraducao(null)} />
 
       <DialogoTitulo
         aberto={renomeando}
@@ -310,13 +332,17 @@ function LinhaCapitulo({
   capitulo,
   destacado,
   leitura,
+  traducao,
   aoLerTexto,
+  aoTraduzir,
   aoApagar,
 }: {
   capitulo: CapituloResumo;
   destacado: boolean;
   leitura: Leitura | undefined;
+  traducao: Traducao | undefined;
   aoLerTexto: (refazer: boolean) => void;
+  aoTraduzir: (refazer: boolean) => void;
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
@@ -327,6 +353,10 @@ function LinhaCapitulo({
   const completo = temPaginas && capitulo.paginas_lidas >= capitulo.total_paginas;
   const parcial = capitulo.paginas_lidas > 0 && !completo;
   const linkRevisar = `/capitulos/${capitulo.id}/textos`;
+  const traduzindo = traducaoEmAndamento(traducao);
+  const erroTraducao = traducao && traducaoTerminou(traducao) ? erroDaTraducao(traducao) : null;
+  // Traduzir só faz sentido depois que algum texto foi lido.
+  const podeTraduzir = capitulo.total_blocos > 0 && !lendo;
 
   return (
     <li
@@ -352,8 +382,15 @@ function LinhaCapitulo({
           </p>
           <p className="mt-0.5 text-sm text-cacau">{plural(capitulo.total_paginas, "página", "páginas")}</p>
           {temPaginas && (
-            <div id={idStatus} className="mt-1.5">
+            <div id={idStatus} className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <StatusTexto capitulo={capitulo} leitura={lendo ? leitura : undefined} erro={erroLeitura} />
+              {podeTraduzir && (
+                <StatusTraducao
+                  capitulo={capitulo}
+                  traducao={traduzindo ? traducao : undefined}
+                  erro={erroTraducao}
+                />
+              )}
             </div>
           )}
         </div>
@@ -365,8 +402,8 @@ function LinhaCapitulo({
         </span>
       </Link>
 
-      {/* Ações do texto (OCR) + apagar */}
-      <div className="flex items-center justify-end gap-1.5 sm:justify-start">
+      {/* Ações do texto (OCR), da tradução + apagar */}
+      <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:justify-start">
         {temPaginas &&
           (lendo ? (
             <Botao variante="fantasma" tamanho="sm" onClick={() => aoLerTexto(false)}>
@@ -378,6 +415,9 @@ function LinhaCapitulo({
                 <IconeBalao tamanho={17} />
                 Revisar textos
               </Link>
+              {podeTraduzir && (
+                <BotaoTraduzir capitulo={capitulo} traduzindo={traduzindo} aoTraduzir={aoTraduzir} />
+              )}
               <BotaoIcone
                 aria-label={`Ler o texto do capítulo ${numero} de novo`}
                 title="Ler de novo"
@@ -398,6 +438,9 @@ function LinhaCapitulo({
                 <IconeBalao tamanho={17} />
                 {erroLeitura ? "Tentar de novo" : parcial ? "Ler o resto" : "Ler texto"}
               </Botao>
+              {podeTraduzir && (
+                <BotaoTraduzir capitulo={capitulo} traduzindo={traduzindo} aoTraduzir={aoTraduzir} />
+              )}
             </>
           ))}
         <BotaoIcone aria-label={`Apagar capítulo ${numero}`} title="Apagar capítulo" onClick={aoApagar}>
@@ -405,6 +448,117 @@ function LinhaCapitulo({
         </BotaoIcone>
       </div>
     </li>
+  );
+}
+
+/**
+ * Botão da tradução (Claude ou tradutor do computador): "Traduzir", "Traduzir o resto" ou, quando já está tudo
+ * traduzido, "Traduzir de novo" (as correções feitas à mão ficam).
+ */
+function BotaoTraduzir({
+  capitulo,
+  traduzindo,
+  aoTraduzir,
+}: {
+  capitulo: CapituloResumo;
+  traduzindo: boolean;
+  aoTraduzir: (refazer: boolean) => void;
+}) {
+  const numero = formatarNumero(capitulo.numero);
+  const { blocos_traduzidos: traduzidos, total_blocos: total } = capitulo;
+
+  if (traduzindo) {
+    return (
+      <Botao
+        variante="fantasma"
+        tamanho="sm"
+        onClick={() => aoTraduzir(false)}
+        aria-label={`Ver o andamento da tradução do capítulo ${numero}`}
+      >
+        <IconeTraduzir tamanho={17} />
+        Traduzindo…
+      </Botao>
+    );
+  }
+  if (traduzidos > 0 && traduzidos >= total) {
+    return (
+      <Botao
+        variante="fantasma"
+        tamanho="sm"
+        onClick={() => aoTraduzir(true)}
+        aria-label={`Traduzir o capítulo ${numero} de novo`}
+        title="Traduz de novo o que foi traduzido automaticamente. As traduções corrigidas à mão ficam."
+      >
+        <IconeTraduzir tamanho={17} />
+        Traduzir de novo
+      </Botao>
+    );
+  }
+  return (
+    <Botao
+      variante="secundario"
+      tamanho="sm"
+      onClick={() => aoTraduzir(false)}
+      aria-label={`${traduzidos > 0 ? "Traduzir o resto do" : "Traduzir o"} capítulo ${numero}`}
+    >
+      <IconeTraduzir tamanho={17} />
+      {traduzidos > 0 ? "Traduzir o resto" : "Traduzir"}
+    </Botao>
+  );
+}
+
+/** Etiqueta com o estado da tradução: não traduzido, em parte, traduzido ou traduzindo agora. */
+function StatusTraducao({
+  capitulo,
+  traducao,
+  erro,
+}: {
+  capitulo: CapituloResumo;
+  traducao?: Traducao;
+  erro: string | null;
+}) {
+  const etiqueta = "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium";
+
+  if (traducao) {
+    const tarefa = traducao.tarefa;
+    const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
+    const texto = tarefa?.total ? `Traduzindo… ${tarefa.feito} de ${tarefa.total}` : "Traduzindo…";
+    return (
+      <span className="flex items-center gap-2">
+        <span className={`${etiqueta} bg-lavanda text-espresso`}>{texto}</span>
+        <span className="w-20 sm:w-28">
+          <BarraProgresso fracao={fracao} rotulo={texto} />
+        </span>
+      </span>
+    );
+  }
+  if (erro) {
+    return (
+      <span className={`${etiqueta} bg-pessego text-espresso`} title={erro}>
+        <span aria-hidden="true" className="font-bold text-rosa-escuro">
+          !
+        </span>
+        A tradução parou
+      </span>
+    );
+  }
+
+  const { blocos_traduzidos: traduzidos, total_blocos: total } = capitulo;
+  if (traduzidos === 0) {
+    return <span className={`${etiqueta} border border-borda bg-creme text-cacau`}>Ainda não traduzido</span>;
+  }
+  if (traduzidos < total) {
+    return (
+      <span className={`${etiqueta} bg-baunilha text-espresso`}>
+        {traduzidos} de {total} textos traduzidos
+      </span>
+    );
+  }
+  return (
+    <span className={`${etiqueta} bg-lavanda text-espresso`}>
+      <span aria-hidden="true">✦</span>
+      Traduzido
+    </span>
   );
 }
 

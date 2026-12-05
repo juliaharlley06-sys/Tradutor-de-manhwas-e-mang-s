@@ -5,20 +5,42 @@ import {
   apagarBloco,
   apagarCapitulo,
   apagarObra,
+  apagarTermo,
   buscarCapitulo,
+  buscarConfiguracaoIA,
   buscarObra,
   corrigirBloco,
+  corrigirTermo,
   criarObra,
+  criarTermo,
   definirIdiomaObra,
+  escolherMotor,
+  listarGlossario,
   listarObras,
+  removerChaveIA,
   renomearObra,
+  salvarChaveIA,
+  testarConexaoIA,
 } from "./cliente";
-import type { AreaNova, Bloco, CapituloDetalhe, CorrecaoBloco, Idioma, ObraDetalhe } from "./tipos";
+import type {
+  AreaNova,
+  Bloco,
+  CapituloDetalhe,
+  ConfiguracaoIA,
+  CorrecaoBloco,
+  CorrecaoTermo,
+  Idioma,
+  ObraDetalhe,
+  Termo,
+  TermoNovo,
+} from "./tipos";
 
 export const chaves = {
   obras: ["obras"] as const,
   obra: (id: number) => ["obra", id] as const,
   capitulo: (id: number) => ["capitulo", id] as const,
+  configuracaoIA: ["configuracao-ia"] as const,
+  glossario: (obraId: number) => ["glossario", obraId] as const,
 };
 
 export function useObras() {
@@ -122,9 +144,11 @@ export function useCorrigirBloco(capituloId: number) {
   const cliente = useQueryClient();
   return useMutation({
     mutationFn: ({ bloco, correcao }: { bloco: Bloco; correcao: CorrecaoBloco }) => corrigirBloco(bloco.id, correcao),
-    onSuccess: (novo) => mudarBlocos(cliente, capituloId, novo.pagina_id, (blocos) =>
-      blocos.map((b) => (b.id === novo.id ? novo : b)),
-    ),
+    onSuccess: (novo, { bloco }) => {
+      mudarBlocos(cliente, capituloId, novo.pagina_id, (blocos) => blocos.map((b) => (b.id === novo.id ? novo : b)));
+      // Um texto passou a ter (ou deixou de ter) tradução: atualiza as contagens "X de Y traduzidos".
+      if (Boolean(bloco.traducao) !== Boolean(novo.traducao)) recarregarDepoisDeMudar(cliente, capituloId);
+    },
   });
 }
 
@@ -146,6 +170,76 @@ export function useAdicionarBloco(capituloId: number) {
     onSuccess: (novo) => {
       mudarBlocos(cliente, capituloId, novo.pagina_id, (blocos) => [...blocos, novo]);
       recarregarDepoisDeMudar(cliente, capituloId);
+    },
+  });
+}
+
+// ---------- Configuração do acesso ao Claude ----------
+
+export function useConfiguracaoIA() {
+  return useQuery({ queryKey: chaves.configuracaoIA, queryFn: buscarConfiguracaoIA });
+}
+
+/** Salvar e remover a chave devolvem a situação nova: ela vai direto para a memória. */
+function useMudarConfiguracaoIA<T>(mudar: (dados: T) => Promise<ConfiguracaoIA>) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: mudar,
+    onSuccess: (configuracao) => cliente.setQueryData(chaves.configuracaoIA, configuracao),
+  });
+}
+
+export const useSalvarChaveIA = () => useMudarConfiguracaoIA(salvarChaveIA);
+
+export const useRemoverChaveIA = () => useMudarConfiguracaoIA((_: void) => removerChaveIA());
+
+export const useEscolherMotor = () => useMudarConfiguracaoIA(escolherMotor);
+
+export function useTestarConexaoIA() {
+  return useMutation({ mutationFn: testarConexaoIA });
+}
+
+// ---------- Glossário da obra ----------
+
+export function useGlossario(obraId: number) {
+  return useQuery({ queryKey: chaves.glossario(obraId), queryFn: () => listarGlossario(obraId) });
+}
+
+/** Mantém a lista em ordem alfabética, como o servidor devolve. */
+const emOrdem = (termos: Termo[]) =>
+  [...termos].sort((a, b) => a.original.localeCompare(b.original, "pt-BR", { sensitivity: "base" }));
+
+export function useCriarTermo(obraId: number) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: (termo: TermoNovo) => criarTermo(obraId, termo),
+    onSuccess: (novo) => {
+      cliente.setQueryData<Termo[]>(chaves.glossario(obraId), (termos) => (termos ? emOrdem([...termos, novo]) : termos));
+      cliente.invalidateQueries({ queryKey: chaves.glossario(obraId) });
+    },
+  });
+}
+
+export function useCorrigirTermo(obraId: number) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: ({ termo, correcao }: { termo: Termo; correcao: CorrecaoTermo }) => corrigirTermo(termo.id, correcao),
+    onSuccess: (novo) => {
+      cliente.setQueryData<Termo[]>(chaves.glossario(obraId), (termos) =>
+        termos ? emOrdem(termos.map((t) => (t.id === novo.id ? novo : t))) : termos,
+      );
+    },
+  });
+}
+
+export function useApagarTermo(obraId: number) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: (termo: Termo) => apagarTermo(termo.id),
+    onSuccess: (_resultado, termo) => {
+      cliente.setQueryData<Termo[]>(chaves.glossario(obraId), (termos) =>
+        termos ? termos.filter((t) => t.id !== termo.id) : termos,
+      );
     },
   });
 }

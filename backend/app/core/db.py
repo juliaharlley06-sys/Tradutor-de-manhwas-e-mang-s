@@ -28,6 +28,7 @@ def migrar() -> None:
     colunas_novas = {
         "obras": {"idioma_original": "VARCHAR(5)"},
         "paginas": {"ocr_feito_em": "DATETIME"},
+        "blocos": {"traducao": "TEXT", "traducao_editada": "BOOLEAN NOT NULL DEFAULT 0"},
     }
     with engine.begin() as conexao:
         for tabela, colunas in colunas_novas.items():

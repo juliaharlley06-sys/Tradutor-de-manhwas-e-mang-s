@@ -54,6 +54,8 @@ def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
         confianca=bloco.confianca,
         vertical=bloco.vertical,
         editado=bloco.editado,
+        traducao=bloco.traducao,
+        traducao_editada=bloco.traducao_editada,
     )
 
 
@@ -65,6 +67,7 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         total_paginas=len(capitulo.paginas),
         paginas_lidas=sum(1 for p in capitulo.paginas if p.ocr_feito_em is not None),
         total_blocos=sum(len(p.blocos) for p in capitulo.paginas),
+        blocos_traduzidos=sum(1 for p in capitulo.paginas for b in p.blocos if b.traducao),
         capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
         criado_em=capitulo.criado_em,
     )

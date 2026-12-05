@@ -38,6 +38,7 @@ class CapituloResumo(BaseModel):
     total_paginas: int
     paginas_lidas: int  # páginas cujo texto já foi lido pelo OCR
     total_blocos: int  # quantidade de textos encontrados no capítulo
+    blocos_traduzidos: int  # quantos desses textos já têm tradução
     capa_url: str | None
     criado_em: datetime
 
@@ -58,10 +59,13 @@ class BlocoOut(BaseModel):
     confianca: float  # 0 a 1; abaixo de ~0.8 vale conferir
     vertical: bool
     editado: bool
+    traducao: str | None  # None = ainda não traduzido
+    traducao_editada: bool  # corrigida à mão (a IA não sobrescreve)
 
 
 class BlocoAtualizar(BaseModel):
     texto_original: str | None = Field(default=None, max_length=5000)
+    traducao: str | None = Field(default=None, max_length=5000)
     x: int | None = Field(default=None, ge=0)
     y: int | None = Field(default=None, ge=0)
     largura: int | None = Field(default=None, gt=0)
@@ -119,3 +123,57 @@ class TarefaOut(BaseModel):
     capitulo_id: int | None
     erro: str | None
     aviso: str | None  # ex.: algumas imagens não puderam ser baixadas
+
+
+class TermoCriar(BaseModel):
+    original: str = Field(min_length=1, max_length=200)
+    traducao: str = Field(min_length=1, max_length=200)
+    observacao: str = Field(default="", max_length=500)
+
+
+class TermoAtualizar(BaseModel):
+    original: str | None = Field(default=None, min_length=1, max_length=200)
+    traducao: str | None = Field(default=None, min_length=1, max_length=200)
+    observacao: str | None = Field(default=None, max_length=500)
+
+
+class TermoOut(BaseModel):
+    id: int
+    original: str
+    traducao: str
+    observacao: str
+    origem: str  # "ia" (sugerido pela IA) ou "usuaria"
+
+
+# "claude" = Claude, pela internet (melhor qualidade, pago); "local" = tradutor gratuito no computador.
+Motor = Literal["claude", "local"]
+
+
+class Traduzir(BaseModel):
+    # True = traduz de novo textos já traduzidos pela IA (os corrigidos à mão são mantidos).
+    refazer: bool = False
+    # Tradutor desta vez; vazio = o escolhido nas Configurações.
+    motor: Motor | None = None
+
+
+class ConfiguracaoIA(BaseModel):
+    configurada: bool  # há alguma forma de acesso disponível
+    origem: str | None  # "app" (chave salva no app), "computador" (variável/login do computador) ou None
+    final_da_chave: str | None  # últimos caracteres da chave salva, para conferência
+    modelo: str
+    motor: Motor  # tradutor usado por padrão
+    local_baixado: bool  # o tradutor gratuito já foi baixado?
+    tamanho_local: str  # tamanho do download do tradutor gratuito, ex.: "1,4 GB"
+
+
+class EscolherMotor(BaseModel):
+    motor: Motor
+
+
+class SalvarChave(BaseModel):
+    chave: str = Field(min_length=20, max_length=300)
+
+
+class ResultadoTeste(BaseModel):
+    ok: bool
+    mensagem: str

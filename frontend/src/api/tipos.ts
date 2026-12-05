@@ -22,6 +22,8 @@ export interface CapituloResumo {
   paginas_lidas: number;
   /** Quantos textos (balões) foram encontrados no capítulo. */
   total_blocos: number;
+  /** Quantos desses textos já têm tradução. */
+  blocos_traduzidos: number;
   capa_url: string | null;
   criado_em: string;
 }
@@ -49,6 +51,10 @@ export interface Bloco {
   vertical: boolean;
   /** true quando a usuária corrigiu ou desenhou a área. */
   editado: boolean;
+  /** null = ainda não traduzido. */
+  traducao: string | null;
+  /** true quando a usuária corrigiu a tradução à mão (a IA nunca sobrescreve). */
+  traducao_editada: boolean;
 }
 
 export interface Pagina {
@@ -96,6 +102,8 @@ export interface AreaNova {
 /** Correção de um bloco: só o que for enviado muda. */
 export interface CorrecaoBloco {
   texto_original?: string;
+  /** Tradução corrigida à mão (marca `traducao_editada`). */
+  traducao?: string;
   x?: number;
   y?: number;
   largura?: number;
@@ -128,3 +136,67 @@ export interface ArquivoParaEnviar {
   arquivo: File;
   caminho: string;
 }
+
+// ---------- Tradução com IA ----------
+
+/**
+ * Quem traduz: "claude" (pago, melhor qualidade, precisa da chave) ou
+ * "local" (tradutor gratuito que roda no computador, sem internet depois do primeiro download).
+ */
+export type Motor = "claude" | "local";
+
+/** De onde vem o acesso ao Claude: chave salva no app ou credencial do computador. */
+export type OrigemChave = "app" | "computador";
+
+/** Situação do acesso ao Claude (GET /api/configuracoes/ia). Nunca traz a chave inteira. */
+export interface ConfiguracaoIA {
+  configurada: boolean;
+  origem: OrigemChave | null;
+  /** Os 4 últimos caracteres da chave salva no app, para conferir. */
+  final_da_chave: string | null;
+  /** Modelo usado nas traduções, ex.: "claude-opus-5-5". */
+  modelo: string;
+  /** Tradutor padrão. Sem escolha salva: o Claude se houver chave, senão o do computador. */
+  motor: Motor;
+  /** O tradutor gratuito já foi baixado? */
+  local_baixado: boolean;
+  /** Tamanho do download do tradutor gratuito, ex.: "1,4 GB". */
+  tamanho_local: string;
+}
+
+/** Resultado de "Testar conexão" (não gasta créditos). */
+export interface ResultadoTesteIA {
+  ok: boolean;
+  mensagem: string;
+}
+
+/** Pedido para traduzir um capítulo (POST /api/capitulos/{id}/traduzir). */
+export interface PedidoTraduzir {
+  /** true = traduz de novo o que já foi traduzido automaticamente (as correções feitas à mão ficam). */
+  refazer?: boolean;
+  /** Tradutor desta vez; vazio = o padrão das Configurações. */
+  motor?: Motor;
+}
+
+// ---------- Glossário da obra ----------
+
+/** "ia" = sugerido pela IA (vale revisar); "usuaria" = escrito ou revisado à mão. */
+export type OrigemTermo = "ia" | "usuaria";
+
+export interface Termo {
+  id: number;
+  original: string;
+  traducao: string;
+  /** Texto livre, pode ser vazio. */
+  observacao: string;
+  origem: OrigemTermo;
+}
+
+export interface TermoNovo {
+  original: string;
+  traducao: string;
+  observacao?: string;
+}
+
+/** Correção de um termo: só o que for enviado muda (e ele passa a ser "usuaria"). */
+export type CorrecaoTermo = Partial<TermoNovo>;

@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
+import type { InputHTMLAttributes, ReactNode, Ref, TextareaHTMLAttributes } from "react";
 
 export const classesEntrada =
   "w-full rounded-2xl border border-borda bg-white px-4 py-2.5 text-espresso placeholder:text-cacau/60 " +
@@ -39,7 +39,8 @@ function Envoltorio({ id, rotulo, opcional, ajuda, erro, children }: PropsRotulo
   );
 }
 
-type PropsCampo = Omit<PropsRotulo, "children"> & InputHTMLAttributes<HTMLInputElement>;
+type PropsCampo = Omit<PropsRotulo, "children"> &
+  InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> };
 
 export function CampoTexto({ id, rotulo, opcional, ajuda, erro, className = "", ...resto }: PropsCampo) {
   return (

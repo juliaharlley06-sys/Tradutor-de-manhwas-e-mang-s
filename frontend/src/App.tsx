@@ -4,6 +4,8 @@ import { classesBotao } from "./components/Botao";
 import { EstadoComMascote } from "./components/Estados";
 import { Layout } from "./components/Layout";
 import { Biblioteca } from "./pages/Biblioteca";
+import { Configuracoes } from "./pages/Configuracoes";
+import { Glossario } from "./pages/Glossario";
 import { Leitor } from "./pages/Leitor";
 import { Obra } from "./pages/Obra";
 import { RevisarTextos } from "./pages/RevisarTextos";
@@ -19,6 +21,8 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Biblioteca />} />
       <Route path="/obras/:id" element={<Obra />} />
+      <Route path="/obras/:id/glossario" element={<Glossario />} />
+      <Route path="/configuracoes" element={<Configuracoes />} />
       <Route path="/capitulos/:id" element={<Leitor />} />
       <Route path="/capitulos/:id/textos" element={<RevisarTextos />} />
       <Route path="*" element={<PaginaNaoEncontrada />} />

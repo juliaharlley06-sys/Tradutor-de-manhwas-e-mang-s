@@ -93,7 +93,7 @@ def _carregar_bloco(db: Session, bloco_id: int) -> Bloco:
 
 @router.patch("/blocos/{bloco_id}", response_model=schemas.BlocoOut)
 def corrigir_bloco(bloco_id: int, dados: schemas.BlocoAtualizar, db: Session = Depends(get_db)):
-    """Corrige o texto lido e/ou ajusta o retângulo do bloco."""
+    """Corrige o texto lido, a tradução e/ou ajusta o retângulo do bloco."""
     bloco = _carregar_bloco(db, bloco_id)
     pagina = bloco.pagina
     for campo in ("texto_original", "x", "y", "largura", "altura"):
@@ -102,7 +102,11 @@ def corrigir_bloco(bloco_id: int, dados: schemas.BlocoAtualizar, db: Session = D
             setattr(bloco, campo, valor.strip() if isinstance(valor, str) else valor)
     if bloco.x + bloco.largura > pagina.largura or bloco.y + bloco.altura > pagina.altura:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A área passa da borda da página.")
-    bloco.editado = True
+    if dados.traducao is not None:
+        bloco.traducao = dados.traducao.strip()
+        bloco.traducao_editada = True
+    if any(getattr(dados, c) is not None for c in ("texto_original", "x", "y", "largura", "altura")):
+        bloco.editado = True
     if any(getattr(dados, c) is not None for c in ("x", "y", "largura", "altura")):
         renumerar_blocos(db, pagina.id, pagina.capitulo.obra.idioma_original)
     db.commit()
