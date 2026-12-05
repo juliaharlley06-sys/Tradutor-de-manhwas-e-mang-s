@@ -1,0 +1,221 @@
+// Cliente da API do backend (rotas em /api, encaminhadas pelo Vite).
+import type {
+  ArquivoParaEnviar,
+  CapituloDetalhe,
+  CapituloResumo,
+  ObraDetalhe,
+  ObraResumo,
+  PedidoImportacaoUrl,
+  Tarefa,
+  TarefaCriada,
+} from "./tipos";
+
+const MENSAGEM_GENERICA = "Algo deu errado. Tente de novo em instantes.";
+
+/** Erro vindo da API, já com uma mensagem amigável em português. */
+export class ErroApi extends Error {
+  readonly status: number;
+  /** true quando o app (backend) parece estar desligado. */
+  readonly desconectado: boolean;
+
+  constructor(mensagem: string, status: number, desconectado = false) {
+    super(mensagem);
+    this.name = "ErroApi";
+    this.status = status;
+    this.desconectado = desconectado;
+  }
+}
+
+function extrairDetalhe(corpo: unknown): string | null {
+  if (corpo && typeof corpo === "object" && "detail" in corpo) {
+    const detalhe = (corpo as { detail: unknown }).detail;
+    // Erros de validação do FastAPI vêm como lista: mostramos uma mensagem genérica.
+    if (typeof detalhe === "string" && detalhe.trim()) return detalhe;
+    return "Alguma informação não está certa. Confira os campos e tente de novo.";
+  }
+  return null;
+}
+
+/** Monta o ErroApi a partir do status e do texto da resposta. */
+function erroDaResposta(status: number, texto: string): ErroApi {
+  let corpo: unknown = null;
+  try {
+    corpo = texto ? JSON.parse(texto) : null;
+  } catch {
+    corpo = null;
+  }
+  const detalhe = extrairDetalhe(corpo);
+  if (detalhe) return new ErroApi(detalhe, status);
+  // Sem "detail" e com erro de servidor: quase sempre o backend está desligado
+  // (o Vite responde no lugar dele).
+  if (status >= 500) return new ErroApi(MENSAGEM_GENERICA, status, true);
+  if (status === 404) return new ErroApi("Não encontrei o que você procurava.", status);
+  return new ErroApi(MENSAGEM_GENERICA, status);
+}
+
+async function requisitar<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
+  let resposta: Response;
+  try {
+    resposta = await fetch(caminho, {
+      ...opcoes,
+      headers: { Accept: "application/json", ...opcoes.headers },
+    });
+  } catch {
+    throw new ErroApi(MENSAGEM_GENERICA, 0, true);
+  }
+
+  if (!resposta.ok) {
+    throw erroDaResposta(resposta.status, await resposta.text().catch(() => ""));
+  }
+  if (resposta.status === 204) return undefined as T;
+  return (await resposta.json()) as T;
+}
+
+function enviarJson<T>(caminho: string, metodo: string, dados: unknown): Promise<T> {
+  return requisitar<T>(caminho, {
+    method: metodo,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(dados),
+  });
+}
+
+// ---------- Obras ----------
+
+export const listarObras = () => requisitar<ObraResumo[]>("/api/obras");
+
+export const buscarObra = (id: number) => requisitar<ObraDetalhe>(`/api/obras/${id}`);
+
+export const criarObra = (titulo: string) =>
+  enviarJson<ObraResumo>("/api/obras", "POST", { titulo });
+
+export const renomearObra = (id: number, titulo: string) =>
+  enviarJson<ObraResumo>(`/api/obras/${id}`, "PATCH", { titulo });
+
+export const apagarObra = (id: number) =>
+  requisitar<void>(`/api/obras/${id}`, { method: "DELETE" });
+
+// ---------- Capítulos ----------
+
+export const buscarCapitulo = (id: number) =>
+  requisitar<CapituloDetalhe>(`/api/capitulos/${id}`);
+
+export const apagarCapitulo = (id: number) =>
+  requisitar<void>(`/api/capitulos/${id}`, { method: "DELETE" });
+
+export interface OpcoesImportacao {
+  arquivos: ArquivoParaEnviar[];
+  numero?: number;
+  titulo?: string;
+  /** Chamado durante o envio, com um valor de 0 a 1. */
+  aoProgredir?: (fracao: number) => void;
+  /** Chamado quando o envio termina e o servidor começa a organizar as páginas. */
+  aoEnviar?: () => void;
+  sinal?: AbortSignal;
+}
+
+/**
+ * Importa um capítulo. Usa XMLHttpRequest (e não fetch) porque só ele
+ * informa o progresso do envio dos arquivos.
+ */
+export function importarCapitulo(
+  obraId: number,
+  { arquivos, numero, titulo, aoProgredir, aoEnviar, sinal }: OpcoesImportacao,
+): Promise<CapituloResumo> {
+  const formulario = new FormData();
+  for (const { arquivo, caminho } of arquivos) {
+    formulario.append("arquivos", arquivo, caminho);
+  }
+  if (numero !== undefined) formulario.append("numero", String(numero));
+  if (titulo) formulario.append("titulo", titulo);
+
+  return new Promise((resolver, rejeitar) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/obras/${obraId}/capitulos`);
+    xhr.setRequestHeader("Accept", "application/json");
+
+    xhr.upload.onprogress = (evento) => {
+      if (evento.lengthComputable) aoProgredir?.(evento.loaded / evento.total);
+    };
+    xhr.upload.onload = () => {
+      aoProgredir?.(1);
+      aoEnviar?.();
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolver(JSON.parse(xhr.responseText) as CapituloResumo);
+        } catch {
+          rejeitar(new ErroApi(MENSAGEM_GENERICA, xhr.status));
+        }
+      } else {
+        rejeitar(erroDaResposta(xhr.status, xhr.responseText));
+      }
+    };
+    xhr.onerror = () => rejeitar(new ErroApi(MENSAGEM_GENERICA, 0, true));
+    xhr.onabort = () => rejeitar(new DOMException("Envio cancelado", "AbortError"));
+
+    if (sinal) {
+      if (sinal.aborted) {
+        rejeitar(new DOMException("Envio cancelado", "AbortError"));
+        return;
+      }
+      sinal.addEventListener("abort", () => xhr.abort(), { once: true });
+    }
+    xhr.send(formulario);
+  });
+}
+
+// ---------- Importação por link ----------
+
+/** Começa a importar um capítulo a partir de links. O servidor responde na hora com o id da tarefa. */
+export const importarCapituloPorUrl = (obraId: number, pedido: PedidoImportacaoUrl) =>
+  enviarJson<TarefaCriada>(`/api/obras/${obraId}/capitulos/url`, "POST", pedido);
+
+export const buscarTarefa = (tarefaId: string) =>
+  requisitar<Tarefa>(`/api/tarefas/${encodeURIComponent(tarefaId)}`);
+
+const esperar = (ms: number, sinal?: AbortSignal) =>
+  new Promise<void>((resolver, rejeitar) => {
+    const relogio = setTimeout(resolver, ms);
+    sinal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(relogio);
+        rejeitar(new DOMException("Consulta cancelada", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+
+/**
+ * Consulta a tarefa a cada `intervaloMs` até ela terminar (concluída ou com erro).
+ * Para quando o `sinal` for cancelado (ex.: o diálogo foi fechado).
+ */
+export async function acompanharTarefa(
+  tarefaId: string,
+  { aoAtualizar, sinal, intervaloMs = 800 }: {
+    aoAtualizar?: (tarefa: Tarefa) => void;
+    sinal?: AbortSignal;
+    intervaloMs?: number;
+  } = {},
+): Promise<Tarefa> {
+  for (;;) {
+    if (sinal?.aborted) throw new DOMException("Consulta cancelada", "AbortError");
+    const tarefa = await buscarTarefa(tarefaId);
+    if (sinal?.aborted) throw new DOMException("Consulta cancelada", "AbortError");
+    aoAtualizar?.(tarefa);
+    if (tarefa.estado !== "em_andamento") return tarefa;
+    await esperar(intervaloMs, sinal);
+  }
+}
+
+// ---------- Mensagens ----------
+
+export const MENSAGEM_DESLIGADO =
+  "Parece que o app foi desligado. Feche esta aba e abra o Tradutor de novo pelo atalho “Abrir Tradutor”.";
+
+/** Texto amigável para mostrar na tela a partir de qualquer erro. */
+export function mensagemDeErro(erro: unknown): string {
+  if (erro instanceof ErroApi) return erro.desconectado ? MENSAGEM_DESLIGADO : erro.message;
+  return MENSAGEM_GENERICA;
+}

@@ -1,0 +1,79 @@
+"""Gravação de capítulos importados (usada pela importação por arquivo e por link)."""
+
+import shutil
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import DATA_DIR, OBRAS_DIR
+from app.models.tabelas import Capitulo, Pagina
+from app.pipeline.importacao import PaginaExtraida
+
+
+class NumeroRepetido(Exception):
+    def __init__(self, numero: float):
+        super().__init__(f"Já existe o capítulo {formatar_numero(numero)} nesta obra.")
+
+
+def formatar_numero(numero: float) -> str:
+    return str(int(numero)) if numero == int(numero) else str(numero)
+
+
+def pasta_obra(obra_id: int) -> Path:
+    return OBRAS_DIR / str(obra_id)
+
+
+def pasta_capitulo(obra_id: int, capitulo_id: int) -> Path:
+    return pasta_obra(obra_id) / "capitulos" / str(capitulo_id)
+
+
+def verificar_numero_livre(db: Session, obra_id: int, numero: float | None) -> None:
+    if numero is None:
+        return
+    existe = db.scalar(select(Capitulo.id).where(Capitulo.obra_id == obra_id, Capitulo.numero == numero))
+    if existe is not None:
+        raise NumeroRepetido(numero)
+
+
+def salvar_capitulo(
+    db: Session,
+    obra_id: int,
+    numero: float | None,
+    titulo: str | None,
+    paginas: list[PaginaExtraida],
+) -> int:
+    """Cria o capítulo, grava as imagens originais e devolve o id do capítulo.
+
+    Sem número, usa o próximo depois do maior capítulo da obra.
+    """
+    if numero is None:
+        numeros = db.scalars(select(Capitulo.numero).where(Capitulo.obra_id == obra_id)).all()
+        numero = float(int(max(numeros, default=0)) + 1)
+    verificar_numero_livre(db, obra_id, numero)
+
+    capitulo = Capitulo(obra_id=obra_id, numero=numero, titulo=(titulo or "").strip() or None)
+    db.add(capitulo)
+    db.flush()  # gera o id do capítulo
+
+    pasta = pasta_capitulo(obra_id, capitulo.id) / "originais"
+    try:
+        pasta.mkdir(parents=True, exist_ok=True)
+        for ordem, pagina in enumerate(paginas, start=1):
+            caminho = pasta / f"{ordem:04d}{pagina.extensao}"
+            caminho.write_bytes(pagina.dados)
+            db.add(
+                Pagina(
+                    capitulo_id=capitulo.id,
+                    ordem=ordem,
+                    arquivo=caminho.relative_to(DATA_DIR).as_posix(),
+                    largura=pagina.largura,
+                    altura=pagina.altura,
+                )
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        shutil.rmtree(pasta_capitulo(obra_id, capitulo.id), ignore_errors=True)
+        raise
+    return capitulo.id

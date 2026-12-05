@@ -116,6 +116,13 @@ Frontend (dentro de `frontend/`):
 - Rodar (http://localhost:5173): `npm run dev` — o Vite encaminha `/api` para o backend.
 - Build e checagem de tipos: `npm run build`
 
+## Como as partes já prontas funcionam
+
+- **Biblioteca:** obras → capítulos → páginas, no SQLite em `data/biblioteca.db`. As imagens originais ficam em `data/obras/<obra>/capitulos/<capitulo>/originais/0001.png…`, com os mesmos bytes recebidos (nunca recomprimir). Rotas em `backend/app/api/biblioteca.py`.
+- **Importação por arquivo** (`backend/app/pipeline/importacao.py`): CBZ/ZIP/PDF/imagens/pasta; ordem natural pelo nome (2 antes de 10). Em PDF, página que é uma imagem inteira é extraída sem perda; o resto é renderizado a 200 dpi.
+- **Importação por link** (`backend/app/pipeline/download_url.py`): um link de página HTML (procura as `<img>`, inclusive lazy-load, baixa com `Referer` e descarta logos/anúncios pela largura) ou links diretos de imagens/CBZ/ZIP/PDF. Roda como tarefa em segundo plano (`backend/app/services/tarefas.py`, só em memória), consultada por `GET /api/tarefas/{id}`. Não funciona em sites que montam as páginas só com JavaScript, exigem login ou bloqueiam downloads — nesses casos, orientar a salvar as imagens e importar por arquivo.
+- **Testes** usam uma pasta de dados temporária (`backend/tests/conftest.py`) e um site falso (`httpx.MockTransport`), sem internet.
+
 ## Segredos
 
 - Chaves de API (ex.: do serviço de tradução) ficam em `backend/.env`, que nunca deve ir para o git.

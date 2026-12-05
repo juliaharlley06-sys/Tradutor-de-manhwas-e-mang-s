@@ -1,0 +1,251 @@
+"""Rotas da biblioteca: obras, capítulos e páginas."""
+
+import shutil
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.config import DATA_DIR
+from app.core.db import SessionLocal, get_db
+from app.models import schemas
+from app.models.tabelas import Capitulo, Obra, Pagina
+from app.pipeline import download_url
+from app.pipeline.importacao import ErroImportacao, extrair_paginas
+from app.services import tarefas
+from app.services.capitulos import (
+    NumeroRepetido,
+    pasta_capitulo,
+    pasta_obra,
+    salvar_capitulo,
+    verificar_numero_livre,
+)
+
+router = APIRouter(prefix="/api")
+
+
+# ---------- Auxiliares ----------
+
+def _url_imagem(pagina: Pagina) -> str:
+    return f"/api/paginas/{pagina.id}/imagem"
+
+
+def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
+    return schemas.CapituloResumo(
+        id=capitulo.id,
+        numero=capitulo.numero,
+        titulo=capitulo.titulo,
+        total_paginas=len(capitulo.paginas),
+        capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
+        criado_em=capitulo.criado_em,
+    )
+
+
+def _capa_obra(obra: Obra) -> str | None:
+    for capitulo in obra.capitulos:
+        if capitulo.paginas:
+            return _url_imagem(capitulo.paginas[0])
+    return None
+
+
+def _obra_resumo(obra: Obra) -> schemas.ObraResumo:
+    return schemas.ObraResumo(
+        id=obra.id,
+        titulo=obra.titulo,
+        criado_em=obra.criado_em,
+        total_capitulos=len(obra.capitulos),
+        capa_url=_capa_obra(obra),
+    )
+
+
+def _carregar_obra(db: Session, obra_id: int) -> Obra:
+    obra = db.scalar(
+        select(Obra)
+        .where(Obra.id == obra_id)
+        .options(selectinload(Obra.capitulos).selectinload(Capitulo.paginas))
+        .execution_options(populate_existing=True)
+    )
+    if obra is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Obra não encontrada.")
+    return obra
+
+
+def _carregar_capitulo(db: Session, capitulo_id: int) -> Capitulo:
+    capitulo = db.scalar(
+        select(Capitulo)
+        .where(Capitulo.id == capitulo_id)
+        .options(selectinload(Capitulo.paginas), selectinload(Capitulo.obra).selectinload(Obra.capitulos))
+        .execution_options(populate_existing=True)
+    )
+    if capitulo is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Capítulo não encontrado.")
+    return capitulo
+
+
+# ---------- Obras ----------
+
+@router.get("/obras", response_model=list[schemas.ObraResumo])
+def listar_obras(db: Session = Depends(get_db)):
+    obras = db.scalars(
+        select(Obra)
+        .order_by(Obra.criado_em.desc(), Obra.id.desc())
+        .options(selectinload(Obra.capitulos).selectinload(Capitulo.paginas))
+    ).all()
+    return [_obra_resumo(obra) for obra in obras]
+
+
+@router.post("/obras", response_model=schemas.ObraResumo, status_code=status.HTTP_201_CREATED)
+def criar_obra(dados: schemas.ObraCriar, db: Session = Depends(get_db)):
+    obra = Obra(titulo=dados.titulo.strip())
+    db.add(obra)
+    db.commit()
+    return _obra_resumo(_carregar_obra(db, obra.id))
+
+
+@router.get("/obras/{obra_id}", response_model=schemas.ObraDetalhe)
+def detalhar_obra(obra_id: int, db: Session = Depends(get_db)):
+    obra = _carregar_obra(db, obra_id)
+    return schemas.ObraDetalhe(
+        **_obra_resumo(obra).model_dump(),
+        capitulos=[_capitulo_resumo(c) for c in obra.capitulos],
+    )
+
+
+@router.patch("/obras/{obra_id}", response_model=schemas.ObraResumo)
+def renomear_obra(obra_id: int, dados: schemas.ObraCriar, db: Session = Depends(get_db)):
+    obra = _carregar_obra(db, obra_id)
+    obra.titulo = dados.titulo.strip()
+    db.commit()
+    return _obra_resumo(obra)
+
+
+@router.delete("/obras/{obra_id}", status_code=status.HTTP_204_NO_CONTENT)
+def apagar_obra(obra_id: int, db: Session = Depends(get_db)):
+    obra = _carregar_obra(db, obra_id)
+    db.delete(obra)
+    db.commit()
+    shutil.rmtree(pasta_obra(obra_id), ignore_errors=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------- Capítulos ----------
+
+@router.post(
+    "/obras/{obra_id}/capitulos",
+    response_model=schemas.CapituloResumo,
+    status_code=status.HTTP_201_CREATED,
+)
+def importar_capitulo(
+    obra_id: int,
+    arquivos: list[UploadFile] = File(...),
+    numero: float | None = Form(None),
+    titulo: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    """Importa um capítulo a partir de um CBZ/ZIP/PDF ou de várias imagens (ou uma pasta).
+
+    Para pastas, envie cada imagem com o caminho relativo como nome do arquivo,
+    para que a ordem das páginas seja preservada.
+    """
+    _carregar_obra(db, obra_id)
+    try:
+        verificar_numero_livre(db, obra_id, numero)
+        paginas = extrair_paginas([(a.filename or "", a.file) for a in arquivos])
+        capitulo_id = salvar_capitulo(db, obra_id, numero, titulo, paginas)
+    except NumeroRepetido as erro:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(erro)) from erro
+    except ErroImportacao as erro:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(erro)) from erro
+    return _capitulo_resumo(_carregar_capitulo(db, capitulo_id))
+
+
+@router.post(
+    "/obras/{obra_id}/capitulos/url",
+    response_model=schemas.TarefaCriada,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def importar_capitulo_por_link(obra_id: int, dados: schemas.ImportarPorLink, db: Session = Depends(get_db)):
+    """Começa a baixar um capítulo a partir de links. Acompanhe por GET /api/tarefas/{tarefa_id}."""
+    _carregar_obra(db, obra_id)
+    try:
+        verificar_numero_livre(db, obra_id, dados.numero)
+        urls = download_url._validar_urls(dados.urls)
+    except NumeroRepetido as erro:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(erro)) from erro
+    except ErroImportacao as erro:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(erro)) from erro
+
+    def trabalho(tarefa_id: str) -> None:
+        def ao_progredir(etapa: str, feito: int, total: int | None) -> None:
+            tarefas.atualizar(tarefa_id, etapa=etapa, feito=feito, total=total)
+
+        paginas, aviso = download_url.baixar_paginas(urls, ao_progredir)
+        tarefas.atualizar(tarefa_id, etapa="Guardando as páginas na biblioteca…")
+        with SessionLocal() as sessao:
+            try:
+                capitulo_id = salvar_capitulo(sessao, obra_id, dados.numero, dados.titulo, paginas)
+            except NumeroRepetido as erro:
+                raise ErroImportacao(str(erro)) from erro
+        tarefas.atualizar(
+            tarefa_id,
+            estado="concluida",
+            etapa=f"Pronto! {len(paginas)} páginas importadas.",
+            feito=len(paginas),
+            total=len(paginas),
+            capitulo_id=capitulo_id,
+            aviso=aviso,
+        )
+
+    return schemas.TarefaCriada(tarefa_id=tarefas.iniciar(trabalho))
+
+
+@router.get("/tarefas/{tarefa_id}", response_model=schemas.TarefaOut)
+def consultar_tarefa(tarefa_id: str):
+    tarefa = tarefas.obter(tarefa_id)
+    if tarefa is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tarefa não encontrada.")
+    return tarefa
+
+
+@router.get("/capitulos/{capitulo_id}", response_model=schemas.CapituloDetalhe)
+def detalhar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
+    capitulo = _carregar_capitulo(db, capitulo_id)
+    irmaos = capitulo.obra.capitulos  # já ordenados por número
+    posicao = next(i for i, c in enumerate(irmaos) if c.id == capitulo.id)
+    return schemas.CapituloDetalhe(
+        **_capitulo_resumo(capitulo).model_dump(),
+        obra_id=capitulo.obra_id,
+        obra_titulo=capitulo.obra.titulo,
+        paginas=[
+            schemas.PaginaOut(
+                id=p.id, ordem=p.ordem, largura=p.largura, altura=p.altura, imagem_url=_url_imagem(p)
+            )
+            for p in capitulo.paginas
+        ],
+        capitulo_anterior_id=irmaos[posicao - 1].id if posicao > 0 else None,
+        proximo_capitulo_id=irmaos[posicao + 1].id if posicao + 1 < len(irmaos) else None,
+    )
+
+
+@router.delete("/capitulos/{capitulo_id}", status_code=status.HTTP_204_NO_CONTENT)
+def apagar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
+    capitulo = _carregar_capitulo(db, capitulo_id)
+    obra_id = capitulo.obra_id
+    db.delete(capitulo)
+    db.commit()
+    shutil.rmtree(pasta_capitulo(obra_id, capitulo_id), ignore_errors=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------- Páginas ----------
+
+@router.get("/paginas/{pagina_id}/imagem")
+def imagem_da_pagina(pagina_id: int, db: Session = Depends(get_db)):
+    pagina = db.get(Pagina, pagina_id)
+    if pagina is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Página não encontrada.")
+    caminho = DATA_DIR / pagina.arquivo
+    if not caminho.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "O arquivo da página sumiu do disco.")
+    return FileResponse(caminho, headers={"Cache-Control": "private, max-age=86400"})

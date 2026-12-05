@@ -1,0 +1,46 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+
+/** Moldura das telas da biblioteca: cabeçalho discreto + conteúdo. */
+export function Layout({ children, poa = false }: { children: ReactNode; poa?: boolean }) {
+  return (
+    <div className={`flex min-h-dvh flex-col ${poa ? "fundo-poa" : "bg-creme"}`}>
+      <a
+        href="#conteudo"
+        className="sr-only rounded-full bg-white px-4 py-2 text-espresso shadow-suave focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50"
+      >
+        Pular para o conteúdo
+      </a>
+      <header className="border-b border-borda bg-creme/90 backdrop-blur-sm">
+        <div className="mx-auto flex h-16 max-w-6xl items-center px-5 sm:px-8">
+          <Link to="/" className="group inline-flex items-baseline gap-1.5 rounded-lg" aria-label="Tradutor de Manhwas e Mangás — ir para a biblioteca">
+            <span className="font-titulo text-[1.6rem] leading-none font-semibold text-espresso italic sm:text-[1.8rem]">
+              Tradutor de Manhwas e Mangás
+            </span>
+            <span
+              aria-hidden="true"
+              className="text-lg text-rosa-escuro transition-transform duration-300 group-hover:-translate-y-0.5"
+            >
+              ♡
+            </span>
+            <span aria-hidden="true" className="hidden text-sm text-rosa-escuro/70 sm:inline">
+              ˚₊‧
+            </span>
+          </Link>
+        </div>
+      </header>
+      <main id="conteudo" className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8 sm:py-10">
+        {children}
+      </main>
+    </div>
+  );
+}
+
+/** Título de seção com a faixa rosa de marca-texto (ref.: image-4). */
+export function TituloSecao({ children, como: Tag = "h2" }: { children: ReactNode; como?: "h1" | "h2" }) {
+  return (
+    <Tag className="font-titulo text-[1.9rem] leading-tight font-semibold text-espresso italic sm:text-[2.2rem]">
+      <span className="marca-texto">{children}</span>
+    </Tag>
+  );
+}

@@ -1,39 +1,45 @@
-import { useEffect, useState } from "react";
-
-type Estado = "carregando" | "ok" | "erro";
+import { useEffect } from "react";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
+import { classesBotao } from "./components/Botao";
+import { EstadoComMascote } from "./components/Estados";
+import { Layout } from "./components/Layout";
+import { Biblioteca } from "./pages/Biblioteca";
+import { Leitor } from "./pages/Leitor";
+import { Obra } from "./pages/Obra";
 
 export default function App() {
-  const [estado, setEstado] = useState<Estado>("carregando");
-  const [mensagem, setMensagem] = useState("");
-
+  const { pathname } = useLocation();
+  // Cada tela nova começa no topo.
   useEffect(() => {
-    fetch("/api/health")
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then((dados) => {
-        setEstado("ok");
-        setMensagem(dados.mensagem);
-      })
-      .catch(() => {
-        setEstado("erro");
-        setMensagem("Não foi possível falar com o backend. Ele está rodando na porta 8000?");
-      });
-  }, []);
-
-  const cor = {
-    carregando: "text-slate-400",
-    ok: "text-emerald-400",
-    erro: "text-rose-400",
-  }[estado];
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center">
-      <div className="text-center space-y-3">
-        <h1 className="text-3xl font-semibold">Tradutor de Manhwas e Mangás</h1>
-        <p className={cor}>{estado === "carregando" ? "Conectando ao backend..." : mensagem}</p>
+    <Routes>
+      <Route path="/" element={<Biblioteca />} />
+      <Route path="/obras/:id" element={<Obra />} />
+      <Route path="/capitulos/:id" element={<Leitor />} />
+      <Route path="*" element={<PaginaNaoEncontrada />} />
+    </Routes>
+  );
+}
+
+function PaginaNaoEncontrada() {
+  return (
+    <Layout>
+      <div className="pt-6">
+        <EstadoComMascote
+          humor="preocupado"
+          titulo="Esta página não existe"
+          acao={
+            <Link to="/" className={classesBotao("primario")}>
+              Ir para a biblioteca
+            </Link>
+          }
+        >
+          <p>O endereço pode estar errado.</p>
+        </EstadoComMascote>
       </div>
-    </main>
+    </Layout>
   );
 }

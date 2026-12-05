@@ -1,4 +1,9 @@
 fastapi
 uvicorn[standard]
-pytest
+python-multipart
+sqlalchemy
+pillow
+pymupdf
 httpx
+beautifulsoup4
+pytest

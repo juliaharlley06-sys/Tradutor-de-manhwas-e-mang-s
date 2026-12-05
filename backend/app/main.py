@@ -1,6 +1,20 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
-app = FastAPI(title="Tradutor de Manhwas e Mangás")
+from app.api import biblioteca
+from app.core.db import Base, engine
+from app.models import tabelas  # noqa: F401  (registra as tabelas)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(engine)
+    yield
+
+
+app = FastAPI(title="Tradutor de Manhwas e Mangás", lifespan=lifespan)
+app.include_router(biblioteca.router)
 
 
 @app.get("/api/health")

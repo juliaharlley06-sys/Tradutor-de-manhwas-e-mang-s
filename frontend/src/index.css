@@ -1,1 +1,140 @@
 @import "tailwindcss";
+
+/*
+ * Tema do app — tirado das referências em design/referencias/
+ * (paleta espresso + peônia, rosas pastéis e creme).
+ * Use sempre estes tokens nas classes (ex.: bg-peonia, text-espresso, rounded-cartao).
+ */
+@theme {
+  /* Cores */
+  --color-creme: #fffbf7; /* fundo principal */
+  --color-baunilha: #fdf7dd; /* áreas secundárias */
+  --color-rosa-bebe: #fde9f2; /* faixas de título, hover */
+  --color-pessego: #f8dfdb; /* etiquetas, cartões alternativos */
+  --color-peonia: #f5ccda; /* botões principais, progresso */
+  --color-peonia-forte: #efb6ca; /* hover do botão principal */
+  --color-rosa-escuro: #a84d6c; /* links, foco, ícones ativos (AA) */
+  --color-rosa-escuro-forte: #8e3c58; /* hover do rosa escuro */
+  --color-espresso: #3e2723; /* texto e contornos */
+  --color-cacau: #6b513a; /* texto de apoio */
+  --color-borda: #f2d6e0; /* borda fina rosada */
+  --color-bochecha: #f4a6bd; /* bochechas do mascote */
+  --color-leitor: #f7f4f1; /* fundo liso e neutro do leitor */
+
+  /* Acentos (pequenas doses) */
+  --color-azul-bebe: #d6e8f7;
+  --color-menta: #d7f2e3;
+  --color-lavanda: #e6ddf6;
+  --color-estrela: #f6e7a1;
+
+  /* Fontes */
+  --font-sans: "M PLUS Rounded 1c", ui-rounded, system-ui, sans-serif;
+  --font-titulo: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-fofa: "Gaegu", "M PLUS Rounded 1c", cursive;
+
+  /* Bordas arredondadas */
+  --radius-cartao: 1.25rem;
+  --radius-miniatura: 0.75rem;
+
+  /* Sombras quase invisíveis */
+  --shadow-suave: 0 1px 2px rgb(62 39 35 / 0.04), 0 6px 18px rgb(168 77 108 / 0.06);
+  --shadow-elevada: 0 2px 4px rgb(62 39 35 / 0.05), 0 12px 28px rgb(168 77 108 / 0.12);
+  --shadow-dialogo: 0 24px 60px rgb(62 39 35 / 0.18);
+
+  /* Animações curtas e suaves */
+  --animate-pulinho: pulinho 2.6s ease-in-out infinite;
+  --animate-aparecer: aparecer 180ms ease-out;
+  --animate-brilho: brilho 1.6s ease-in-out infinite;
+  --animate-vaivem: vaivem 1.4s ease-in-out infinite;
+
+  @keyframes pulinho {
+    0%, 70%, 100% { transform: translateY(0); }
+    80% { transform: translateY(-6px); }
+    90% { transform: translateY(0); }
+  }
+  @keyframes aparecer {
+    from { opacity: 0; transform: translateY(6px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes brilho {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+  }
+  @keyframes vaivem {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(250%); }
+  }
+}
+
+@layer base {
+  html {
+    background-color: var(--color-creme);
+    color: var(--color-espresso);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: var(--color-peonia);
+    color: var(--color-espresso);
+  }
+
+  /* Foco do teclado sempre visível, em rosa escuro */
+  :focus-visible {
+    outline: 2.5px solid var(--color-rosa-escuro);
+    outline-offset: 2px;
+  }
+
+  dialog::backdrop {
+    background-color: rgb(62 39 35 / 0.28);
+    backdrop-filter: blur(2px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Bolinhas (poá) rosa claro — só em áreas grandes da Biblioteca, nunca no Leitor */
+@utility fundo-poa {
+  background-color: var(--color-creme);
+  background-image:
+    radial-gradient(color-mix(in srgb, var(--color-peonia) 60%, transparent) 1.7px, transparent 2px),
+    radial-gradient(color-mix(in srgb, var(--color-peonia) 60%, transparent) 1.7px, transparent 2px);
+  background-size: 30px 30px;
+  background-position: 0 0, 15px 15px;
+}
+
+/* Poá bem miudinho, para preencher capas sem imagem */
+@utility poa-miudo {
+  background-image: radial-gradient(color-mix(in srgb, var(--color-peonia) 80%, transparent) 1.4px, transparent 1.7px);
+  background-size: 14px 14px;
+}
+
+/* Faixa rosa bebê atrás do título, como marca-texto (ref.: image-4) */
+@utility marca-texto {
+  background-image: linear-gradient(
+    to bottom,
+    transparent 22%,
+    var(--color-rosa-bebe) 22%,
+    var(--color-rosa-bebe) 90%,
+    transparent 90%
+  );
+  padding-inline: 0.4em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Barrinha de renda (meias-luas), para o topo de cartões em destaque */
+@utility renda {
+  height: 9px;
+  background-image: radial-gradient(circle at 7px 0, var(--color-creme) 5.5px, transparent 6px);
+  background-size: 14px 9px;
+  background-repeat: repeat-x;
+}

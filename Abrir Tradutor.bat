@@ -8,20 +8,19 @@ echo   Tradutor de Manhwas e Mangas
 echo ==========================================
 echo.
 
-rem --- Prepara o backend (so na primeira vez) ---
+rem --- Prepara o backend ---
 if not exist "backend\.venv\Scripts\python.exe" (
     echo Preparando o backend pela primeira vez. Isso pode levar alguns minutos...
     py -3.12 -m venv "backend\.venv" || goto erro
-    "backend\.venv\Scripts\python.exe" -m pip install -q -r "backend\requirements.txt" || goto erro
 )
+echo Conferindo as pecas do backend...
+"backend\.venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r "backend\requirements.txt" || goto erro
 
-rem --- Prepara o frontend (so na primeira vez) ---
-if not exist "frontend\node_modules" (
-    echo Preparando a interface pela primeira vez. Isso pode levar alguns minutos...
-    pushd frontend
-    call npm install || (popd & goto erro)
-    popd
-)
+rem --- Prepara a interface ---
+echo Conferindo as pecas da interface...
+pushd frontend
+call npm install --no-audit --no-fund --loglevel=error || (popd & goto erro)
+popd
 
 echo Ligando o backend...
 start "Tradutor - Backend (nao feche)" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --port 8000"
