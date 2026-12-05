@@ -4,6 +4,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi } from "../api/cliente";
 import { chaves, useApagarCapitulo, useApagarObra, useObra, useRenomearObra } from "../api/consultas";
 import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
+import { erroDaLimpeza, limpezaEmAndamento, limpezaTerminou, useLimpezas, type Limpeza } from "../api/limpezas";
+import {
+  erroDoProcessamento,
+  processamentoEmAndamento,
+  processamentoTerminou,
+  useProcessamentos,
+  type Processamento,
+} from "../api/processamentos";
 import {
   erroDaTraducao,
   traducaoEmAndamento,
@@ -11,7 +19,7 @@ import {
   useTraducoes,
   type Traducao,
 } from "../api/traducoes";
-import type { CapituloResumo } from "../api/tipos";
+import type { CapituloResumo, Tarefa } from "../api/tipos";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { Capa } from "../components/Capa";
@@ -20,11 +28,14 @@ import { DialogoTitulo } from "../components/DialogoTitulo";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import {
   IconeBalao,
+  IconeBorracha,
   IconeFechar,
   IconeGlossario,
   IconeLapis,
   IconeLixeira,
   IconeMais,
+  IconeMaisAcoes,
+  IconeProcessar,
   IconeRecomecar,
   IconeTraduzir,
   IconeVoltar,
@@ -33,6 +44,16 @@ import { ConviteIdioma, SeletorIdioma } from "../components/Idioma";
 import { ImportarCapitulo } from "../components/ImportarCapitulo";
 import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
 import { Layout, TituloSecao } from "../components/Layout";
+import { LimparCapitulo, type PedidoLimpeza } from "../components/LimparCapitulo";
+import { Menu, type ItemMenu } from "../components/Menu";
+import {
+  capituloPronto,
+  estadoDoCapitulo,
+  EXPLICACAO_PROCESSAR,
+  ProcessarCapitulo,
+  type EstadoCapitulo,
+  type PedidoProcessamento,
+} from "../components/ProcessarCapitulo";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { formatarNumero, plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
@@ -56,6 +77,10 @@ export function Obra() {
   const leituras = useLeituras();
   const [pedidoTraducao, setPedidoTraducao] = useState<PedidoTraducao | null>(null);
   const traducoes = useTraducoes();
+  const [pedidoLimpeza, setPedidoLimpeza] = useState<PedidoLimpeza | null>(null);
+  const limpezas = useLimpezas();
+  const [pedidoProcessar, setPedidoProcessar] = useState<PedidoProcessamento | null>(null);
+  const processamentos = useProcessamentos();
   useTituloDaAba(obra.data?.titulo);
 
   const atualizar = () => {
@@ -210,11 +235,23 @@ export function Obra() {
                 destacado={capitulo.id === importadoId}
                 leitura={leituras[capitulo.id]}
                 traducao={traducoes[capitulo.id]}
+                limpeza={limpezas[capitulo.id]}
+                processamento={processamentos[capitulo.id]}
+                aoProcessar={() =>
+                  setPedidoProcessar({
+                    capituloId: capitulo.id,
+                    numero: capitulo.numero,
+                    feito: estadoDoCapitulo(capitulo),
+                  })
+                }
                 aoLerTexto={(refazer) =>
                   setPedidoLeitura({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
                 }
                 aoTraduzir={(refazer) =>
                   setPedidoTraducao({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
+                }
+                aoLimpar={(refazer) =>
+                  setPedidoLimpeza({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
                 }
                 aoApagar={() => {
                   apagarCapitulo.reset();
@@ -246,13 +283,31 @@ export function Obra() {
         aberto={importando}
         aoFechar={() => setImportando(false)}
         obraId={id}
+        idiomaObra={dados.idioma_original}
         numerosExistentes={capitulos.map((c) => c.numero)}
         aoAtualizar={atualizar}
-        aoImportar={(capituloId) => {
+        aoImportar={(capituloId, processar) => {
           setImportando(false);
           setImportadoId(capituloId);
           atualizar();
+          // "Já processar depois de importar": abre o andamento, que começa sozinho.
+          if (processar) {
+            setPedidoProcessar({ capituloId, numero: processar.numero, iniciarJa: true, idioma: processar.idioma });
+          }
         }}
+      />
+
+      <ProcessarCapitulo
+        pedido={
+          pedidoProcessar && {
+            ...pedidoProcessar,
+            // Depois de importar por link, o número só aparece quando a lista atualiza.
+            numero: pedidoProcessar.numero ?? capitulos.find((c) => c.id === pedidoProcessar.capituloId)?.numero ?? null,
+          }
+        }
+        obraId={id}
+        idiomaObra={dados.idioma_original}
+        aoFechar={() => setPedidoProcessar(null)}
       />
 
       <LerTexto
@@ -263,6 +318,8 @@ export function Obra() {
       />
 
       <TraduzirCapitulo pedido={pedidoTraducao} obraId={id} aoFechar={() => setPedidoTraducao(null)} />
+
+      <LimparCapitulo pedido={pedidoLimpeza} obraId={id} aoFechar={() => setPedidoLimpeza(null)} />
 
       <DialogoTitulo
         aberto={renomeando}
@@ -328,46 +385,135 @@ export function Obra() {
   );
 }
 
+/** Qual tarefa está rodando agora neste capítulo (para "Ver andamento" e a linha de progresso). */
+type Rodando = { tipo: "processar" | "ler" | "traduzir" | "limpar"; etapa: number; tarefa: Tarefa | null } | null;
+
 function LinhaCapitulo({
   capitulo,
   destacado,
   leitura,
   traducao,
+  limpeza,
+  processamento,
+  aoProcessar,
   aoLerTexto,
   aoTraduzir,
+  aoLimpar,
   aoApagar,
 }: {
   capitulo: CapituloResumo;
   destacado: boolean;
   leitura: Leitura | undefined;
   traducao: Traducao | undefined;
+  limpeza: Limpeza | undefined;
+  processamento: Processamento | undefined;
+  aoProcessar: () => void;
   aoLerTexto: (refazer: boolean) => void;
   aoTraduzir: (refazer: boolean) => void;
+  aoLimpar: (refazer: boolean) => void;
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
   const idStatus = useId();
-  const lendo = leituraEmAndamento(leitura);
-  const erroLeitura = leitura && leituraTerminou(leitura) ? erroDaLeitura(leitura) : null;
   const temPaginas = capitulo.total_paginas > 0;
-  const completo = temPaginas && capitulo.paginas_lidas >= capitulo.total_paginas;
-  const parcial = capitulo.paginas_lidas > 0 && !completo;
+  const feito = estadoDoCapitulo(capitulo);
+  const pronto = capituloPronto(feito);
   const linkRevisar = `/capitulos/${capitulo.id}/textos`;
-  const traduzindo = traducaoEmAndamento(traducao);
-  const erroTraducao = traducao && traducaoTerminou(traducao) ? erroDaTraducao(traducao) : null;
-  // Traduzir só faz sentido depois que algum texto foi lido.
-  const podeTraduzir = capitulo.total_blocos > 0 && !lendo;
+
+  // O que está rodando agora (só uma tarefa por capítulo de cada vez).
+  const rodando: Rodando = processamentoEmAndamento(processamento)
+    ? { tipo: "processar", etapa: (processamento.tarefa?.passo ?? 1) - 1, tarefa: processamento.tarefa }
+    : leituraEmAndamento(leitura)
+      ? { tipo: "ler", etapa: 0, tarefa: leitura.tarefa }
+      : traducaoEmAndamento(traducao)
+        ? { tipo: "traduzir", etapa: 1, tarefa: traducao.tarefa }
+        : limpezaEmAndamento(limpeza)
+          ? { tipo: "limpar", etapa: 2, tarefa: limpeza.tarefa }
+          : null;
+
+  // Onde parou, se a última tarefa deu erro.
+  const erroProcessamento =
+    processamento && processamentoTerminou(processamento) ? erroDoProcessamento(processamento) : null;
+  const parou: { etapa: number; mensagem: string } | null = rodando
+    ? null
+    : erroProcessamento
+      ? { etapa: (processamento?.tarefa?.passo ?? 1) - 1, mensagem: erroProcessamento }
+      : leitura && leituraTerminou(leitura) && erroDaLeitura(leitura)
+        ? { etapa: 0, mensagem: erroDaLeitura(leitura) ?? "" }
+        : traducao && traducaoTerminou(traducao) && erroDaTraducao(traducao)
+          ? { etapa: 1, mensagem: erroDaTraducao(traducao) ?? "" }
+          : limpeza && limpezaTerminou(limpeza) && erroDaLimpeza(limpeza)
+            ? { etapa: 2, mensagem: erroDaLimpeza(limpeza) ?? "" }
+            : null;
+
+  function verAndamento() {
+    if (!rodando) return;
+    if (rodando.tipo === "processar") aoProcessar();
+    else if (rodando.tipo === "ler") aoLerTexto(false);
+    else if (rodando.tipo === "traduzir") aoTraduzir(false);
+    else aoLimpar(false);
+  }
+
+  // Etapas avulsas, no menu "⋯".
+  const parcialTexto = capitulo.paginas_lidas > 0 && !feito.texto;
+  const { blocos_traduzidos: traduzidos, total_blocos: totalBlocos } = capitulo;
+  const tudoTraduzido = traduzidos > 0 && traduzidos >= totalBlocos;
+  const { paginas_limpas: limpas } = capitulo;
+  const tudoLimpo = limpas > 0 && feito.limpeza;
+  const ocupado = rodando != null;
+  const dicaOcupado = ocupado ? "Espere terminar o que está rodando." : undefined;
+  const itensMenu: ItemMenu[] = [
+    ...(temPaginas
+      ? ([
+          { tipo: "titulo", rotulo: "Fazer uma etapa só" },
+          {
+            rotulo: feito.texto ? "Ler o texto de novo" : parcialTexto ? "Ler o resto do texto" : "Ler o texto",
+            icone: <IconeBalao tamanho={17} />,
+            aoEscolher: () => aoLerTexto(feito.texto),
+            desabilitado: ocupado,
+            dica: dicaOcupado ?? (feito.texto ? "Apaga as correções feitas à mão." : undefined),
+          },
+          {
+            rotulo: tudoTraduzido ? "Traduzir de novo" : traduzidos > 0 ? "Traduzir o resto" : "Traduzir",
+            icone: <IconeTraduzir tamanho={17} />,
+            aoEscolher: () => aoTraduzir(tudoTraduzido),
+            desabilitado: ocupado || totalBlocos === 0,
+            dica:
+              dicaOcupado ??
+              (totalBlocos === 0
+                ? "Depois de ler o texto."
+                : tudoTraduzido
+                  ? "As traduções corrigidas à mão ficam."
+                  : undefined),
+          },
+          {
+            rotulo: tudoLimpo ? "Limpar de novo" : limpas > 0 ? "Limpar o resto" : "Limpar as páginas",
+            icone: <IconeBorracha tamanho={17} />,
+            aoEscolher: () => aoLimpar(tudoLimpo),
+            desabilitado: ocupado || capitulo.paginas_lidas === 0,
+            dica: dicaOcupado ?? (capitulo.paginas_lidas === 0 ? "Depois de ler o texto." : "Apaga o texto original."),
+          },
+          { tipo: "separador" },
+        ] satisfies ItemMenu[])
+      : []),
+    {
+      rotulo: "Apagar capítulo",
+      icone: <IconeLixeira tamanho={17} />,
+      aoEscolher: aoApagar,
+      perigo: true,
+    },
+  ];
 
   return (
     <li
       className={
-        "group flex flex-col gap-1 rounded-cartao border bg-white p-2.5 shadow-suave transition-colors hover:border-peonia " +
+        "group flex flex-col gap-2 rounded-cartao border bg-white p-2.5 shadow-suave transition-colors hover:border-peonia " +
         "sm:flex-row sm:items-center sm:gap-2 " +
         (destacado ? "border-peonia ring-3 ring-rosa-bebe" : "border-borda")
       }
     >
       <Link
-        to={`/capitulos/${capitulo.id}`}
+        to={`/capitulos/${capitulo.id}${feito.limpeza ? "?versao=limpa" : ""}`}
         className="flex min-w-0 flex-1 items-center gap-4 rounded-miniatura"
         aria-label={`Ler capítulo ${numero}${capitulo.titulo ? `: ${capitulo.titulo}` : ""}`}
         aria-describedby={temPaginas ? idStatus : undefined}
@@ -379,17 +525,21 @@ function LinhaCapitulo({
           <p className="truncate font-medium text-espresso">
             Capítulo {numero}
             {capitulo.titulo && <span className="font-normal text-cacau"> · {capitulo.titulo}</span>}
+            <span className="ml-2 text-sm font-normal text-cacau">
+              {plural(capitulo.total_paginas, "página", "páginas")}
+            </span>
           </p>
-          <p className="mt-0.5 text-sm text-cacau">{plural(capitulo.total_paginas, "página", "páginas")}</p>
           {temPaginas && (
-            <div id={idStatus} className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <StatusTexto capitulo={capitulo} leitura={lendo ? leitura : undefined} erro={erroLeitura} />
-              {podeTraduzir && (
-                <StatusTraducao
-                  capitulo={capitulo}
-                  traducao={traduzindo ? traducao : undefined}
-                  erro={erroTraducao}
-                />
+            <div id={idStatus} className="mt-1.5">
+              <Trilha capitulo={capitulo} feito={feito} rodando={rodando} parou={parou} />
+              {rodando ? (
+                <LinhaAndamento rodando={rodando} />
+              ) : (
+                parou && (
+                  <p className="mt-1 line-clamp-2 text-xs leading-snug text-rosa-escuro">
+                    <strong className="font-semibold">Parou.</strong> {parou.mensagem}
+                  </p>
+                )
               )}
             </div>
           )}
@@ -402,217 +552,163 @@ function LinhaCapitulo({
         </span>
       </Link>
 
-      {/* Ações do texto (OCR), da tradução + apagar */}
-      <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:justify-start">
+      {/* Ação principal (Processar / Continuar / Ver andamento), Revisar e o menu das etapas avulsas */}
+      <div className="flex items-center justify-end gap-1.5 sm:flex-nowrap">
+        {capitulo.paginas_lidas > 0 && !rodando && (
+          <Link
+            to={linkRevisar}
+            className={classesBotao(pronto ? "secundario" : "fantasma", "sm")}
+            aria-label={`Revisar o capítulo ${numero}`}
+          >
+            <IconeBalao tamanho={17} />
+            Revisar
+          </Link>
+        )}
         {temPaginas &&
-          (lendo ? (
-            <Botao variante="fantasma" tamanho="sm" onClick={() => aoLerTexto(false)}>
+          (rodando ? (
+            <Botao
+              variante="secundario"
+              tamanho="sm"
+              onClick={verAndamento}
+              aria-label={`Ver o andamento do capítulo ${numero}`}
+            >
+              <IconeProcessar tamanho={17} className="motion-safe:animate-brilho" />
               Ver andamento
             </Botao>
-          ) : completo ? (
-            <>
-              <Link to={linkRevisar} className={classesBotao("secundario", "sm")}>
-                <IconeBalao tamanho={17} />
-                Revisar textos
-              </Link>
-              {podeTraduzir && (
-                <BotaoTraduzir capitulo={capitulo} traduzindo={traduzindo} aoTraduzir={aoTraduzir} />
-              )}
-              <BotaoIcone
-                aria-label={`Ler o texto do capítulo ${numero} de novo`}
-                title="Ler de novo"
-                onClick={() => aoLerTexto(true)}
-                className="size-9"
-              >
-                <IconeRecomecar tamanho={17} />
-              </BotaoIcone>
-            </>
-          ) : (
-            <>
-              {parcial && (
-                <Link to={linkRevisar} className={classesBotao("fantasma", "sm")}>
-                  Revisar textos
-                </Link>
-              )}
-              <Botao variante="secundario" tamanho="sm" onClick={() => aoLerTexto(false)}>
-                <IconeBalao tamanho={17} />
-                {erroLeitura ? "Tentar de novo" : parcial ? "Ler o resto" : "Ler texto"}
-              </Botao>
-              {podeTraduzir && (
-                <BotaoTraduzir capitulo={capitulo} traduzindo={traduzindo} aoTraduzir={aoTraduzir} />
-              )}
-            </>
-          ))}
-        <BotaoIcone aria-label={`Apagar capítulo ${numero}`} title="Apagar capítulo" onClick={aoApagar}>
-          <IconeLixeira tamanho={18} />
-        </BotaoIcone>
+          ) : !pronto ? (
+            <Botao
+              variante="primario"
+              tamanho="sm"
+              onClick={aoProcessar}
+              aria-label={
+                parou
+                  ? `Tentar de novo o capítulo ${numero}, continuando de onde parou`
+                  : `${algoFeito(capitulo) ? "Continuar a processar" : "Processar"} o capítulo ${numero}`
+              }
+              title={EXPLICACAO_PROCESSAR}
+            >
+              {parou ? <IconeRecomecar tamanho={17} /> : <IconeProcessar tamanho={17} />}
+              {parou ? "Tentar de novo" : algoFeito(capitulo) ? "Continuar" : "Processar"}
+            </Botao>
+          ) : null)}
+        <Menu
+          rotulo={`Mais ações do capítulo ${numero}`}
+          title="Fazer uma etapa só ou apagar"
+          conteudo={<IconeMaisAcoes tamanho={20} />}
+          classeBotao="w-9"
+          itens={itensMenu}
+        />
       </div>
     </li>
   );
 }
 
-/**
- * Botão da tradução (Claude ou tradutor do computador): "Traduzir", "Traduzir o resto" ou, quando já está tudo
- * traduzido, "Traduzir de novo" (as correções feitas à mão ficam).
- */
-function BotaoTraduzir({
+/** Já tem alguma etapa feita (texto lido em parte, alguma tradução ou página limpa)? */
+const algoFeito = (c: CapituloResumo) => c.paginas_lidas > 0 || c.blocos_traduzidos > 0 || c.paginas_limpas > 0;
+
+const ETAPAS_TRILHA = [
+  { nome: "Texto", cor: "bg-menta", pronto: "lido" },
+  { nome: "Tradução", cor: "bg-lavanda", pronto: "traduzida" },
+  { nome: "Limpeza", cor: "bg-azul-bebe", pronto: "feita" },
+] as const;
+
+/** Texto · Tradução · Limpeza: onde o capítulo está, em três etiquetas pequenas. */
+function Trilha({
   capitulo,
-  traduzindo,
-  aoTraduzir,
+  feito,
+  rodando,
+  parou,
 }: {
   capitulo: CapituloResumo;
-  traduzindo: boolean;
-  aoTraduzir: (refazer: boolean) => void;
+  feito: EstadoCapitulo;
+  rodando: Rodando;
+  parou: { etapa: number } | null;
 }) {
-  const numero = formatarNumero(capitulo.numero);
-  const { blocos_traduzidos: traduzidos, total_blocos: total } = capitulo;
+  const contagens: [number, number, string][] = [
+    [capitulo.paginas_lidas, capitulo.total_paginas, "páginas"],
+    [capitulo.blocos_traduzidos, capitulo.total_blocos, "textos"],
+    [capitulo.paginas_limpas, capitulo.total_paginas, "páginas"],
+  ];
+  const prontas = [feito.texto, feito.traducao, feito.limpeza];
+  const etiqueta = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium";
 
-  if (traduzindo) {
-    return (
-      <Botao
-        variante="fantasma"
-        tamanho="sm"
-        onClick={() => aoTraduzir(false)}
-        aria-label={`Ver o andamento da tradução do capítulo ${numero}`}
-      >
-        <IconeTraduzir tamanho={17} />
-        Traduzindo…
-      </Botao>
-    );
-  }
-  if (traduzidos > 0 && traduzidos >= total) {
-    return (
-      <Botao
-        variante="fantasma"
-        tamanho="sm"
-        onClick={() => aoTraduzir(true)}
-        aria-label={`Traduzir o capítulo ${numero} de novo`}
-        title="Traduz de novo o que foi traduzido automaticamente. As traduções corrigidas à mão ficam."
-      >
-        <IconeTraduzir tamanho={17} />
-        Traduzir de novo
-      </Botao>
-    );
-  }
   return (
-    <Botao
-      variante="secundario"
-      tamanho="sm"
-      onClick={() => aoTraduzir(false)}
-      aria-label={`${traduzidos > 0 ? "Traduzir o resto do" : "Traduzir o"} capítulo ${numero}`}
-    >
-      <IconeTraduzir tamanho={17} />
-      {traduzidos > 0 ? "Traduzir o resto" : "Traduzir"}
-    </Botao>
+    <ul className="flex flex-wrap items-center gap-1" aria-label="Andamento do capítulo">
+      {ETAPAS_TRILHA.map((etapa, i) => {
+        const [feitas, total, unidade] = contagens[i];
+        const agora = rodando?.etapa === i;
+        const comErro = parou?.etapa === i;
+        let classe: string;
+        let simbolo: string;
+        let detalhe = "";
+        let leitura: string;
+        if (agora) {
+          classe = `${etapa.cor} text-espresso ring-1 ring-rosa-escuro/40`;
+          simbolo = "…";
+          leitura = "fazendo agora";
+        } else if (comErro) {
+          classe = "bg-pessego text-espresso";
+          simbolo = "!";
+          leitura = "parou";
+        } else if (prontas[i]) {
+          classe = `${etapa.cor} text-espresso`;
+          simbolo = "✓";
+          leitura = i === 1 && total === 0 ? "sem texto para traduzir" : etapa.pronto;
+        } else if (feitas > 0) {
+          classe = "bg-baunilha text-espresso";
+          simbolo = "◐";
+          detalhe = ` ${feitas}/${total}`;
+          leitura = `${feitas} de ${total} ${unidade}`;
+        } else {
+          classe = "border border-borda bg-creme text-cacau";
+          simbolo = "○";
+          leitura = "ainda não";
+        }
+        return (
+          <li key={etapa.nome} className="flex items-center gap-1">
+            {i > 0 && (
+              <span aria-hidden="true" className="text-[0.7rem] text-peonia-forte">
+                ›
+              </span>
+            )}
+            <span className={`${etiqueta} ${classe}`} title={`${etapa.nome}: ${leitura}`}>
+              <span
+                aria-hidden="true"
+                className={
+                  (simbolo === "!" ? "font-bold text-rosa-escuro " : "") + (agora ? "motion-safe:animate-brilho" : "")
+                }
+              >
+                {simbolo}
+              </span>
+              <span aria-hidden="true">
+                {etapa.nome}
+                <span className="tabular-nums">{detalhe}</span>
+              </span>
+              <span className="sr-only">
+                {etapa.nome}: {leitura}.
+              </span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-/** Etiqueta com o estado da tradução: não traduzido, em parte, traduzido ou traduzindo agora. */
-function StatusTraducao({
-  capitulo,
-  traducao,
-  erro,
-}: {
-  capitulo: CapituloResumo;
-  traducao?: Traducao;
-  erro: string | null;
-}) {
-  const etiqueta = "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium";
-
-  if (traducao) {
-    const tarefa = traducao.tarefa;
-    const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
-    const texto = tarefa?.total ? `Traduzindo… ${tarefa.feito} de ${tarefa.total}` : "Traduzindo…";
-    return (
-      <span className="flex items-center gap-2">
-        <span className={`${etiqueta} bg-lavanda text-espresso`}>{texto}</span>
-        <span className="w-20 sm:w-28">
-          <BarraProgresso fracao={fracao} rotulo={texto} />
-        </span>
-      </span>
-    );
-  }
-  if (erro) {
-    return (
-      <span className={`${etiqueta} bg-pessego text-espresso`} title={erro}>
-        <span aria-hidden="true" className="font-bold text-rosa-escuro">
-          !
-        </span>
-        A tradução parou
-      </span>
-    );
-  }
-
-  const { blocos_traduzidos: traduzidos, total_blocos: total } = capitulo;
-  if (traduzidos === 0) {
-    return <span className={`${etiqueta} border border-borda bg-creme text-cacau`}>Ainda não traduzido</span>;
-  }
-  if (traduzidos < total) {
-    return (
-      <span className={`${etiqueta} bg-baunilha text-espresso`}>
-        {traduzidos} de {total} textos traduzidos
-      </span>
-    );
-  }
+/** Linha de progresso da tarefa que está rodando: "Passo 2 de 3 · Traduzindo…" e a barrinha. */
+function LinhaAndamento({ rodando }: { rodando: NonNullable<Rodando> }) {
+  const tarefa = rodando.tarefa;
+  const etapa = tarefa?.etapa || "Começando…";
+  const baixando = /baixando|preparando/i.test(etapa);
+  const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
+  const texto =
+    rodando.tipo === "processar" && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos ?? 3} · ${etapa}` : etapa;
   return (
-    <span className={`${etiqueta} bg-lavanda text-espresso`}>
-      <span aria-hidden="true">✦</span>
-      Traduzido
-    </span>
-  );
-}
-
-/** Etiqueta com o estado do texto do capítulo: não lido, lido em parte, lido ou lendo agora. */
-function StatusTexto({
-  capitulo,
-  leitura,
-  erro,
-}: {
-  capitulo: CapituloResumo;
-  leitura?: Leitura;
-  erro: string | null;
-}) {
-  const etiqueta = "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium";
-
-  if (leitura) {
-    const tarefa = leitura.tarefa;
-    const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
-    const texto = tarefa?.total ? `Lendo o texto… ${tarefa.feito} de ${tarefa.total}` : "Lendo o texto…";
-    return (
-      <span className="flex items-center gap-2">
-        <span className={`${etiqueta} bg-rosa-bebe text-espresso`}>{texto}</span>
-        <span className="w-20 sm:w-28">
-          <BarraProgresso fracao={fracao} rotulo={texto} />
-        </span>
+    <div className="mt-1.5 flex items-center gap-2">
+      <span className="min-w-0 truncate text-xs text-cacau">{texto}</span>
+      <span className="w-20 shrink-0 sm:w-28">
+        <BarraProgresso fracao={fracao} rotulo={texto} />
       </span>
-    );
-  }
-  if (erro) {
-    return (
-      <span className={`${etiqueta} bg-pessego text-espresso`} title={erro}>
-        <span aria-hidden="true" className="font-bold text-rosa-escuro">
-          !
-        </span>
-        A leitura parou. {erro}
-      </span>
-    );
-  }
-
-  const { paginas_lidas: lidas, total_paginas: total } = capitulo;
-  if (lidas === 0) {
-    return <span className={`${etiqueta} border border-borda bg-creme text-cacau`}>Texto ainda não lido</span>;
-  }
-  if (lidas < total) {
-    return (
-      <span className={`${etiqueta} bg-baunilha text-espresso`}>
-        Lido em {lidas} de {total} páginas
-      </span>
-    );
-  }
-  return (
-    <span className={`${etiqueta} bg-menta text-espresso`}>
-      <span aria-hidden="true">✓</span>
-      Texto lido · {plural(capitulo.total_blocos, "texto", "textos")}
-    </span>
+    </div>
   );
 }

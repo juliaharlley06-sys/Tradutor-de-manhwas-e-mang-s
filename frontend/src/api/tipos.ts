@@ -24,6 +24,8 @@ export interface CapituloResumo {
   total_blocos: number;
   /** Quantos desses textos já têm tradução. */
   blocos_traduzidos: number;
+  /** Páginas com a limpeza feita e em dia (as "desatualizadas" não contam). */
+  paginas_limpas: number;
   capa_url: string | null;
   criado_em: string;
 }
@@ -55,7 +57,16 @@ export interface Bloco {
   traducao: string | null;
   /** true quando a usuária corrigiu a tradução à mão (a IA nunca sobrescreve). */
   traducao_editada: boolean;
+  /** Escolha da usuária para a limpeza: apagar do desenho (true), manter (false) ou automático (null). */
+  apagar: boolean | null;
+  /** O app acha que é um pedaço do desenho lido por engano (ex.: "公", "000"): o automático não apaga. */
+  parece_desenho: boolean;
+  /** Decisão final: este texto vai ser apagado na limpeza? */
+  sera_apagado: boolean;
 }
+
+/** Limpeza de uma página: não feita, feita, ou feita mas os textos mudaram depois ("desatualizada"). */
+export type EstadoLimpeza = "nao_feita" | "feita" | "desatualizada";
 
 export interface Pagina {
   id: number;
@@ -65,6 +76,9 @@ export interface Pagina {
   imagem_url: string;
   /** true quando o texto desta página já foi lido. */
   ocr_feito: boolean;
+  /** Imagem sem o texto original (já com "?versao=limpa&v=…"); null enquanto não foi limpa. */
+  imagem_limpa_url: string | null;
+  limpeza: EstadoLimpeza;
   blocos: Bloco[];
 }
 
@@ -104,10 +118,36 @@ export interface CorrecaoBloco {
   texto_original?: string;
   /** Tradução corrigida à mão (marca `traducao_editada`). */
   traducao?: string;
+  /** Na limpeza: "sim" = apagar do desenho, "nao" = manter, "auto" = o app decide. */
+  apagar?: EscolhaApagar;
   x?: number;
   y?: number;
   largura?: number;
   altura?: number;
+}
+
+/** Escolha de apagar ou manter um texto na limpeza. */
+export type EscolhaApagar = "sim" | "nao" | "auto";
+
+/** Pedido do "Processar capítulo" (ler → traduzir → limpar, numa tarefa só). */
+export interface PedidoProcessar {
+  /** Só quando a obra ainda não tem idioma (ele passa a ser o da obra). */
+  idioma?: Idioma;
+  /** Tradutor desta vez; vazio = o padrão das Configurações. */
+  motor?: Motor;
+}
+
+/** Pedido para limpar um capítulo (POST /api/capitulos/{id}/limpar). */
+export interface PedidoLimpar {
+  /** true = limpa de novo todas as páginas lidas; sem ele, só as que faltam ou mudaram. */
+  refazer?: boolean;
+}
+
+/** Situação do modelo de limpeza (GET /api/limpeza/modelo). */
+export interface ModeloLimpeza {
+  baixado: boolean;
+  /** Tamanho do download, ex.: "200 MB". */
+  tamanho: string;
 }
 
 /** Resposta 202 das tarefas demoradas (importação por link, leitura de texto). */
@@ -129,6 +169,12 @@ export interface Tarefa {
   erro: string | null;
   /** Recado gentil quando deu certo, mas com ressalvas (ex.: algumas imagens não baixaram). */
   aviso: string | null;
+  /** Só no "Processar capítulo": passo atual (começa em 1), quantos são e o nome do passo. */
+  passo?: number | null;
+  total_passos?: number | null;
+  nome_passo?: string | null;
+  /** Só no "Processar capítulo", no fim: o resumo de cada etapa que fez alguma coisa. */
+  resultados?: string[];
 }
 
 /** Um arquivo escolhido para importar, com o nome (ou caminho, no caso de pastas) a enviar. */

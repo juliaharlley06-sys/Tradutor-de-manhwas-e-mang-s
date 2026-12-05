@@ -3,8 +3,10 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErroApi, mensagemDeErro } from "../api/cliente";
 import { useAdicionarBloco, useApagarBloco, useCapitulo, useCorrigirBloco, useObra } from "../api/consultas";
 import { leituraEmAndamento, useLeitura, type Leitura } from "../api/leituras";
+import { limpezaEmAndamento, useLimpeza, type Limpeza } from "../api/limpezas";
+import { processamentoEmAndamento, useProcessamento } from "../api/processamentos";
 import { traducaoEmAndamento, useTraducao, type Traducao } from "../api/traducoes";
-import type { AreaNova, Bloco, CapituloDetalhe, Idioma, Pagina } from "../api/tipos";
+import type { AreaNova, Bloco, CapituloDetalhe, EscolhaApagar, Idioma, Pagina } from "../api/tipos";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { classesEntrada } from "../components/Campo";
@@ -14,15 +16,26 @@ import {
   IconeAnterior,
   IconeArea,
   IconeBalao,
+  IconeBorracha,
   IconeFechar,
   IconeLivro,
   IconeLixeira,
+  IconeProcessar,
   IconeProximo,
   IconeTraduzir,
   IconeVoltar,
 } from "../components/Icones";
 import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
+import { EXPLICACAO_LIMPEZA, LimparCapitulo, type PedidoLimpeza } from "../components/LimparCapitulo";
+import {
+  capituloPronto,
+  estadoDoCapitulo,
+  EXPLICACAO_PROCESSAR,
+  ProcessarCapitulo,
+  type PedidoProcessamento,
+} from "../components/ProcessarCapitulo";
+import { TrocaVersao, type Versao } from "../components/TrocaVersao";
 import { Mascote } from "../components/Mascote";
 import { formatarNumero, plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
@@ -43,6 +56,13 @@ export function RevisarTextos() {
   const traducao = useTraducao(id);
   const traduzindo = traducaoEmAndamento(traducao);
   const [pedidoTraducao, setPedidoTraducao] = useState<PedidoTraducao | null>(null);
+  const limpeza = useLimpeza(id);
+  const limpando = limpezaEmAndamento(limpeza);
+  const [pedidoLimpeza, setPedidoLimpeza] = useState<PedidoLimpeza | null>(null);
+  const processando = processamentoEmAndamento(useProcessamento(id));
+  const [pedidoProcessar, setPedidoProcessar] = useState<PedidoProcessamento | null>(null);
+  // Original ou limpa: vale para todas as páginas enquanto a tela estiver aberta.
+  const [versao, setVersao] = useState<Versao>("original");
 
   const total = dados?.paginas.length ?? 0;
   const pedida = Math.trunc(Number(busca.get("pagina")) || 1);
@@ -73,6 +93,13 @@ export function RevisarTextos() {
         lendo={leituraEmAndamento(leitura)}
         traduzindo={traduzindo}
         aoTraduzir={(refazer) => dados && setPedidoTraducao({ capituloId: dados.id, numero: dados.numero, refazer })}
+        limpando={limpando}
+        aoLimpar={(refazer) => dados && setPedidoLimpeza({ capituloId: dados.id, numero: dados.numero, refazer })}
+        processando={processando}
+        aoProcessar={() =>
+          dados &&
+          setPedidoProcessar({ capituloId: dados.id, numero: dados.numero, feito: estadoDoCapitulo(dados) })
+        }
       />
 
       <main>
@@ -111,6 +138,17 @@ export function RevisarTextos() {
             idioma={obra.data?.idioma_original ?? null}
             leitura={leituraEmAndamento(leitura) ? leitura : null}
             traducao={traduzindo ? traducao : null}
+            limpeza={limpando ? limpeza : null}
+            versao={versao}
+            aoTrocarVersao={setVersao}
+            aoLimparPagina={() =>
+              setPedidoLimpeza({
+                capituloId: dados.id,
+                numero: dados.numero,
+                refazer: true,
+                pagina: { id: pagina.id, numero },
+              })
+            }
             podeLer={obra.data != null}
             aoLerTexto={() => setPedidoLeitura({ capituloId: dados.id, numero: dados.numero, refazer: false })}
           />
@@ -135,6 +173,33 @@ export function RevisarTextos() {
           oferecerRevisao={false}
         />
       )}
+
+      {dados && (
+        <LimparCapitulo
+          pedido={pedidoLimpeza}
+          obraId={dados.obra_id}
+          aoFechar={() => {
+            setPedidoLimpeza(null);
+            // Depois de limpar, já mostra o resultado.
+            if (dados.paginas.some((p) => p.imagem_limpa_url)) setVersao("limpa");
+          }}
+          oferecerLeitor={false}
+        />
+      )}
+
+      {dados && (
+        <ProcessarCapitulo
+          pedido={pedidoProcessar}
+          obraId={dados.obra_id}
+          idiomaObra={obra.data?.idioma_original ?? null}
+          aoFechar={() => {
+            setPedidoProcessar(null);
+            // Depois de processar, já mostra as páginas limpas.
+            if (dados.paginas.some((p) => p.imagem_limpa_url)) setVersao("limpa");
+          }}
+          oferecerRevisao={false}
+        />
+      )}
     </div>
   );
 }
@@ -149,6 +214,10 @@ function BarraRevisao({
   lendo,
   traduzindo,
   aoTraduzir,
+  limpando,
+  aoLimpar,
+  processando,
+  aoProcessar,
 }: {
   capitulo?: CapituloDetalhe;
   numero: number;
@@ -157,7 +226,13 @@ function BarraRevisao({
   lendo: boolean;
   traduzindo: boolean;
   aoTraduzir: (refazer: boolean) => void;
+  limpando: boolean;
+  aoLimpar: (refazer: boolean) => void;
+  processando: boolean;
+  aoProcessar: () => void;
 }) {
+  // "Processar" é a ação principal enquanto faltar alguma etapa (ou enquanto roda).
+  const mostrarProcessar = capitulo != null && !lendo && (processando || !capituloPronto(estadoDoCapitulo(capitulo)));
   return (
     <header className="sticky top-0 z-30 h-barra border-b border-borda/80 bg-leitor/95 backdrop-blur-sm">
       <nav aria-label="Revisão" className="mx-auto flex h-full max-w-[90rem] items-center gap-1.5 px-2 sm:gap-3 sm:px-4">
@@ -199,9 +274,30 @@ function BarraRevisao({
           </div>
         )}
 
-        {/* Traduzir só depois que algum texto foi lido */}
-        {capitulo && capitulo.total_blocos > 0 && !lendo && (
+        {mostrarProcessar && (
+          <button
+            type="button"
+            onClick={aoProcessar}
+            title={processando ? "Ver o andamento" : `Continuar: ${EXPLICACAO_PROCESSAR}`}
+            aria-label={processando ? "Processando… ver o andamento" : "Continuar a processar o capítulo"}
+            className={
+              "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm transition-colors md:px-3.5 " +
+              (processando
+                ? "text-cacau hover:bg-rosa-bebe hover:text-rosa-escuro"
+                : "border border-peonia-forte/60 bg-peonia font-medium text-espresso hover:bg-peonia-forte")
+            }
+          >
+            <IconeProcessar tamanho={18} className={processando ? "motion-safe:animate-brilho" : undefined} />
+            <span className="sr-only md:not-sr-only">{processando ? "Processando…" : "Continuar"}</span>
+          </button>
+        )}
+
+        {/* Traduzir e limpar avulsos: só depois que algum texto foi lido */}
+        {capitulo && capitulo.total_blocos > 0 && !lendo && !processando && (
           <BotaoTraduzirBarra capitulo={capitulo} traduzindo={traduzindo} aoTraduzir={aoTraduzir} />
+        )}
+        {capitulo && capitulo.total_blocos > 0 && !lendo && !processando && (
+          <BotaoLimparBarra capitulo={capitulo} limpando={limpando} aoLimpar={aoLimpar} />
         )}
 
         {capitulo && (
@@ -232,21 +328,43 @@ function BotaoTraduzirBarra({
   const { blocos_traduzidos: traduzidos, total_blocos: totalBlocos } = capitulo;
   const tudo = traduzidos > 0 && traduzidos >= totalBlocos;
   const rotulo = traduzindo ? "Traduzindo…" : tudo ? "Traduzir de novo" : traduzidos > 0 ? "Traduzir o resto" : "Traduzir";
-  const destaque = !traduzindo && !tudo; // o próximo passo fica em rosa
+  // Etapa avulsa e discreta: o destaque da barra é o "Continuar" (processar).
   return (
     <button
       type="button"
       onClick={() => aoTraduzir(tudo && !traduzindo)}
       title={tudo ? "Traduz de novo o que foi traduzido automaticamente. As traduções corrigidas à mão ficam." : rotulo}
-      className={
-        "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm transition-colors md:px-3.5 " +
-        (destaque
-          ? "border border-peonia-forte/60 bg-peonia font-medium text-espresso hover:bg-peonia-forte"
-          : "text-cacau hover:bg-rosa-bebe hover:text-rosa-escuro")
-      }
+      aria-label={rotulo}
+      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro lg:px-3.5"
     >
       <IconeTraduzir tamanho={18} className={traduzindo ? "motion-safe:animate-brilho" : undefined} />
-      <span className="sr-only md:not-sr-only">{rotulo}</span>
+      <span className="sr-only lg:not-sr-only">{rotulo}</span>
+    </button>
+  );
+}
+
+/** Botão da barra de cima: "Limpar capítulo", "Limpar de novo" ou "Limpando…". */
+function BotaoLimparBarra({
+  capitulo,
+  limpando,
+  aoLimpar,
+}: {
+  capitulo: CapituloDetalhe;
+  limpando: boolean;
+  aoLimpar: (refazer: boolean) => void;
+}) {
+  const tudo = capitulo.paginas_limpas > 0 && capitulo.paginas_limpas >= capitulo.total_paginas;
+  const rotulo = limpando ? "Limpando…" : tudo ? "Limpar de novo" : "Limpar capítulo";
+  return (
+    <button
+      type="button"
+      onClick={() => aoLimpar(tudo && !limpando)}
+      title={`${rotulo}. ${EXPLICACAO_LIMPEZA}`}
+      aria-label={rotulo}
+      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro lg:px-3.5"
+    >
+      <IconeBorracha tamanho={18} className={limpando ? "motion-safe:animate-brilho" : undefined} />
+      <span className="sr-only lg:not-sr-only">{rotulo}</span>
     </button>
   );
 }
@@ -277,6 +395,10 @@ function RevisaoDaPagina({
   idioma,
   leitura,
   traducao,
+  limpeza,
+  versao,
+  aoTrocarVersao,
+  aoLimparPagina,
   podeLer,
   aoLerTexto,
 }: {
@@ -288,6 +410,10 @@ function RevisaoDaPagina({
   idioma: Idioma | null;
   leitura: Leitura | null;
   traducao: Traducao | null;
+  limpeza: Limpeza | null;
+  versao: Versao;
+  aoTrocarVersao: (versao: Versao) => void;
+  aoLimparPagina: () => void;
   podeLer: boolean;
   aoLerTexto: () => void;
 }) {
@@ -301,6 +427,9 @@ function RevisaoDaPagina({
   const blocos = [...pagina.blocos].sort((a, b) => a.ordem - b.ordem);
   const comTexto = blocos.filter((b) => b.texto_original.trim()).length;
   const traduzidosNaPagina = blocos.filter((b) => b.traducao).length;
+  const temLimpa = pagina.imagem_limpa_url != null;
+  const mostrarLimpa = versao === "limpa" && temLimpa;
+  const desatualizada = pagina.limpeza === "desatualizada";
 
   // Teclado: Esc cancela o desenho; ← → trocam de página (fora dos campos de texto).
   useEffect(() => {
@@ -310,15 +439,21 @@ function RevisaoDaPagina({
         setDesenhando(false);
         return;
       }
-      if (evento.key !== "ArrowLeft" && evento.key !== "ArrowRight") return;
+      const tecla = evento.key.toLowerCase();
+      if (evento.key !== "ArrowLeft" && evento.key !== "ArrowRight" && tecla !== "l") return;
       if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
       if (desenhando || ehCampoDeTexto(evento.target) || document.querySelector("dialog[open]")) return;
       evento.preventDefault();
+      // L alterna entre a página original e a limpa.
+      if (tecla === "l") {
+        if (temLimpa) aoTrocarVersao(versao === "limpa" ? "original" : "limpa");
+        return;
+      }
       irPara(numero + (evento.key === "ArrowRight" ? 1 : -1));
     }
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
-  }, [desenhando, irPara, numero]);
+  }, [desenhando, irPara, numero, temLimpa, versao, aoTrocarVersao]);
 
   /** Clique numa caixa da página: seleciona e mostra o texto no painel. */
   function selecionarPelaCaixa(bloco: Bloco) {
@@ -385,7 +520,24 @@ function RevisaoDaPagina({
           </div>
         )}
 
+        {temLimpa && (
+          <div className="mx-auto mb-3 flex w-fit max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
+            <TrocaVersao valor={mostrarLimpa ? "limpa" : "original"} aoTrocar={aoTrocarVersao} />
+            {desatualizada ? (
+              <span className="rounded-full bg-baunilha px-2.5 py-0.5 text-xs font-medium text-espresso">
+                <span aria-hidden="true">⋆ </span>mudou depois da limpeza
+              </span>
+            ) : (
+              <span className="text-xs text-cacau">
+                Tecla <kbd className="rounded border border-borda bg-white px-1 font-sans">L</kbd> alterna
+              </span>
+            )}
+          </div>
+        )}
+
         <QuadroPagina
+          src={mostrarLimpa && pagina.imagem_limpa_url ? pagina.imagem_limpa_url : pagina.imagem_url}
+          versaoLimpa={mostrarLimpa}
           pagina={pagina}
           numero={numero}
           total={total}
@@ -453,6 +605,28 @@ function RevisaoDaPagina({
                   <TraduzindoAgora traducao={traducao} />
                 </div>
               )}
+              {limpeza && (
+                <div className="mt-4">
+                  <LimpandoAgora limpeza={limpeza} />
+                </div>
+              )}
+              {desatualizada && !limpeza && (
+                <div className="mt-4 rounded-2xl border border-estrela bg-baunilha/80 px-4 py-3">
+                  <p className="text-sm font-medium text-espresso">
+                    <span aria-hidden="true" className="text-rosa-escuro">
+                      ⋆{" "}
+                    </span>
+                    Esta página mudou depois da limpeza
+                  </p>
+                  <p className="mt-0.5 text-[0.8rem] leading-relaxed text-cacau">
+                    Os textos ou as escolhas de apagar e manter mudaram. Limpe de novo para a imagem limpa ficar em dia.
+                  </p>
+                  <Botao variante="secundario" tamanho="sm" className="mt-2.5" onClick={aoLimparPagina}>
+                    <IconeBorracha tamanho={16} />
+                    Limpar esta página de novo
+                  </Botao>
+                </div>
+              )}
 
               <Botao
                 variante={desenhando ? "fantasma" : "secundario"}
@@ -515,7 +689,8 @@ function RevisaoDaPagina({
                     ♡{" "}
                   </span>
                   Clique numa caixa da página para achar o texto aqui. As correções do original e da tradução são
-                  salvas quando você sai do campo. As setas ← → trocam de página.
+                  salvas quando você sai do campo. As setas ← → trocam de página. Caixas tracejadas ficam no desenho
+                  na limpeza. {EXPLICACAO_LIMPEZA}
                 </p>
               )}
             </>
@@ -540,6 +715,8 @@ function posicao(area: AreaNova, pagina: Pagina) {
 }
 
 function QuadroPagina({
+  src,
+  versaoLimpa,
   pagina,
   numero,
   total,
@@ -550,6 +727,8 @@ function QuadroPagina({
   aoSelecionar,
   aoDesenhar,
 }: {
+  src: string;
+  versaoLimpa: boolean;
   pagina: Pagina;
   numero: number;
   total: number;
@@ -564,10 +743,10 @@ function QuadroPagina({
     // Nunca estica a página além do tamanho original (esticar deixa a arte borrada).
     <div className="relative mx-auto w-full select-none" style={{ maxWidth: pagina.largura }}>
       <img
-        src={pagina.imagem_url}
+        src={src}
         width={pagina.largura}
         height={pagina.altura}
-        alt={`Página ${pagina.ordem} de ${total}`}
+        alt={`Página ${pagina.ordem} de ${total}${versaoLimpa ? " (limpa)" : ""}`}
         draggable={false}
         className="block h-auto w-full"
       />
@@ -618,13 +797,19 @@ function CaixaBloco({
       onClick={aoClicar}
       tabIndex={inativo ? -1 : undefined}
       aria-pressed={selecionado}
-      aria-label={`Texto ${bloco.ordem}: ${resumo ? resumo.slice(0, 80) : "sem texto"}`}
-      title={(resumo || "Sem texto") + (traducao ? `\n→ ${traducao}` : "")}
+      aria-label={`Texto ${bloco.ordem}: ${resumo ? resumo.slice(0, 80) : "sem texto"}${bloco.sera_apagado ? "" : " (fica no desenho)"}`}
+      title={(resumo || "Sem texto") + (traducao ? `\n→ ${traducao}` : "") + (bloco.sera_apagado ? "" : "\n(fica no desenho)")}
       className={
         "absolute rounded-[3px] border-rosa-escuro shadow-caixa transition-[background-color,border-width] duration-150 " +
         "scroll-my-24 focus-visible:outline-offset-1 " +
         (inativo ? "pointer-events-none " : "cursor-pointer ") +
-        (selecionado ? "z-10 border-[3px] bg-peonia/40" : "border-2 bg-rosa-escuro/[0.07] hover:bg-peonia/30")
+        // Textos que ficam no desenho: tracejado e mais apagadinho.
+        (bloco.sera_apagado ? "" : "border-dashed opacity-75 ") +
+        (selecionado
+          ? "z-10 border-[3px] bg-peonia/40"
+          : bloco.sera_apagado
+            ? "border-2 bg-rosa-escuro/[0.07] hover:bg-peonia/30"
+            : "border-2 bg-transparent hover:bg-peonia/20")
       }
       style={posicao(bloco, pagina)}
     >
@@ -788,6 +973,25 @@ function TraduzindoAgora({ traducao }: { traducao: Traducao }) {
   );
 }
 
+function LimpandoAgora({ limpeza }: { limpeza: Limpeza }) {
+  const tarefa = limpeza.tarefa;
+  const etapa = tarefa?.etapa || "Começando a limpar…";
+  const baixando = /baixando/i.test(etapa);
+  const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
+  return (
+    <div className="rounded-2xl border border-azul-bebe bg-azul-bebe/45 px-4 py-3">
+      <p role="status" className="flex items-center gap-1.5 text-sm text-espresso">
+        <IconeBorracha tamanho={16} className="shrink-0 text-rosa-escuro" />
+        {etapa}
+      </p>
+      <div className="mt-2">
+        <BarraProgresso fracao={fracao} rotulo={etapa} />
+      </div>
+      <p className="mt-1.5 text-[0.75rem] text-cacau">A versão limpa aparece aqui quando cada página ficar pronta.</p>
+    </div>
+  );
+}
+
 // ---------- Painel: cada texto ----------
 
 function ItemBloco({
@@ -809,6 +1013,7 @@ function ItemBloco({
 }) {
   const corrigir = useCorrigirBloco(capituloId);
   const corrigirTraducao = useCorrigirBloco(capituloId);
+  const corrigirApagar = useCorrigirBloco(capituloId);
   const apagar = useApagarBloco(capituloId);
   const [rascunho, setRascunho] = useState(bloco.texto_original);
   const [focado, setFocado] = useState(false);
@@ -861,7 +1066,7 @@ function ItemBloco({
   const duvida = !bloco.editado && bloco.confianca < 0.8;
   const vazio = !rascunho.trim();
   const semTraducao = bloco.traducao == null;
-  const salvando = corrigir.isPending || corrigirTraducao.isPending;
+  const salvando = corrigir.isPending || corrigirTraducao.isPending || corrigirApagar.isPending;
   const etiqueta = "rounded-full px-2 py-0.5 text-[0.7rem] font-medium text-espresso";
 
   return (
@@ -976,6 +1181,19 @@ function ItemBloco({
         </p>
       )}
 
+      <EscolhaApagarBloco
+        bloco={bloco}
+        ocupado={corrigirApagar.isPending}
+        aoEscolher={(apagar) =>
+          corrigirApagar.mutate({ bloco, correcao: { apagar } }, { onSuccess: () => setSalvo(true) })
+        }
+      />
+      {corrigirApagar.isError && (
+        <p role="alert" className="mt-1.5 text-[0.8rem] text-rosa-escuro">
+          Não salvou: {mensagemDeErro(corrigirApagar.error)}
+        </p>
+      )}
+
       {confirmando && (
         <ConfirmarApagar
           ocupado={apagar.isPending}
@@ -989,6 +1207,74 @@ function ItemBloco({
         />
       )}
     </li>
+  );
+}
+
+/**
+ * Na limpeza: apagar este texto do desenho, manter, ou deixar o app decidir (automático).
+ * Rádios do navegador com cara de etiquetas (setas do teclado funcionam).
+ */
+function EscolhaApagarBloco({
+  bloco,
+  ocupado,
+  aoEscolher,
+}: {
+  bloco: Bloco;
+  ocupado: boolean;
+  aoEscolher: (escolha: EscolhaApagar) => void;
+}) {
+  const nome = useId();
+  const atual: EscolhaApagar = bloco.apagar == null ? "auto" : bloco.apagar ? "sim" : "nao";
+  const opcoes: { valor: EscolhaApagar; texto: string }[] = [
+    // No automático, o texto entre parênteses diz o que vai acontecer.
+    { valor: "auto", texto: atual === "auto" ? `Automático (${bloco.sera_apagado ? "apaga" : "mantém"})` : "Automático" },
+    { valor: "sim", texto: "Apagar do desenho" },
+    { valor: "nao", texto: "Manter no desenho" },
+  ];
+
+  return (
+    <fieldset disabled={ocupado} className="mt-3 border-t border-borda/80 pt-2.5">
+      <legend className="sr-only">Na limpeza da página</legend>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span aria-hidden="true" className="mr-0.5 inline-flex items-center gap-1 text-[0.75rem] font-medium text-cacau">
+          <IconeBorracha tamanho={14} className="text-rosa-escuro" />
+          Na limpeza:
+        </span>
+        {opcoes.map((opcao) => {
+          const escolhido = atual === opcao.valor;
+          return (
+            <label
+              key={opcao.valor}
+              className={
+                "cursor-pointer rounded-full border px-2.5 py-1 text-[0.75rem] transition-colors " +
+                "has-[:focus-visible]:outline-[2.5px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rosa-escuro " +
+                "has-[:disabled]:cursor-wait " +
+                (escolhido
+                  ? "border-rosa-escuro bg-rosa-bebe font-medium text-espresso"
+                  : "border-borda bg-white text-cacau hover:border-peonia hover:text-espresso")
+              }
+            >
+              <input
+                type="radio"
+                name={nome}
+                value={opcao.valor}
+                checked={escolhido}
+                onChange={() => aoEscolher(opcao.valor)}
+                className="sr-only"
+              />
+              {opcao.texto}
+            </label>
+          );
+        })}
+      </div>
+      {atual === "auto" && bloco.parece_desenho && (
+        <p className="mt-2 rounded-xl bg-lavanda/60 px-3 py-2 text-[0.75rem] leading-relaxed text-espresso">
+          <span aria-hidden="true">✦ </span>
+          <strong className="font-medium">Parece parte do desenho</strong>, então não vou apagar. Se for um texto de
+          verdade, escolha “Apagar do desenho”.
+        </p>
+      )}
+    </fieldset>
   );
 }
 

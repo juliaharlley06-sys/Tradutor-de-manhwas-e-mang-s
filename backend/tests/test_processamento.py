@@ -1,0 +1,169 @@
+"""Testes do botão único "Processar capítulo" (ler → traduzir → limpar)."""
+
+import io
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.main import app
+from app.pipeline import limpeza as motor_limpeza
+from app.pipeline import ocr
+from app.pipeline import traducao_local as local
+from app.pipeline.ocr import BlocoDetectado, Linha
+from app.services import configuracoes, tarefas
+
+
+def _png():
+    buffer = io.BytesIO()
+    Image.new("RGB", (300, 400), "white").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+class LeitorFalso:
+    def __init__(self):
+        self.trava = ocr.leitor.trava
+        self.paginas_lidas = 0
+
+    def preparar(self, idioma):
+        pass
+
+    def ler_pagina(self, caminho, idioma):
+        self.paginas_lidas += 1
+        caixa = [[20, 20], [200, 20], [200, 50], [20, 50]]
+        return [BlocoDetectado(20, 20, 181, 31, "HELLO!", 0.97, False, [Linha("HELLO!", 0.97, caixa)])]
+
+
+class TradutorFalso:
+    def __init__(self):
+        self.trava = threading.Lock()
+
+    def baixar(self, ao_avisar):
+        pass
+
+    def carregar(self):
+        pass
+
+    def descarregar(self):
+        pass
+
+    def traduzir(self, textos, idioma):
+        return ["Olá!" for _ in textos]
+
+
+class ReconstrutorFalso(TradutorFalso):
+    def reconstruir(self, recorte, mascara):
+        return recorte
+
+
+@pytest.fixture
+def falsos(monkeypatch):
+    leitor = LeitorFalso()
+    monkeypatch.setattr("app.services.leitura.leitor", leitor)
+    monkeypatch.setattr(local, "tradutor_local", TradutorFalso())
+    monkeypatch.setattr(motor_limpeza, "reconstrutor", ReconstrutorFalso())
+    monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
+    configuracoes._gravar({})
+    yield leitor
+    configuracoes._gravar({})
+
+
+def _esperar(client, tarefa_id):
+    for _ in range(300):
+        tarefa = client.get(f"/api/tarefas/{tarefa_id}").json()
+        if tarefa["estado"] != "em_andamento":
+            return tarefa
+        time.sleep(0.02)
+    raise AssertionError("a tarefa não terminou")
+
+
+def _capitulo(client, idioma=None):
+    obra = client.post("/api/obras", json={"titulo": "Tudo de uma vez", "idioma_original": idioma}).json()
+    cap = client.post(
+        f"/api/obras/{obra['id']}/capitulos",
+        files=[("arquivos", (f"{n}.png", _png(), "image/png")) for n in (1, 2)],
+    ).json()
+    return obra, cap
+
+
+def test_processar_faz_tudo_numa_tarefa_so(falsos):
+    with TestClient(app) as client:
+        obra, cap = _capitulo(client)
+        # Sem idioma: pede o idioma.
+        resposta = client.post(f"/api/capitulos/{cap['id']}/processar", json={})
+        assert resposta.status_code == 422 and "idioma" in resposta.json()["detail"]
+        # Claude pedido sem chave: avisa antes de começar.
+        resposta = client.post(f"/api/capitulos/{cap['id']}/processar", json={"idioma": "en", "motor": "claude"})
+        assert resposta.status_code == 422 and "chave" in resposta.json()["detail"]
+
+        tarefa_id = client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"]
+        passos_vistos = set()
+        for _ in range(300):
+            tarefa = client.get(f"/api/tarefas/{tarefa_id}").json()
+            if tarefa["passo"]:
+                passos_vistos.add((tarefa["passo"], tarefa["nome_passo"]))
+            if tarefa["estado"] != "em_andamento":
+                break
+            time.sleep(0.005)
+        assert tarefa["estado"] == "concluida", tarefa
+        assert tarefa["total_passos"] == 3
+        assert tarefa["etapa"] == "Pronto! O capítulo foi processado."
+        assert tarefa["resultados"] == [
+            "Encontrei 2 textos em 2 páginas.",
+            "Traduzi 2 textos com o tradutor gratuito do computador. Custo: grátis. "
+            "Revise com carinho: ele traduz cada balão sozinho.",
+            "Apaguei 2 textos em 2 páginas. O original continua guardado.",
+        ]
+        assert passos_vistos <= {(1, "Ler o texto"), (2, "Traduzir"), (3, "Limpar as páginas")}
+
+        detalhe = client.get(f"/api/capitulos/{cap['id']}").json()
+        assert (detalhe["paginas_lidas"], detalhe["blocos_traduzidos"], detalhe["paginas_limpas"]) == (2, 2, 2)
+        assert all(b["traducao"] == "OLÁ!" for p in detalhe["paginas"] for b in p["blocos"])
+        assert client.get(f"/api/obras/{obra['id']}").json()["idioma_original"] == "en"
+
+        # De novo: nada para refazer, cada passo diz que já estava feito.
+        tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])
+        assert tarefa["estado"] == "concluida"
+        assert "já foi lido" in tarefa["resultados"][0] and "já estão" in tarefa["resultados"][2]
+        assert falsos.paginas_lidas == 2
+
+
+def test_capitulo_ocupado_recusa_outra_tarefa(falsos):
+    with TestClient(app) as client:
+        _obra, cap = _capitulo(client, "en")
+        trava = threading.Event()
+        tarefas.iniciar(lambda _tid: trava.wait(5), capitulo_id=cap["id"])
+        try:
+            for rota, corpo in (("processar", {}), ("traduzir", {}), ("limpar", {}), ("ler-texto", {})):
+                resposta = client.post(f"/api/capitulos/{cap['id']}/{rota}", json=corpo)
+                assert resposta.status_code == 409, rota
+                assert "já está sendo processado" in resposta.json()["detail"]
+        finally:
+            trava.set()
+        time.sleep(0.1)
+        assert not tarefas.capitulo_ocupado(cap["id"])
+
+
+def test_erro_no_meio_para_e_continua_depois(falsos, monkeypatch):
+    def quebrar(*_args, **_kwargs):
+        from app.pipeline.importacao import ErroImportacao
+
+        raise ErroImportacao("Sem internet.")
+
+    monkeypatch.setattr(TradutorFalso, "traduzir", quebrar)
+    with TestClient(app) as client:
+        _obra, cap = _capitulo(client, "en")
+        tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])
+        assert (tarefa["estado"], tarefa["erro"], tarefa["passo"]) == ("erro", "Sem internet.", 2)
+        assert client.get(f"/api/capitulos/{cap['id']}").json()["paginas_lidas"] == 2  # o passo 1 ficou feito
+
+        monkeypatch.undo()  # "a internet voltou"
+        monkeypatch.setattr("app.services.leitura.leitor", falsos)
+        monkeypatch.setattr(local, "tradutor_local", TradutorFalso())
+        monkeypatch.setattr(motor_limpeza, "reconstrutor", ReconstrutorFalso())
+        monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
+        tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])
+        assert tarefa["estado"] == "concluida"
+        assert falsos.paginas_lidas == 2  # não leu de novo

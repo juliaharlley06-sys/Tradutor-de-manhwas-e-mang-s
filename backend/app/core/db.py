@@ -27,8 +27,17 @@ def migrar() -> None:
     """Adiciona colunas novas em bancos criados por versões anteriores do app."""
     colunas_novas = {
         "obras": {"idioma_original": "VARCHAR(5)"},
-        "paginas": {"ocr_feito_em": "DATETIME"},
-        "blocos": {"traducao": "TEXT", "traducao_editada": "BOOLEAN NOT NULL DEFAULT 0"},
+        "paginas": {
+            "ocr_feito_em": "DATETIME",
+            "arquivo_limpo": "VARCHAR(500)",
+            "limpeza_feita_em": "DATETIME",
+            "limpeza_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
+        },
+        "blocos": {
+            "traducao": "TEXT",
+            "traducao_editada": "BOOLEAN NOT NULL DEFAULT 0",
+            "apagar": "BOOLEAN",
+        },
     }
     with engine.begin() as conexao:
         for tabela, colunas in colunas_novas.items():

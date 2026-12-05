@@ -1,6 +1,7 @@
 """Rotas da biblioteca: obras, capítulos e páginas."""
 
 import shutil
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
@@ -12,6 +13,7 @@ from app.core.config import DATA_DIR
 from app.core.db import SessionLocal, get_db
 from app.models import schemas
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
+from app.pipeline.limpeza import parece_desenho, sera_apagado
 from app.pipeline import download_url
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
 from app.services import tarefas
@@ -41,6 +43,33 @@ def _url_imagem(pagina: Pagina) -> str:
     return f"/api/paginas/{pagina.id}/imagem"
 
 
+def _url_imagem_limpa(pagina: Pagina) -> str | None:
+    if pagina.limpeza_feita_em is None:
+        return None
+    # O "v" muda a cada limpeza, para o navegador não mostrar a versão antiga guardada.
+    return f"/api/paginas/{pagina.id}/imagem?versao=limpa&v={int(pagina.limpeza_feita_em.timestamp())}"
+
+
+def _estado_limpeza(pagina: Pagina) -> str:
+    if pagina.limpeza_feita_em is None:
+        return "nao_feita"
+    return "desatualizada" if pagina.limpeza_desatualizada else "feita"
+
+
+def pagina_out(pagina: Pagina) -> schemas.PaginaOut:
+    return schemas.PaginaOut(
+        id=pagina.id,
+        ordem=pagina.ordem,
+        largura=pagina.largura,
+        altura=pagina.altura,
+        imagem_url=_url_imagem(pagina),
+        ocr_feito=pagina.ocr_feito_em is not None,
+        imagem_limpa_url=_url_imagem_limpa(pagina),
+        limpeza=_estado_limpeza(pagina),
+        blocos=[bloco_out(b) for b in pagina.blocos],
+    )
+
+
 def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
     return schemas.BlocoOut(
         id=bloco.id,
@@ -56,6 +85,9 @@ def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
         editado=bloco.editado,
         traducao=bloco.traducao,
         traducao_editada=bloco.traducao_editada,
+        apagar=bloco.apagar,
+        parece_desenho=parece_desenho(bloco.texto_original, bloco.confianca, bloco.editado),
+        sera_apagado=sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado),
     )
 
 
@@ -68,6 +100,7 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         paginas_lidas=sum(1 for p in capitulo.paginas if p.ocr_feito_em is not None),
         total_blocos=sum(len(p.blocos) for p in capitulo.paginas),
         blocos_traduzidos=sum(1 for p in capitulo.paginas for b in p.blocos if b.traducao),
+        paginas_limpas=sum(1 for p in capitulo.paginas if _estado_limpeza(p) == "feita"),
         capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
         criado_em=capitulo.criado_em,
     )
@@ -255,18 +288,7 @@ def detalhar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
         **_capitulo_resumo(capitulo).model_dump(),
         obra_id=capitulo.obra_id,
         obra_titulo=capitulo.obra.titulo,
-        paginas=[
-            schemas.PaginaOut(
-                id=p.id,
-                ordem=p.ordem,
-                largura=p.largura,
-                altura=p.altura,
-                imagem_url=_url_imagem(p),
-                ocr_feito=p.ocr_feito_em is not None,
-                blocos=[bloco_out(b) for b in p.blocos],
-            )
-            for p in capitulo.paginas
-        ],
+        paginas=[pagina_out(p) for p in capitulo.paginas],
         capitulo_anterior_id=irmaos[posicao - 1].id if posicao > 0 else None,
         proximo_capitulo_id=irmaos[posicao + 1].id if posicao + 1 < len(irmaos) else None,
     )
@@ -285,11 +307,18 @@ def apagar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
 # ---------- Páginas ----------
 
 @router.get("/paginas/{pagina_id}/imagem")
-def imagem_da_pagina(pagina_id: int, db: Session = Depends(get_db)):
+def imagem_da_pagina(
+    pagina_id: int, versao: Literal["original", "limpa"] = "original", db: Session = Depends(get_db)
+):
+    """A imagem da página. `versao=limpa` devolve a imagem sem o texto original
+    (ou o próprio original, se a página não tinha nada para apagar)."""
     pagina = db.get(Pagina, pagina_id)
     if pagina is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Página não encontrada.")
-    caminho = DATA_DIR / pagina.arquivo
+    if versao == "limpa" and pagina.limpeza_feita_em is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Esta página ainda não foi limpa.")
+    usar_limpa = versao == "limpa" and pagina.arquivo_limpo
+    caminho = DATA_DIR / (pagina.arquivo_limpo if usar_limpa else pagina.arquivo)
     if not caminho.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "O arquivo da página sumiu do disco.")
     return FileResponse(

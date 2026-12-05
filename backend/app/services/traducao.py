@@ -82,7 +82,10 @@ def traduzir_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, qual_moto
     if dados.total_textos == 0:
         if dados.paginas_lidas == 0:
             raise ErroImportacao("Leia o texto do capítulo antes de traduzir.")
-        raise ErroImportacao("Não há textos para traduzir neste capítulo.")
+        tarefas.atualizar(
+            tarefa_id, estado="concluida", etapa="Não encontrei textos para traduzir.", capitulo_id=capitulo_id
+        )
+        return
     if not dados.pendentes:
         tarefas.atualizar(
             tarefa_id,

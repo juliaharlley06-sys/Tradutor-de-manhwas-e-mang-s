@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ErroApi, mensagemDeErro } from "../api/cliente";
+import { capituloOcupado, ErroApi, mensagemDeErro } from "../api/cliente";
 import {
   erroDaLeitura,
   esquecerLeitura,
@@ -17,6 +17,7 @@ import type { Idioma } from "../api/tipos";
 import { formatarNumero } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
+import { CapituloOcupado } from "./CapituloOcupado";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
 import { IconeBalao, IconeRecomecar } from "./Icones";
 import { EscolhaIdioma } from "./Idioma";
@@ -66,12 +67,15 @@ function JanelaLerTexto({
   });
   const [idioma, setIdioma] = useState<Idioma | null>(idiomaObra);
   const [erroInicio, setErroInicio] = useState<string | null>(null);
+  // 409: o capítulo já tem outra tarefa rodando (ex.: está sendo processado).
+  const [ocupado, setOcupado] = useState(false);
   // A leitura guardada só vale para esta janela depois que ela começou (ou se já estava em andamento).
   const [acompanhando, setAcompanhando] = useState(jaLendo);
   const iniciou = useRef(false);
 
   function comecar(refazerAgora: boolean) {
     setErroInicio(null);
+    setOcupado(false);
     setFase("acompanhar");
     setAcompanhando(true);
     esquecerLeitura(capituloId); // tira da memória uma leitura antiga que já terminou
@@ -84,6 +88,7 @@ function JanelaLerTexto({
     }).catch((erro) => {
       setAcompanhando(false);
       const mensagem = mensagemDeErro(erro);
+      if (capituloOcupado(erro)) setOcupado(true);
       if (erro instanceof ErroApi && erro.status === 422 && !idiomaObra) {
         setFase("idioma");
       }
@@ -167,7 +172,9 @@ function JanelaLerTexto({
       )}
 
       {fase === "acompanhar" &&
-        (erroInicio || erroLeitura ? (
+        (ocupado ? (
+          <CapituloOcupado aoFechar={fechar} />
+        ) : erroInicio || erroLeitura ? (
           <>
             <div className="flex flex-col items-center pt-2 text-center">
               <Mascote humor="preocupado" tamanho={80} />

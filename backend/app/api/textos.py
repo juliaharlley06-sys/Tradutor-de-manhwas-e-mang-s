@@ -4,14 +4,15 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.biblioteca import bloco_out
+from app.api.comum import iniciar_tarefa_do_capitulo
 from app.core.config import DATA_DIR
 from app.core.db import get_db
 from app.models import schemas
 from app.models.tabelas import Bloco, Capitulo, Pagina
 from app.pipeline.importacao import ErroImportacao
+from app.pipeline.limpeza import sera_apagado
 from app.pipeline.ocr import leitor
-from app.services import tarefas
-from app.services.leitura import ler_capitulo, novo_bloco, renumerar_blocos
+from app.services.leitura import ler_capitulo, marcar_limpeza_desatualizada, novo_bloco, renumerar_blocos
 
 router = APIRouter(prefix="/api")
 
@@ -39,8 +40,7 @@ def ler_texto_do_capitulo(capitulo_id: int, dados: schemas.LerTexto, db: Session
     if not idioma:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _SEM_IDIOMA)
 
-    tarefa_id = tarefas.iniciar(lambda tid: ler_capitulo(tid, capitulo_id, idioma, dados.refazer))
-    return schemas.TarefaCriada(tarefa_id=tarefa_id)
+    return iniciar_tarefa_do_capitulo(lambda tid: ler_capitulo(tid, capitulo_id, idioma, dados.refazer), capitulo_id)
 
 
 @router.post(
@@ -80,6 +80,7 @@ def adicionar_area(pagina_id: int, area: schemas.AreaNova, db: Session = Depends
     db.add(bloco)
     db.flush()
     renumerar_blocos(db, pagina.id, idioma)
+    marcar_limpeza_desatualizada(pagina)
     db.commit()
     return bloco_out(bloco)
 
@@ -93,9 +94,14 @@ def _carregar_bloco(db: Session, bloco_id: int) -> Bloco:
 
 @router.patch("/blocos/{bloco_id}", response_model=schemas.BlocoOut)
 def corrigir_bloco(bloco_id: int, dados: schemas.BlocoAtualizar, db: Session = Depends(get_db)):
-    """Corrige o texto lido, a tradução e/ou ajusta o retângulo do bloco."""
+    """Corrige o texto lido, a tradução, o retângulo e/ou se o texto é apagado na limpeza."""
     bloco = _carregar_bloco(db, bloco_id)
     pagina = bloco.pagina
+
+    def decisao_de_apagar() -> bool:
+        return sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado)
+
+    apagava_antes = decisao_de_apagar()
     for campo in ("texto_original", "x", "y", "largura", "altura"):
         valor = getattr(dados, campo)
         if valor is not None:
@@ -107,8 +113,13 @@ def corrigir_bloco(bloco_id: int, dados: schemas.BlocoAtualizar, db: Session = D
         bloco.traducao_editada = True
     if any(getattr(dados, c) is not None for c in ("texto_original", "x", "y", "largura", "altura")):
         bloco.editado = True
-    if any(getattr(dados, c) is not None for c in ("x", "y", "largura", "altura")):
+    geometria = any(getattr(dados, c) is not None for c in ("x", "y", "largura", "altura"))
+    if geometria:
         renumerar_blocos(db, pagina.id, pagina.capitulo.obra.idioma_original)
+    if dados.apagar is not None:
+        bloco.apagar = {"sim": True, "nao": False, "auto": None}[dados.apagar]
+    if geometria or decisao_de_apagar() != apagava_antes:
+        marcar_limpeza_desatualizada(pagina)
     db.commit()
     return bloco_out(bloco)
 
@@ -120,5 +131,6 @@ def apagar_bloco(bloco_id: int, db: Session = Depends(get_db)):
     db.delete(bloco)
     db.flush()
     renumerar_blocos(db, pagina.id, pagina.capitulo.obra.idioma_original)
+    marcar_limpeza_desatualizada(pagina)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   acompanharTarefa,
   ErroApi,
@@ -7,13 +8,17 @@ import {
   importarCapituloPorUrl,
   mensagemDeErro,
 } from "../api/cliente";
-import type { ArquivoParaEnviar, Tarefa } from "../api/tipos";
+import { useConfiguracaoIA, useModeloLimpeza } from "../api/consultas";
+import { iniciarProcessamento } from "../api/processamentos";
+import type { ArquivoParaEnviar, Idioma, Tarefa } from "../api/tipos";
 import { formatarNumero, formatarTamanho } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao } from "./Botao";
 import { AreaTexto, CampoTexto } from "./Campo";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
-import { IconeArquivo, IconeEnviar, IconeFechar, IconePasta } from "./Icones";
+import { nomeDoMotor } from "./EscolhaMotor";
+import { IconeArquivo, IconeEnviar, IconeFechar, IconePasta, IconeProcessar } from "./Icones";
+import { EscolhaIdioma } from "./Idioma";
 import { Mascote } from "./Mascote";
 
 const EXTENSOES_IMAGEM = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
@@ -30,14 +35,24 @@ interface Selecao {
   icone: "arquivo" | "pasta";
 }
 
+/** "Já processar depois de importar": o que o diálogo do processamento precisa saber. */
+export interface ProcessarDepois {
+  /** null quando ainda não se sabe (importação por link sem número). */
+  numero: number | null;
+  /** Só quando a obra ainda não tinha idioma. */
+  idioma: Idioma | null;
+}
+
 interface PropsImportar {
   aberto: boolean;
   aoFechar: () => void;
   obraId: number;
+  /** Idioma da obra (sem ele, a opção "Já processar" pergunta junto). */
+  idiomaObra: Idioma | null;
   /** Números de capítulo que já existem (para avisar antes de enviar). */
   numerosExistentes: number[];
-  /** Chamado quando o capítulo foi importado com sucesso (fecha a janela). */
-  aoImportar: (capituloId: number) => void;
+  /** Chamado quando o capítulo foi importado com sucesso (fecha a janela). Com `processar`, já processa. */
+  aoImportar: (capituloId: number, processar: ProcessarDepois | null) => void;
   /** Pede para atualizar a lista sem fechar (sucesso com aviso). */
   aoAtualizar: () => void;
 }
@@ -47,8 +62,9 @@ export function ImportarCapitulo(props: PropsImportar) {
   return props.aberto ? <JanelaImportar {...props} /> : null;
 }
 
-function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtualizar }: PropsImportar) {
+function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImportar, aoAtualizar }: PropsImportar) {
   const navegar = useNavigate();
+  const cliente = useQueryClient();
   const [modo, setModo] = useState<Modo>("arquivo");
   const [fase, setFase] = useState<Fase>("escolhendo");
   const [selecao, setSelecao] = useState<Selecao | null>(null);
@@ -61,6 +77,10 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
   const [concluido, setConcluido] = useState<{ capituloId: number; aviso: string } | null>(null);
   const [erroNumero, setErroNumero] = useState<string | null>(null);
   const [erroLinks, setErroLinks] = useState<string | null>(null);
+  // "Já processar depois de importar" vem marcado; sem idioma na obra, pergunta junto.
+  const [processarDepois, setProcessarDepois] = useState(true);
+  const [idiomaProcessar, setIdiomaProcessar] = useState<Idioma | null>(null);
+  const [erroIdioma, setErroIdioma] = useState<string | null>(null);
   const controle = useRef<AbortController | null>(null);
   // Id da tarefa de download por link em andamento (para continuar acompanhando se a janela fechar).
   const tarefaEmAndamento = useRef<string | null>(null);
@@ -74,14 +94,30 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
   const trabalhando = fase === "enviando" || fase === "organizando" || fase === "baixando";
   const proximoNumero = Math.trunc(Math.max(0, ...numerosExistentes) + 1);
 
+  function pedidoProcessar(numeroCapitulo: number | null): ProcessarDepois | null {
+    return processarDepois ? { numero: numeroCapitulo, idioma: idiomaObra ? null : idiomaProcessar } : null;
+  }
+
+  /**
+   * O servidor continua baixando mesmo com a janela fechada: acompanha em silêncio, atualiza a lista
+   * quando terminar e, se "Já processar" estava marcado, começa o processamento (a lista mostra o andamento).
+   */
+  function continuarSemJanela(tarefaId: string) {
+    const processar = pedidoProcessar(null);
+    void acompanharTarefa(tarefaId).then((final) => {
+      aoAtualizar();
+      if (processar && final.estado === "concluida" && final.capitulo_id != null) {
+        iniciarProcessamento(cliente, { capituloId: final.capitulo_id, obraId, idioma: processar.idioma }).catch(
+          () => {},
+        );
+      }
+    }, () => {});
+  }
+
   function fechar() {
     controle.current?.abort();
     const tarefaId = tarefaEmAndamento.current;
-    if (tarefaId) {
-      // O servidor continua baixando mesmo com a janela fechada: acompanha em silêncio
-      // e atualiza a lista de capítulos quando terminar.
-      void acompanharTarefa(tarefaId).then(aoAtualizar, () => {});
-    }
+    if (tarefaId) continuarSemJanela(tarefaId);
     aoFechar();
   }
 
@@ -116,7 +152,7 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
         aoEnviar: () => setFase("organizando"),
         sinal: ctrl.signal,
       });
-      aoImportar(capitulo.id);
+      aoImportar(capitulo.id, pedidoProcessar(capitulo.numero));
     } catch (e) {
       if (ctrl.signal.aborted) return;
       tratarErro(e);
@@ -146,7 +182,7 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
         titulo: titulo.trim() || null,
       });
       if (ctrl.signal.aborted) {
-        void acompanharTarefa(tarefa_id).then(aoAtualizar, () => {});
+        continuarSemJanela(tarefa_id);
         return;
       }
       tarefaEmAndamento.current = tarefa_id;
@@ -159,7 +195,7 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
           setFase("concluido");
           aoAtualizar();
         } else {
-          aoImportar(final.capitulo_id);
+          aoImportar(final.capitulo_id, pedidoProcessar(valorNumero));
         }
       } else {
         setErro(final.erro || "Não consegui importar esse capítulo. Tente de novo.");
@@ -182,6 +218,10 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
     setErro(null);
     const valorNumero = validarNumero();
     if (valorNumero === false) return;
+    if (processarDepois && !idiomaObra && !idiomaProcessar) {
+      setErroIdioma("Escolha o idioma da obra (ou desmarque “Já processar”).");
+      return;
+    }
     if (modo === "arquivo") void enviarArquivos(valorNumero);
     else void enviarLinks(valorNumero);
   }
@@ -270,6 +310,21 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
                 Sem número, ele vira o capítulo {proximoNumero}.
               </p>
             )}
+
+            <OpcaoProcessar
+              marcado={processarDepois}
+              aoMarcar={(v) => {
+                setProcessarDepois(v);
+                setErroIdioma(null);
+              }}
+              pedirIdioma={!idiomaObra}
+              idioma={idiomaProcessar}
+              aoEscolherIdioma={(i) => {
+                setIdiomaProcessar(i);
+                setErroIdioma(null);
+              }}
+              erroIdioma={erroIdioma}
+            />
           </>
         )}
 
@@ -304,18 +359,111 @@ function JanelaImportar({ aoFechar, obraId, numerosExistentes, aoImportar, aoAtu
             </Botao>
           )}
           {fase === "concluido" && concluido && (
-            <>
-              <Botao variante="secundario" onClick={() => aoImportar(concluido.capituloId)}>
-                Fechar
-              </Botao>
-              <Botao variante="primario" autoFocus onClick={() => navegar(`/capitulos/${concluido.capituloId}`)}>
-                Abrir capítulo
-              </Botao>
-            </>
+            processarDepois ? (
+              <>
+                <Botao variante="secundario" onClick={() => aoImportar(concluido.capituloId, null)}>
+                  Só fechar
+                </Botao>
+                <Botao
+                  variante="primario"
+                  autoFocus
+                  onClick={() => aoImportar(concluido.capituloId, pedidoProcessar(null))}
+                >
+                  <IconeProcessar tamanho={18} />
+                  Processar agora
+                </Botao>
+              </>
+            ) : (
+              <>
+                <Botao variante="secundario" onClick={() => aoImportar(concluido.capituloId, null)}>
+                  Fechar
+                </Botao>
+                <Botao variante="primario" autoFocus onClick={() => navegar(`/capitulos/${concluido.capituloId}`)}>
+                  Abrir capítulo
+                </Botao>
+              </>
+            )
           )}
         </RodapeDialogo>
       </form>
     </Dialogo>
+  );
+}
+
+// ---------- "Já processar depois de importar" ----------
+
+function OpcaoProcessar({
+  marcado,
+  aoMarcar,
+  pedirIdioma,
+  idioma,
+  aoEscolherIdioma,
+  erroIdioma,
+}: {
+  marcado: boolean;
+  aoMarcar: (marcado: boolean) => void;
+  pedirIdioma: boolean;
+  idioma: Idioma | null;
+  aoEscolherIdioma: (idioma: Idioma) => void;
+  erroIdioma: string | null;
+}) {
+  const idDica = useId();
+  return (
+    <div className="mt-5 rounded-2xl border border-borda bg-creme/70 px-4 py-3">
+      <label className="flex cursor-pointer items-start gap-3">
+        <input
+          type="checkbox"
+          checked={marcado}
+          onChange={(e) => aoMarcar(e.target.checked)}
+          aria-describedby={idDica}
+          className="mt-0.5 size-[1.15rem] shrink-0 cursor-pointer accent-rosa-escuro"
+        />
+        <span>
+          <span className="block font-medium text-espresso">Já processar depois de importar</span>
+          <span id={idDica} className="mt-0.5 block text-[0.8rem] leading-relaxed text-cacau">
+            Em seguida, eu leio o texto, traduzo e limpo as páginas. Você acompanha e revisa depois.
+          </span>
+        </span>
+      </label>
+      {marcado && pedirIdioma && (
+        <div className="mt-3 sm:pl-7.5">
+          <p aria-hidden="true" className="mb-2 text-sm font-medium text-espresso">
+            Em que idioma esta obra foi escrita?
+          </p>
+          <EscolhaIdioma valor={idioma} aoEscolher={aoEscolherIdioma} rotulo="Em que idioma esta obra foi escrita?" />
+          {erroIdioma && (
+            <p role="alert" className="mt-1.5 text-[0.8rem] font-medium text-rosa-escuro">
+              {erroIdioma}
+            </p>
+          )}
+        </div>
+      )}
+      {marcado && <ResumoProcessar />}
+    </div>
+  );
+}
+
+/** Uma linha: quem vai traduzir (o padrão) e o que será baixado na primeira vez. */
+function ResumoProcessar() {
+  const configuracao = useConfiguracaoIA();
+  const modelo = useModeloLimpeza();
+  const config = configuracao.data;
+  if (!config) return null;
+  const downloads = [
+    config.motor === "local" && !config.local_baixado ? config.tamanho_local : null,
+    modelo.data && !modelo.data.baixado ? modelo.data.tamanho : null,
+  ].filter((t): t is string => t != null);
+  const semChave = config.motor === "claude" && !config.configurada;
+  return (
+    <p className="mt-2.5 text-[0.75rem] leading-relaxed text-cacau sm:pl-7.5">
+      <span aria-hidden="true" className="text-rosa-escuro">
+        ⋆{" "}
+      </span>
+      Tradução com o {nomeDoMotor(config.motor)}
+      {config.motor === "local" ? " (grátis)" : ""}.
+      {semChave && " Falta colar a chave do Claude: no fim, eu mostro o que fazer."}
+      {downloads.length > 0 && ` Na primeira vez, baixo ${downloads.join(" + ")} (uma vez só).`}
+    </p>
   );
 }
 

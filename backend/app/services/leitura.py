@@ -38,6 +38,12 @@ def novo_bloco(pagina_id: int, ordem: int, detectado: BlocoDetectado, editado: b
     )
 
 
+def marcar_limpeza_desatualizada(pagina: Pagina) -> None:
+    """Os textos da página mudaram: se ela já foi limpa, vale limpar de novo."""
+    if pagina.limpeza_feita_em is not None:
+        pagina.limpeza_desatualizada = True
+
+
 def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:
     """Recalcula a ordem de leitura dos blocos de uma página."""
     blocos = db.scalars(select(Bloco).where(Bloco.pagina_id == pagina_id)).all()
@@ -93,6 +99,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
                 for ordem, detectado in enumerate(detectados, start=1):
                     db.add(novo_bloco(pagina_id, ordem, detectado))
                 pagina.ocr_feito_em = datetime.now()
+                marcar_limpeza_desatualizada(pagina)
                 db.commit()
             textos_encontrados += len(detectados)
     finally:

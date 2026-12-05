@@ -131,6 +131,17 @@ Frontend (dentro de `frontend/`):
   - `abrasileirar()` troca formas de Portugal pelas do Brasil (tu → você, "estou a fazer" → "estou fazendo", ênclise → próclise, vocabulário). Só ficam palavras sem outro sentido: "metas", "falas" e "chamas" ficam de fora por serem substantivos.
 
   O tradutor padrão fica salvo em `data/configuracoes.json` (`motor_traducao`). Sem escolha salva, vale o Claude se houver chave, senão o gratuito. `POST /traduzir` aceita `motor` para uma vez só.
+- **Limpeza** (`backend/app/pipeline/limpeza.py`, tarefa em `backend/app/services/limpeza.py`, rotas em `backend/app/api/limpeza.py`): para cada texto, a máscara vem das linhas do OCR (`linhas_json`), ou do retângulo do bloco, alargada em proporção à altura das letras. Depois:
+  - **Fundo liso** (anel em volta com uma cor só, como o balão branco): preenche com um degradê de 2º grau ajustado ao anel, sem manchas.
+  - **Fundo com desenho:** LaMa treinado em mangá/anime (`ogkalu/lama-manga-onnx-dynamic`, revisão fixa, Apache 2.0, 200 MB em `data/modelos/`, ONNX na CPU) só num recorte em volta do texto, com máscara mais larga, correção de tom pelo anel e máscara espelhada junto na borda da página (senão o modelo copia letras do espelho).
+
+  O resultado vai para `data/obras/<obra>/capitulos/<cap>/limpas/0001.png`; o original nunca muda. Página sem nada a apagar: `arquivo_limpo = None` e a versão limpa é o original. Imagem: `GET /api/paginas/{id}/imagem?versao=limpa`.
+
+  **O que apagar:** `Bloco.apagar` (None = automático). O automático não apaga o que `parece_desenho()` (confiança < 0,7, letras soltas, números ou símbolos), para não mexer na arte.
+
+  Mexer nos textos de uma página já limpa (mover, criar, apagar, mudar o "apagar") marca `limpeza_desatualizada`. Desempenho: capítulo de 11 tiras de 700×9000 em cerca de 70 s.
+- **Processar capítulo (botão único)** (`backend/app/services/processamento.py`, rota `POST /api/capitulos/{id}/processar`): a usuária prefere um movimento só. A rota roda ler o texto → traduzir → limpar numa única tarefa "encadeada" (`tarefas.atualizar` guarda o fim de cada etapa em `resultados` em vez de concluir). Cada etapa pula o que já está feito, então rodar de novo continua de onde parou. **A inserção do texto traduzido deve entrar nesse encadeamento. A exportação NÃO:** a usuária quer dois botões, "Processar capítulo" (todas as etapas até a página pronta) e "Exportar" (separado). Os botões das etapas avulsas continuam existindo.
+- **Um capítulo por vez:** toda tarefa de capítulo começa por `iniciar_tarefa_do_capitulo` (`backend/app/api/comum.py`), que recusa com 409 se outra tarefa já estiver mexendo no mesmo capítulo.
 - **Migração do banco:** `migrar()` em `backend/app/core/db.py` adiciona colunas novas a bancos antigos (o SQLite não faz isso sozinho com `create_all`). Coluna nova numa tabela existente → registrar ali.
 - **Testes** usam uma pasta de dados temporária (`backend/tests/conftest.py`) e um site falso (`httpx.MockTransport`), sem internet.
 

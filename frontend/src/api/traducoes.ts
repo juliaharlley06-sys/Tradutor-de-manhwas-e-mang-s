@@ -66,7 +66,7 @@ export function esquecerTraducao(capituloId: number) {
 
 /** true quando o pedido foi recusado por falta da chave do Claude (422, só com o motor "claude"). */
 export function faltaChave(erro: unknown): boolean {
-  return erro instanceof ErroApi && erro.status === 422;
+  return erro instanceof ErroApi && erro.status === 422 && /chave/i.test(erro.message);
 }
 
 /**

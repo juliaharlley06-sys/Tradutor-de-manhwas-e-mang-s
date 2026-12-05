@@ -1,0 +1,256 @@
+"""Testes da limpeza das páginas (apagar o texto original)."""
+
+import io
+import json
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+
+from app.core.db import SessionLocal
+from app.main import app
+from app.models.tabelas import Bloco, Pagina
+from app.pipeline import limpeza as motor
+
+MODELO_REAL = Path(__file__).resolve().parents[2] / "data" / "modelos" / "lama-manga-onnx-dynamic"
+
+
+def _caixa(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+def _pagina_de_teste() -> Image.Image:
+    """Página 400×600: balão branco com texto em cima, e embaixo texto sobre um fundo com listras."""
+    imagem = Image.new("RGB", (400, 600), (235, 225, 210))
+    desenho = ImageDraw.Draw(imagem)
+    desenho.ellipse((40, 30, 360, 250), fill="white", outline="black", width=4)
+    desenho.rectangle((130, 110, 270, 130), fill="black")  # "linha de texto" 1
+    desenho.rectangle((150, 145, 250, 165), fill="black")  # "linha de texto" 2
+    for x in range(0, 400, 12):  # listras (fundo que não é liso)
+        desenho.rectangle((x, 380, x + 5, 600), fill=(90, 120, 200))
+    desenho.rectangle((120, 470, 280, 500), fill="white")  # texto sobre o desenho
+    desenho.rectangle((10, 300, 30, 320), fill=(200, 0, 0))  # "desenho" lido por engano
+    return imagem
+
+
+AREA_BALAO = motor.AreaDeTexto(130, 110, 141, 56, [_caixa(130, 110, 270, 130), _caixa(150, 145, 250, 165)])
+AREA_LISTRAS = motor.AreaDeTexto(120, 470, 161, 31, [_caixa(120, 470, 280, 500)])
+
+
+class ReconstrutorFalso:
+    """Faz o papel do LaMa com o inpaint simples do OpenCV (rápido e sem download)."""
+
+    def __init__(self):
+        self.trava = threading.Lock()
+        self.chamadas = 0
+        self.carregado = False
+
+    def baixar(self, ao_avisar):
+        ao_avisar("Baixando o modelo de limpeza…")
+
+    def carregar(self):
+        self.carregado = True
+
+    def descarregar(self):
+        self.carregado = False
+
+    def reconstruir(self, recorte, mascara):
+        self.chamadas += 1
+        return cv2.inpaint(recorte, mascara, 5, cv2.INPAINT_TELEA)
+
+
+@pytest.fixture
+def reconstrutor_falso(monkeypatch):
+    falso = ReconstrutorFalso()
+    monkeypatch.setattr(motor, "reconstrutor", falso)
+    return falso
+
+
+# ---------- Regras ----------
+
+@pytest.mark.parametrize(
+    ("texto", "confianca", "editado", "esperado"),
+    [
+        ("B-BUT WHY...!?!", 0.81, False, False),
+        ("...", 0.95, False, False),  # balão de silêncio é fala
+        ("え？", 0.9, False, False),
+        ("NO.", 0.9, False, False),
+        ("公", 0.8, False, True),
+        ("ju", 0.9, False, True),
+        ("AV", 0.9, False, True),
+        ("000", 0.95, False, True),
+        ("**** * * *", 0.9, False, True),
+        ("HELLO THERE", 0.5, False, True),  # confiança baixa
+        ("公", 0.5, True, False),  # a usuária confirmou: é texto
+    ],
+)
+def test_parece_desenho(texto, confianca, editado, esperado):
+    assert motor.parece_desenho(texto, confianca, editado) is esperado
+
+
+def test_escolha_da_usuaria_vale_mais_que_o_automatico():
+    assert motor.sera_apagado(None, "公", 0.8, False) is False
+    assert motor.sera_apagado(True, "公", 0.8, False) is True
+    assert motor.sera_apagado(False, "HELLO", 0.99, False) is False
+
+
+# ---------- Motor ----------
+
+def test_limpar_pagina_balao_liso_e_texto_sobre_desenho(tmp_path, reconstrutor_falso):
+    caminho = tmp_path / "pagina.png"
+    _pagina_de_teste().save(caminho)
+    original = np.array(Image.open(caminho).convert("RGB"))
+
+    resultado = motor.limpar_pagina(caminho, [AREA_BALAO, AREA_LISTRAS])
+    limpo = np.array(resultado.imagem)
+    assert (resultado.lisas, resultado.reconstruidas) == (1, 1)
+    assert reconstrutor_falso.chamadas == 1  # só o texto sobre o desenho precisou do "LaMa"
+
+    # O balão ficou branco onde estava o texto, e o contorno do balão continua lá.
+    assert limpo[105:170, 125:275].min() >= 245
+    assert (limpo[30:34, 190:210] < 60).any()
+    # O texto branco sobre as listras sumiu (não sobra uma faixa branca inteira).
+    assert (limpo[475:495, 125:275] < 200).any(axis=2).mean() > 0.3
+    # Longe do texto, nada mudou (o "desenho" vermelho e o resto da página).
+    np.testing.assert_array_equal(limpo[300:321, 10:31], original[300:321, 10:31])
+    np.testing.assert_array_equal(limpo[260:370], original[260:370])
+    # O arquivo original não foi tocado.
+    np.testing.assert_array_equal(np.array(Image.open(caminho).convert("RGB")), original)
+
+
+def test_fundo_com_degrade_vira_degrade_sem_mancha():
+    xs = np.linspace(180, 240, 200, dtype=np.float32)
+    fundo = np.repeat(np.repeat(xs[None, :, None], 120, axis=0), 3, axis=2).astype(np.uint8)
+    com_texto = fundo.copy()
+    com_texto[50:70, 60:140] = 0
+    mascara = np.zeros((120, 200), np.uint8)
+    mascara[45:75, 55:145] = 255
+    assert motor.cor_do_fundo_liso(com_texto, mascara) is not None
+    novo = motor.preencher_fundo_liso(com_texto, mascara)
+    assert np.abs(novo.astype(int) - fundo.astype(int)).max() <= 2
+
+
+def test_reconstruir_espelha_a_mascara_junto_com_a_imagem():
+    """Perto da borda da página, a área completada (múltiplo de 8) não pode mostrar texto ao modelo."""
+    recebido = {}
+
+    class SessaoFalsa:
+        def run(self, _saidas, entradas):
+            recebido.update(entradas)
+            return [entradas["image"]]
+
+    reconstrutor = motor.Reconstrutor()
+    reconstrutor._sessao = SessaoFalsa()
+    recorte = np.full((30, 45, 3), 255, np.uint8)
+    mascara = np.zeros((30, 45), np.uint8)
+    mascara[:, 40:] = 255  # texto encostado na borda direita
+    saida = reconstrutor.reconstruir(recorte, mascara)
+    assert saida.shape == recorte.shape
+    assert recebido["image"].shape == (1, 3, 32, 48)
+    assert recebido["mask"][0, 0, :, 45:].min() == 1  # a parte espelhada também é "buraco"
+
+
+@pytest.mark.skipif(not (MODELO_REAL / motor.ARQUIVO).exists(), reason="modelo de limpeza não baixado")
+def test_lama_de_verdade(tmp_path, monkeypatch):
+    monkeypatch.setattr(motor, "PASTA", MODELO_REAL)
+    reconstrutor = motor.Reconstrutor()
+    monkeypatch.setattr(motor, "reconstrutor", reconstrutor)
+    reconstrutor.carregar()
+    caminho = tmp_path / "pagina.png"
+    _pagina_de_teste().save(caminho)
+    limpo = np.array(motor.limpar_pagina(caminho, [AREA_LISTRAS]).imagem)
+    # A faixa branca virou listras de novo: tem azul no meio dela.
+    regiao = limpo[475:495, 125:275].astype(int)
+    assert ((regiao[..., 2] - regiao[..., 0]) > 60).mean() > 0.2
+
+
+# ---------- Fluxo pela API ----------
+
+def _esperar(client, tarefa_id):
+    for _ in range(300):
+        tarefa = client.get(f"/api/tarefas/{tarefa_id}").json()
+        if tarefa["estado"] != "em_andamento":
+            return tarefa
+        time.sleep(0.02)
+    raise AssertionError("a tarefa não terminou")
+
+
+def test_limpar_capitulo_pela_api(reconstrutor_falso):
+    buffer = io.BytesIO()
+    _pagina_de_teste().save(buffer, format="PNG")
+    with TestClient(app) as client:
+        obra = client.post("/api/obras", json={"titulo": "Limpeza", "idioma_original": "en"}).json()
+        cap = client.post(
+            f"/api/obras/{obra['id']}/capitulos",
+            files=[("arquivos", (f"{n}.png", buffer.getvalue(), "image/png")) for n in (1, 2)],
+        ).json()
+        p1, p2 = client.get(f"/api/capitulos/{cap['id']}").json()["paginas"]
+
+        # Sem texto lido, não há o que limpar.
+        tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/limpar", json={}).json()["tarefa_id"])
+        assert (tarefa["estado"], tarefa["erro"]) == ("erro", "Leia o texto do capítulo antes de limpar.")
+
+        with SessionLocal() as db:
+            linhas = json.dumps([{"texto": "x", "confianca": 1, "caixa": c} for c in AREA_BALAO.linhas])
+            db.add(Bloco(pagina_id=p1["id"], ordem=1, x=130, y=110, largura=141, altura=56,
+                         texto_original="HELLO THERE!", confianca=0.98, linhas_json=linhas))
+            ruido = Bloco(pagina_id=p1["id"], ordem=2, x=10, y=300, largura=21, altura=21,
+                          texto_original="公", confianca=0.8)
+            db.add(ruido)
+            for pid in (p1["id"], p2["id"]):  # p2: lida, mas sem nenhum texto
+                db.get(Pagina, pid).ocr_feito_em = datetime.now()
+            db.commit()
+            ruido_id = ruido.id
+
+        pagina = client.get(f"/api/capitulos/{cap['id']}").json()["paginas"][0]
+        assert pagina["limpeza"] == "nao_feita" and pagina["imagem_limpa_url"] is None
+        blocos = {b["texto_original"]: b for b in pagina["blocos"]}
+        assert blocos["公"]["parece_desenho"] is True and blocos["公"]["sera_apagado"] is False
+        assert blocos["HELLO THERE!"]["sera_apagado"] is True
+        assert client.get(f"/api/paginas/{p1['id']}/imagem?versao=limpa").status_code == 404
+
+        tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/limpar", json={}).json()["tarefa_id"])
+        assert tarefa["estado"] == "concluida", tarefa
+        assert "Apaguei 1 texto em 2 páginas" in tarefa["etapa"]
+        assert reconstrutor_falso.carregado is False  # liberou a memória
+
+        detalhe = client.get(f"/api/capitulos/{cap['id']}").json()
+        assert detalhe["paginas_limpas"] == 2
+        pagina, pagina2 = detalhe["paginas"]
+        assert pagina["limpeza"] == "feita" and "versao=limpa" in pagina["imagem_limpa_url"]
+
+        limpa = np.array(Image.open(io.BytesIO(client.get(pagina["imagem_limpa_url"]).content)).convert("RGB"))
+        assert limpa[105:170, 125:275].min() >= 245  # texto apagado
+        assert tuple(limpa[310, 20]) == (200, 0, 0)  # o "desenho" ficou
+        # O original continua igual, byte a byte.
+        assert client.get(pagina["imagem_url"]).content == buffer.getvalue()
+        # Página sem texto: a versão limpa é o próprio original.
+        assert client.get(pagina2["imagem_limpa_url"]).content == buffer.getvalue()
+
+        # Sem refazer, não limpa de novo.
+        tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/limpar", json={}).json()["tarefa_id"])
+        assert "já estão limpas" in tarefa["etapa"]
+
+        # Mandar apagar o "desenho" deixa a limpeza da página desatualizada…
+        bloco = client.patch(f"/api/blocos/{ruido_id}", json={"apagar": "sim"}).json()
+        assert (bloco["apagar"], bloco["sera_apagado"]) == (True, True)
+        detalhe = client.get(f"/api/capitulos/{cap['id']}").json()
+        assert detalhe["paginas"][0]["limpeza"] == "desatualizada" and detalhe["paginas_limpas"] == 1
+        # …e limpar só aquela página resolve.
+        tarefa = _esperar(client, client.post(f"/api/paginas/{p1['id']}/limpar").json()["tarefa_id"])
+        assert tarefa["estado"] == "concluida"
+        pagina = client.get(f"/api/capitulos/{cap['id']}").json()["paginas"][0]
+        assert pagina["limpeza"] == "feita"
+        limpa = np.array(Image.open(io.BytesIO(client.get(pagina["imagem_limpa_url"]).content)).convert("RGB"))
+        assert tuple(limpa[310, 20]) != (200, 0, 0)
+
+        # Corrigir só a tradução não desatualiza a limpeza.
+        client.patch(f"/api/blocos/{ruido_id}", json={"traducao": "Público"})
+        assert client.get(f"/api/capitulos/{cap['id']}").json()["paginas"][0]["limpeza"] == "feita"
+        assert client.patch(f"/api/blocos/{ruido_id}", json={"apagar": "talvez"}).status_code == 422

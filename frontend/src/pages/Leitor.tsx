@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErroApi } from "../api/cliente";
 import { useCapitulo } from "../api/consultas";
 import type { CapituloDetalhe } from "../api/tipos";
 import { classesBotao } from "../components/Botao";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import { IconeAnterior, IconeBalao, IconeProximo, IconeVoltar } from "../components/Icones";
+import { TrocaVersao, type Versao } from "../components/TrocaVersao";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 import { formatarNumero } from "../utils/formatar";
 
@@ -17,12 +18,17 @@ export function Leitor() {
   const id = Number(useParams().id);
   const capitulo = useCapitulo(id);
   const dados = capitulo.data;
+  // "?versao=limpa" mostra as páginas sem o texto original (as que ainda não foram limpas ficam como no original).
+  const [busca, setBusca] = useSearchParams();
+  const versao: Versao = busca.get("versao") === "limpa" ? "limpa" : "original";
+  const trocarVersao = (nova: Versao) =>
+    setBusca(nova === "limpa" ? { versao: "limpa" } : {}, { replace: true });
 
   useTituloDaAba(dados ? `${dados.obra_titulo} · Capítulo ${formatarNumero(dados.numero)}` : "Leitor");
 
   return (
     <div className="min-h-dvh bg-leitor text-espresso">
-      <BarraSuperior capitulo={dados} />
+      <BarraSuperior capitulo={dados} versao={versao} aoTrocarVersao={trocarVersao} />
 
       <main>
         {capitulo.isPending && <Carregando texto="Abrindo o capítulo…" />}
@@ -47,15 +53,24 @@ export function Leitor() {
           </div>
         )}
 
-        {dados && <Paginas capitulo={dados} />}
+        {dados && <Paginas capitulo={dados} versao={versao} />}
       </main>
     </div>
   );
 }
 
-function BarraSuperior({ capitulo }: { capitulo?: CapituloDetalhe }) {
+function BarraSuperior({
+  capitulo,
+  versao,
+  aoTrocarVersao,
+}: {
+  capitulo?: CapituloDetalhe;
+  versao: Versao;
+  aoTrocarVersao: (versao: Versao) => void;
+}) {
   const pagina = usePaginaAtual(capitulo);
   const total = capitulo?.paginas.length ?? 0;
+  const limpas = capitulo?.paginas.filter((p) => p.imagem_limpa_url).length ?? 0;
 
   return (
     <header className="sticky top-0 z-20 border-b border-borda/80 bg-leitor/95 backdrop-blur-sm">
@@ -80,6 +95,19 @@ function BarraSuperior({ capitulo }: { capitulo?: CapituloDetalhe }) {
             </>
           )}
         </div>
+
+        {/* Troca Original / Limpa, só quando o capítulo tem páginas limpas */}
+        {limpas > 0 && (
+          <span
+            title={
+              limpas < total
+                ? `${limpas} de ${total} páginas limpas. As outras aparecem como no original.`
+                : "Limpa: sem o texto original, com o desenho reconstruído."
+            }
+          >
+            <TrocaVersao valor={versao} aoTrocar={aoTrocarVersao} rotulo="Ver as páginas" />
+          </span>
+        )}
 
         {capitulo && total > 0 && (
           // Link discreto para a revisão dos textos, já na página que está na tela.
@@ -154,7 +182,7 @@ function BotaoNavegacao({
   );
 }
 
-function Paginas({ capitulo }: { capitulo: CapituloDetalhe }) {
+function Paginas({ capitulo, versao }: { capitulo: CapituloDetalhe; versao: Versao }) {
   if (capitulo.paginas.length === 0) {
     return (
       <p className="px-5 py-16 text-center text-cacau">Este capítulo não tem páginas.</p>
@@ -168,7 +196,7 @@ function Paginas({ capitulo }: { capitulo: CapituloDetalhe }) {
           <img
             key={pagina.id}
             data-pagina={i + 1}
-            src={pagina.imagem_url}
+            src={versao === "limpa" && pagina.imagem_limpa_url ? pagina.imagem_limpa_url : pagina.imagem_url}
             width={pagina.largura}
             height={pagina.altura}
             alt={`Página ${pagina.ordem} de ${capitulo.paginas.length}`}

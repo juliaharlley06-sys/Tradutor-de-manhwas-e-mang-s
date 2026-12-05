@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { mensagemDeErro } from "../api/cliente";
+import { capituloOcupado, mensagemDeErro } from "../api/cliente";
 import { useConfiguracaoIA } from "../api/consultas";
 import {
   erroDaTraducao,
@@ -20,6 +20,7 @@ import type { ConfiguracaoIA, Motor } from "../api/tipos";
 import { formatarNumero } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
+import { CapituloOcupado } from "./CapituloOcupado";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
 import { EscolhaMotor, nomeDoMotor } from "./EscolhaMotor";
 import { Carregando } from "./Estados";
@@ -65,7 +66,9 @@ function JanelaTraduzir({
   const [fase, setFase] = useState<Fase>(jaTraduzindo ? "acompanhar" : "preparar");
   // Escolha só desta vez; sem ela, vale o padrão das Configurações.
   const [motorEscolhido, setMotorEscolhido] = useState<Motor | null>(null);
-  const [erroInicio, setErroInicio] = useState<{ mensagem: string; semChave: boolean } | null>(null);
+  const [erroInicio, setErroInicio] = useState<{ mensagem: string; semChave: boolean; ocupado: boolean } | null>(
+    null,
+  );
   // A tradução guardada só vale para esta janela depois que ela começou (ou se já estava em andamento).
   const [acompanhando, setAcompanhando] = useState(jaTraduzindo);
 
@@ -79,7 +82,7 @@ function JanelaTraduzir({
     esquecerTraducao(capituloId); // tira da memória uma tradução antiga que já terminou
     iniciarTraducao(cliente, { capituloId, obraId, refazer: refazerAgora, motor: motorAgora }).catch((erro) => {
       setAcompanhando(false);
-      setErroInicio({ mensagem: mensagemDeErro(erro), semChave: faltaChave(erro) });
+      setErroInicio({ mensagem: mensagemDeErro(erro), semChave: faltaChave(erro), ocupado: capituloOcupado(erro) });
     });
   }
 
@@ -127,7 +130,9 @@ function JanelaTraduzir({
         ))}
 
       {fase === "acompanhar" &&
-        (erroInicio?.semChave ? (
+        (erroInicio?.ocupado ? (
+          <CapituloOcupado aoFechar={fechar} />
+        ) : erroInicio?.semChave ? (
           <SemChave mensagem={erroInicio.mensagem} aoUsarGratuito={usarGratuito} />
         ) : erroInicio || erroTraducao ? (
           <>
@@ -300,7 +305,7 @@ function Preparar({
 }
 
 /** Falta a chave do Claude: dois caminhos, colar a chave ou usar o tradutor gratuito. */
-function SemChave({ mensagem, aoUsarGratuito }: { mensagem: string; aoUsarGratuito: () => void }) {
+export function SemChave({ mensagem, aoUsarGratuito }: { mensagem: string; aoUsarGratuito: () => void }) {
   return (
     <>
       <div className="flex flex-col items-center pt-2 text-center">

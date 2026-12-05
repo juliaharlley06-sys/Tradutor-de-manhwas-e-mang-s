@@ -75,6 +75,12 @@ class Pagina(Base):
     altura: Mapped[int] = mapped_column(Integer)
     # Quando o texto da página foi lido pelo OCR (None = ainda não foi lido).
     ocr_feito_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Imagem limpa (sem o texto original), relativa à pasta de dados. None = sem nada para apagar
+    # (ou ainda não limpa: ver limpeza_feita_em). O original nunca é alterado.
+    arquivo_limpo: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    limpeza_feita_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # True quando os textos da página mudaram depois da limpeza (vale limpar de novo).
+    limpeza_desatualizada: Mapped[bool] = mapped_column(Boolean, default=False)
 
     capitulo: Mapped[Capitulo] = relationship(back_populates="paginas")
     blocos: Mapped[list["Bloco"]] = relationship(
@@ -109,5 +115,7 @@ class Bloco(Base):
     traducao: Mapped[str | None] = mapped_column(Text, nullable=True)
     # True quando a usuária corrigiu a tradução à mão (a IA não sobrescreve).
     traducao_editada: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Apagar este texto do desenho na limpeza? None = automático (não apaga o que parece desenho).
+    apagar: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     pagina: Mapped[Pagina] = relationship(back_populates="blocos")

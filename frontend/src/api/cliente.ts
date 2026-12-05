@@ -9,11 +9,14 @@ import type {
   CorrecaoBloco,
   CorrecaoTermo,
   Idioma,
+  ModeloLimpeza,
   Motor,
   ObraDetalhe,
   ObraResumo,
   PedidoImportacaoUrl,
   PedidoLerTexto,
+  PedidoLimpar,
+  PedidoProcessar,
   PedidoTraduzir,
   ResultadoTesteIA,
   Tarefa,
@@ -269,6 +272,23 @@ export const testarConexaoIA = () =>
 export const traduzirCapitulo = (capituloId: number, pedido: PedidoTraduzir) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/traduzir`, "POST", pedido);
 
+// ---------- Limpeza (apagar o texto original e reconstruir o fundo) ----------
+
+/** Começa a limpar as páginas lidas do capítulo. Responde na hora com o id da tarefa. */
+export const limparCapitulo = (capituloId: number, pedido: PedidoLimpar) =>
+  enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/limpar`, "POST", pedido);
+
+/** Processa o capítulo: lê o texto, traduz e limpa, pulando o que já está feito. Responde na hora. */
+export const processarCapitulo = (capituloId: number, pedido: PedidoProcessar) =>
+  enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/processar`, "POST", pedido);
+
+/** Limpa (de novo) só uma página. Responde na hora com o id da tarefa. */
+export const limparPagina = (paginaId: number) =>
+  requisitar<TarefaCriada>(`/api/paginas/${paginaId}/limpar`, { method: "POST" });
+
+/** Se o modelo de limpeza já foi baixado (na primeira vez são cerca de 200 MB). */
+export const buscarModeloLimpeza = () => requisitar<ModeloLimpeza>("/api/limpeza/modelo");
+
 // ---------- Glossário da obra ----------
 
 export const listarGlossario = (obraId: number) => requisitar<Termo[]>(`/api/obras/${obraId}/glossario`);
@@ -288,6 +308,11 @@ export const MENSAGEM_DESLIGADO =
   "Parece que o app foi desligado. Feche esta aba e abra o Tradutor de novo pelo atalho “Abrir Tradutor”.";
 
 /** Texto amigável para mostrar na tela a partir de qualquer erro. */
+/** true quando o capítulo já tem outra tarefa rodando (ler, traduzir, limpar ou processar): 409. */
+export function capituloOcupado(erro: unknown): boolean {
+  return erro instanceof ErroApi && erro.status === 409;
+}
+
 export function mensagemDeErro(erro: unknown): string {
   if (erro instanceof ErroApi) return erro.desconectado ? MENSAGEM_DESLIGADO : erro.message;
   return MENSAGEM_GENERICA;

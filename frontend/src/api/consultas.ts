@@ -8,6 +8,7 @@ import {
   apagarTermo,
   buscarCapitulo,
   buscarConfiguracaoIA,
+  buscarModeloLimpeza,
   buscarObra,
   corrigirBloco,
   corrigirTermo,
@@ -41,7 +42,13 @@ export const chaves = {
   capitulo: (id: number) => ["capitulo", id] as const,
   configuracaoIA: ["configuracao-ia"] as const,
   glossario: (obraId: number) => ["glossario", obraId] as const,
+  modeloLimpeza: ["modelo-limpeza"] as const,
 };
+
+/** O modelo de limpeza já foi baixado? */
+export function useModeloLimpeza() {
+  return useQuery({ queryKey: chaves.modeloLimpeza, queryFn: buscarModeloLimpeza });
+}
 
 export function useObras() {
   return useQuery({ queryKey: chaves.obras, queryFn: listarObras });
@@ -144,10 +151,12 @@ export function useCorrigirBloco(capituloId: number) {
   const cliente = useQueryClient();
   return useMutation({
     mutationFn: ({ bloco, correcao }: { bloco: Bloco; correcao: CorrecaoBloco }) => corrigirBloco(bloco.id, correcao),
-    onSuccess: (novo, { bloco }) => {
+    onSuccess: (novo, { bloco, correcao }) => {
       mudarBlocos(cliente, capituloId, novo.pagina_id, (blocos) => blocos.map((b) => (b.id === novo.id ? novo : b)));
+      // Mudou o texto, a área ou o apagar/manter: a limpeza da página pode ter ficado desatualizada.
+      const soTraducao = Object.keys(correcao).every((campo) => campo === "traducao");
       // Um texto passou a ter (ou deixou de ter) tradução: atualiza as contagens "X de Y traduzidos".
-      if (Boolean(bloco.traducao) !== Boolean(novo.traducao)) recarregarDepoisDeMudar(cliente, capituloId);
+      if (!soTraducao || Boolean(bloco.traducao) !== Boolean(novo.traducao)) recarregarDepoisDeMudar(cliente, capituloId);
     },
   });
 }

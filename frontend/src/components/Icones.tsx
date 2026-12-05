@@ -194,3 +194,31 @@ export const IconeBaixar = (p: PropsIcone) => (
     <path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" />
   </Icone>
 );
+
+/** Borracha: "Limpar" (apagar o texto original da página). */
+export const IconeBorracha = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M14.4 4.1a1.6 1.6 0 0 1 2.2 0l3.3 3.3a1.6 1.6 0 0 1 0 2.2L11 18.5H7L4.1 15.6a1.6 1.6 0 0 1 0-2.2L14.4 4.1Z" />
+    <path d="m9 9.5 5.5 5.5M11 18.5h9" />
+  </Icone>
+);
+
+/** "Processar": um caminho de etapas (pontinhos ligados) com uma estrelinha no fim. */
+export const IconeProcessar = (p: PropsIcone) => (
+  <Icone {...p}>
+    <circle cx="4.5" cy="12" r="2" />
+    <path d="M6.5 12h2.5" />
+    <circle cx="11" cy="12" r="2" />
+    <path d="M13 12h2" />
+    <path d="m18.6 8.2 1 2.1 2.3.3-1.7 1.6.4 2.3-2-1.1-2 1.1.4-2.3-1.7-1.6 2.3-.3z" />
+  </Icone>
+);
+
+/** Três pontinhos: "mais ações". */
+export const IconeMaisAcoes = (p: PropsIcone) => (
+  <Icone {...p}>
+    <circle cx="5.5" cy="12" r="1.1" fill="currentColor" />
+    <circle cx="12" cy="12" r="1.1" fill="currentColor" />
+    <circle cx="18.5" cy="12" r="1.1" fill="currentColor" />
+  </Icone>
+);

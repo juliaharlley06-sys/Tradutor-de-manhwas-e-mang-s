@@ -1,14 +1,22 @@
-"""Tarefas em segundo plano (ex.: baixar um capítulo por link), com progresso consultável.
+"""Tarefas em segundo plano (ex.: baixar, ler, traduzir, limpar), com progresso consultável.
 
 As tarefas ficam só na memória: se o backend for desligado, as em andamento se perdem.
+
+Uma tarefa pode ser "encadeada" (o botão único "Processar capítulo"): várias etapas rodam uma
+depois da outra na mesma tarefa. Nesse modo, quando uma etapa termina, a tarefa não é dada como
+concluída: a mensagem final da etapa é guardada para o resumo do fim.
 """
 
 import threading
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from app.pipeline.importacao import ErroImportacao
+
+
+class CapituloOcupado(Exception):
+    """Já existe uma tarefa mexendo neste capítulo."""
 
 
 @dataclass
@@ -21,10 +29,18 @@ class Tarefa:
     capitulo_id: int | None = None
     erro: str | None = None
     aviso: str | None = None
+    # Só nas tarefas encadeadas: passo atual (começa em 1), quantos são e o nome do passo.
+    passo: int | None = None
+    total_passos: int | None = None
+    nome_passo: str | None = None
+    encadeada: bool = False
+    resultados: list[str] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
 
 
 _tarefas: dict[str, Tarefa] = {}
 _trava = threading.Lock()
+_capitulos_ocupados: set[int] = set()
 
 
 def obter(tarefa_id: str) -> dict | None:
@@ -36,17 +52,35 @@ def obter(tarefa_id: str) -> dict | None:
 def atualizar(tarefa_id: str, **campos) -> None:
     with _trava:
         tarefa = _tarefas[tarefa_id]
+        if tarefa.encadeada and campos.get("estado") == "concluida":
+            # Fim de uma etapa do processamento: guarda o resumo e segue para a próxima.
+            campos.pop("estado")
+            if etapa := campos.pop("etapa", None):
+                tarefa.resultados.append(etapa)
+            if aviso := campos.pop("aviso", None):
+                tarefa.avisos.append(aviso)
         for nome, valor in campos.items():
             setattr(tarefa, nome, valor)
 
 
-def iniciar(trabalho: Callable[[str], None]) -> str:
+def capitulo_ocupado(capitulo_id: int) -> bool:
+    with _trava:
+        return capitulo_id in _capitulos_ocupados
+
+
+def iniciar(trabalho: Callable[[str], None], capitulo_id: int | None = None) -> str:
     """Roda `trabalho(tarefa_id)` numa thread e devolve o id da tarefa.
 
-    Erros do tipo ErroImportacao viram mensagem amigável; outros viram uma mensagem genérica.
+    Com `capitulo_id`, reserva o capítulo enquanto a tarefa roda: outra tarefa no mesmo capítulo
+    levanta CapituloOcupado. Erros do tipo ErroImportacao viram mensagem amigável; outros viram
+    uma mensagem genérica.
     """
     tarefa_id = uuid.uuid4().hex
     with _trava:
+        if capitulo_id is not None:
+            if capitulo_id in _capitulos_ocupados:
+                raise CapituloOcupado
+            _capitulos_ocupados.add(capitulo_id)
         _tarefas[tarefa_id] = Tarefa(id=tarefa_id)
 
     def executar() -> None:
@@ -57,6 +91,10 @@ def iniciar(trabalho: Callable[[str], None]) -> str:
         except Exception:  # noqa: BLE001
             atualizar(tarefa_id, estado="erro", erro="Aconteceu um erro inesperado. Tente de novo.")
             raise
+        finally:
+            if capitulo_id is not None:
+                with _trava:
+                    _capitulos_ocupados.discard(capitulo_id)
 
     threading.Thread(target=executar, daemon=True).start()
     return tarefa_id

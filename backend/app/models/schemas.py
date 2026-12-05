@@ -39,6 +39,7 @@ class CapituloResumo(BaseModel):
     paginas_lidas: int  # páginas cujo texto já foi lido pelo OCR
     total_blocos: int  # quantidade de textos encontrados no capítulo
     blocos_traduzidos: int  # quantos desses textos já têm tradução
+    paginas_limpas: int  # páginas com a limpeza feita (e em dia)
     capa_url: str | None
     criado_em: datetime
 
@@ -61,6 +62,9 @@ class BlocoOut(BaseModel):
     editado: bool
     traducao: str | None  # None = ainda não traduzido
     traducao_editada: bool  # corrigida à mão (a IA não sobrescreve)
+    apagar: bool | None  # escolha da usuária; None = automático
+    parece_desenho: bool  # o app acha que é um pedaço do desenho lido por engano
+    sera_apagado: bool  # decisão final usada na limpeza
 
 
 class BlocoAtualizar(BaseModel):
@@ -70,6 +74,8 @@ class BlocoAtualizar(BaseModel):
     y: int | None = Field(default=None, ge=0)
     largura: int | None = Field(default=None, gt=0)
     altura: int | None = Field(default=None, gt=0)
+    # "sim" = apagar do desenho, "nao" = manter no desenho, "auto" = o app decide.
+    apagar: Literal["sim", "nao", "auto"] | None = None
 
 
 class AreaNova(BaseModel):
@@ -88,6 +94,9 @@ class PaginaOut(BaseModel):
     altura: int
     imagem_url: str
     ocr_feito: bool
+    # Imagem sem o texto original (None = limpeza ainda não feita).
+    imagem_limpa_url: str | None
+    limpeza: Literal["nao_feita", "feita", "desatualizada"]
     blocos: list[BlocoOut]
 
 
@@ -123,6 +132,11 @@ class TarefaOut(BaseModel):
     capitulo_id: int | None
     erro: str | None
     aviso: str | None  # ex.: algumas imagens não puderam ser baixadas
+    # Só no "Processar capítulo": passo atual (começa em 1), quantos são e o nome do passo.
+    passo: int | None = None
+    total_passos: int | None = None
+    nome_passo: str | None = None
+    resultados: list[str] = []  # no fim do "Processar capítulo": o resumo de cada passo
 
 
 class TermoCriar(BaseModel):
@@ -177,3 +191,13 @@ class SalvarChave(BaseModel):
 class ResultadoTeste(BaseModel):
     ok: bool
     mensagem: str
+
+
+class Limpar(BaseModel):
+    # True = limpa de novo páginas já limpas; False = só as que faltam ou ficaram desatualizadas.
+    refazer: bool = False
+
+
+class Processar(BaseModel):
+    idioma: Idioma | None = None  # vazio = o idioma da obra
+    motor: Motor | None = None  # vazio = o tradutor escolhido nas Configurações

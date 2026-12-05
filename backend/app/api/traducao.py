@@ -1,23 +1,22 @@
 """Rotas da tradução com IA: chave de acesso do Claude, tradução de capítulos e glossário por obra."""
 
-import threading
-
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.comum import iniciar_tarefa_do_capitulo
 from app.core.db import get_db
 from app.models import schemas
 from app.models.tabelas import Capitulo, Obra, Termo
 from app.pipeline import traducao as motor
 from app.pipeline import traducao_local as local
 from app.pipeline.importacao import ErroImportacao
-from app.services import configuracoes, tarefas
+from app.services import configuracoes
 from app.services.traducao import traduzir_capitulo
 
 router = APIRouter(prefix="/api")
 
-_SEM_CHAVE = (
+SEM_CHAVE = (
     "Coloque a chave de acesso do Claude nas Configurações antes de traduzir, "
     "ou escolha o tradutor gratuito do computador."
 )
@@ -25,7 +24,7 @@ _SEM_CHAVE = (
 
 # ---------- Configuração do acesso ao Claude ----------
 
-def _acesso_claude() -> tuple[bool, str | None, str | None]:
+def acesso_claude() -> tuple[bool, str | None, str | None]:
     """(configurado, origem, final da chave)."""
     chave = configuracoes.chave_salva()
     if chave:
@@ -35,19 +34,19 @@ def _acesso_claude() -> tuple[bool, str | None, str | None]:
     return False, None, None
 
 
-def _motor_padrao(claude_configurado: bool) -> str:
+def motor_padrao(claude_configurado: bool) -> str:
     """O escolhido pela usuária; sem escolha, o Claude se houver chave, senão o gratuito."""
     return configuracoes.motor_salvo() or ("claude" if claude_configurado else "local")
 
 
 def _configuracao() -> schemas.ConfiguracaoIA:
-    configurada, origem, final = _acesso_claude()
+    configurada, origem, final = acesso_claude()
     return schemas.ConfiguracaoIA(
         configurada=configurada,
         origem=origem,
         final_da_chave=final,
         modelo=motor.MODELO,
-        motor=_motor_padrao(configurada),
+        motor=motor_padrao(configurada),
         local_baixado=local.esta_baixado(),
         tamanho_local=local.TAMANHO_DOWNLOAD,
     )
@@ -88,7 +87,7 @@ def escolher_motor(dados: schemas.EscolherMotor):
 def testar_chave():
     """Confere se o Claude aceita a credencial, sem gastar créditos."""
     if not _configuracao().configurada:
-        return schemas.ResultadoTeste(ok=False, mensagem=_SEM_CHAVE)
+        return schemas.ResultadoTeste(ok=False, mensagem=SEM_CHAVE)
     try:
         return schemas.ResultadoTeste(ok=True, mensagem=motor.testar_conexao())
     except ErroImportacao as erro:
@@ -96,10 +95,6 @@ def testar_chave():
 
 
 # ---------- Tradução ----------
-
-_em_traducao: set[int] = set()
-_trava = threading.Lock()
-
 
 @router.post(
     "/capitulos/{capitulo_id}/traduzir",
@@ -114,24 +109,13 @@ def traduzir(capitulo_id: int, dados: schemas.Traduzir, db: Session = Depends(ge
     """
     if db.get(Capitulo, capitulo_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Capítulo não encontrado.")
-    configurada = _acesso_claude()[0]
-    qual_motor = dados.motor or _motor_padrao(configurada)
+    configurada = acesso_claude()[0]
+    qual_motor = dados.motor or motor_padrao(configurada)
     if qual_motor == "claude" and not configurada:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _SEM_CHAVE)
-    with _trava:
-        if capitulo_id in _em_traducao:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Este capítulo já está sendo traduzido.")
-        _em_traducao.add(capitulo_id)
-
-    def trabalho(tarefa_id: str) -> None:
-        try:
-            traduzir_capitulo(tarefa_id, capitulo_id, dados.refazer, qual_motor)
-        finally:
-            with _trava:
-                _em_traducao.discard(capitulo_id)
-
-    tarefa_id = tarefas.iniciar(trabalho)
-    return schemas.TarefaCriada(tarefa_id=tarefa_id)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SEM_CHAVE)
+    return iniciar_tarefa_do_capitulo(
+        lambda tid: traduzir_capitulo(tid, capitulo_id, dados.refazer, qual_motor), capitulo_id
+    )
 
 
 # ---------- Glossário ----------
