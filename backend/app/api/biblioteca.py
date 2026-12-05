@@ -22,6 +22,8 @@ from app.services import tarefas
 from app.services.capitulos import (
     NumeroRepetido,
     pasta_capitulo,
+    precisa_traduzir,
+    sites_do_capitulo,
     pasta_obra,
     salvar_capitulo,
     verificar_numero_livre,
@@ -70,7 +72,9 @@ def _estado_insercao(pagina: Pagina) -> str:
     return "desatualizada" if pagina.insercao_desatualizada else "feita"
 
 
-def pagina_out(pagina: Pagina) -> schemas.PaginaOut:
+def pagina_out(pagina: Pagina, sites: frozenset[str] | None = None) -> schemas.PaginaOut:
+    if sites is None:
+        sites = sites_do_capitulo(pagina.capitulo)
     return schemas.PaginaOut(
         id=pagina.id,
         ordem=pagina.ordem,
@@ -82,15 +86,16 @@ def pagina_out(pagina: Pagina) -> schemas.PaginaOut:
         limpeza=_estado_limpeza(pagina),
         imagem_traduzida_url=_url_imagem_traduzida(pagina),
         insercao=_estado_insercao(pagina),
-        blocos=[bloco_out(b) for b in pagina.blocos],
+        blocos=[bloco_out(b, sites) for b in pagina.blocos],
     )
 
 
-def alertas_visiveis(bloco: Bloco) -> list[dict]:
-    """Alertas "Conferir" que aparecem: nada se já conferido, sem tradução ou se fica no desenho."""
-    if bloco.conferido or not bloco.traducao:
+def alertas_visiveis(bloco: Bloco, sites: frozenset[str] = frozenset()) -> list[dict]:
+    """Alertas "Conferir" que aparecem: nada se já conferido, sem tradução, se fica no desenho ou se
+    é marca d'água (apagada e não traduzida)."""
+    if bloco.conferido or not bloco.traducao or not precisa_traduzir(bloco.texto_original, sites):
         return []
-    if not sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado):
+    if not sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado, sites):
         return []
     try:
         alertas = json.loads(bloco.alertas_json or "[]")
@@ -99,7 +104,9 @@ def alertas_visiveis(bloco: Bloco) -> list[dict]:
     return [a for a in alertas if isinstance(a, dict) and "tipo" in a and "mensagem" in a]
 
 
-def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
+def bloco_out(bloco: Bloco, sites: frozenset[str] | None = None) -> schemas.BlocoOut:
+    if sites is None:
+        sites = sites_do_capitulo(bloco.pagina.capitulo)
     return schemas.BlocoOut(
         id=bloco.id,
         pagina_id=bloco.pagina_id,
@@ -116,25 +123,28 @@ def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
         traducao_editada=bloco.traducao_editada,
         apagar=bloco.apagar,
         parece_desenho=parece_desenho(bloco.texto_original, bloco.confianca, bloco.editado),
-        marca_dagua=e_marca_dagua(bloco.texto_original),
-        sera_apagado=sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado),
-        alertas=[schemas.AlertaOut(**a) for a in alertas_visiveis(bloco)],
+        marca_dagua=e_marca_dagua(bloco.texto_original, sites),
+        sera_apagado=sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado, sites),
+        alertas=[schemas.AlertaOut(**a) for a in alertas_visiveis(bloco, sites)],
         conferido=bloco.conferido,
     )
 
 
 def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
+    sites = sites_do_capitulo(capitulo)
+    # Marcas d'água não contam como texto a traduzir (são apagadas e ficam sem tradução).
+    para_traduzir = [b for p in capitulo.paginas for b in p.blocos if precisa_traduzir(b.texto_original, sites)]
     return schemas.CapituloResumo(
         id=capitulo.id,
         numero=capitulo.numero,
         titulo=capitulo.titulo,
         total_paginas=len(capitulo.paginas),
         paginas_lidas=sum(1 for p in capitulo.paginas if p.ocr_feito_em is not None),
-        total_blocos=sum(len(p.blocos) for p in capitulo.paginas),
-        blocos_traduzidos=sum(1 for p in capitulo.paginas for b in p.blocos if b.traducao),
+        total_blocos=len(para_traduzir),
+        blocos_traduzidos=sum(1 for b in para_traduzir if b.traducao),
         paginas_limpas=sum(1 for p in capitulo.paginas if _estado_limpeza(p) == "feita"),
         paginas_prontas=sum(1 for p in capitulo.paginas if _estado_insercao(p) == "feita"),
-        textos_para_conferir=sum(1 for p in capitulo.paginas for b in p.blocos if alertas_visiveis(b)),
+        textos_para_conferir=sum(1 for b in para_traduzir if alertas_visiveis(b, sites)),
         capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
         criado_em=capitulo.criado_em,
     )
@@ -318,11 +328,12 @@ def detalhar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
     capitulo = _carregar_capitulo(db, capitulo_id)
     irmaos = capitulo.obra.capitulos  # já ordenados por número
     posicao = next(i for i, c in enumerate(irmaos) if c.id == capitulo.id)
+    sites = sites_do_capitulo(capitulo)
     return schemas.CapituloDetalhe(
         **_capitulo_resumo(capitulo).model_dump(),
         obra_id=capitulo.obra_id,
         obra_titulo=capitulo.obra.titulo,
-        paginas=[pagina_out(p) for p in capitulo.paginas],
+        paginas=[pagina_out(p, sites) for p in capitulo.paginas],
         capitulo_anterior_id=irmaos[posicao - 1].id if posicao > 0 else None,
         proximo_capitulo_id=irmaos[posicao + 1].id if posicao + 1 < len(irmaos) else None,
     )

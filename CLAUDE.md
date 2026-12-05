@@ -130,7 +130,7 @@ Frontend (dentro de `frontend/`):
   - glossário aplicado no texto original;
   - honoríficos comuns protegidos (先輩 → Senpai; 형/오빠/언니/누나/선배 só quando aparecem sozinhos);
   - CAIXA ALTA passada para frase normal e devolvida em maiúsculas;
-  - marcas d'água e créditos (sites, "visit our website", discord…) mantidos iguais;
+  - marcas d'água e créditos nem chegam ao tradutor (ver "Marcas d'água" abaixo);
   - `abrasileirar()` troca formas de Portugal pelas do Brasil (tu → você, "estou a fazer" → "estou fazendo", ênclise → próclise, vocabulário). Só ficam palavras sem outro sentido: "metas", "falas" e "chamas" ficam de fora por serem substantivos.
 
   Consertos extras (todos no serviço `_traduzir_lote_local`, na ordem):
@@ -154,10 +154,16 @@ Frontend (dentro de `frontend/`):
 
   O resultado vai para `data/obras/<obra>/capitulos/<cap>/limpas/0001.png`; o original nunca muda. Página sem nada a apagar: `arquivo_limpo = None` e a versão limpa é o original. Imagem: `GET /api/paginas/{id}/imagem?versao=limpa`.
 
-  **O que apagar:** `Bloco.apagar` (None = automático). O automático não apaga o que `parece_desenho()` (confiança < 0,7, letras soltas, números ou símbolos), para não mexer na arte, nem as marcas d'água / créditos (`e_marca_dagua()` em `backend/app/pipeline/marcas.py`, a mesma regra que o tradutor gratuito usa para não traduzir): ficam no desenho como estão, em vez de serem apagadas e reescritas.
+  **O que apagar:** `Bloco.apagar` (None = automático). O automático apaga sempre as marcas d'água / créditos e não apaga o que `parece_desenho()` (confiança < 0,7, letras soltas, números ou símbolos), para não mexer na arte.
+
+  **Marcas d'água, endereços de site, créditos e anúncios do grupo** (`backend/app/pipeline/marcas.py`): a usuária quer as páginas sem essa poluição. No automático eles são **apagados** da imagem, **não vão para a tradução** (`precisa_traduzir` em `services/capitulos.py`; economiza tempo e dinheiro) e nada é escrito no lugar. Não contam em `total_blocos`/`blocos_traduzidos`. Detalhes:
+  - `e_marca_dagua(texto, sites)`: endereços, frases de crédito/anúncio ("visit our website", "support us", "TL: Fulano", "PROOFREADERS", "WE ARE HIRING"), com tolerância a erros de leitura. As regras evitam falas comuns ("Join us!", "Read it on the way", "RAW MEAT"). `sites_do_capitulo` aprende o nome dos sites do capítulo ("ezmanga") para pegar pedaços soltos ("NGA EZMANGA", "MANGA");
+  - letra de marca d'água é estilizada: máscara com mais folga (`AreaDeTexto.marca_dagua`);
+  - **painel de anúncio inteiro** (`e_anuncio`: "read more chapters", "support us", "follow us", "we are hiring"…): `limpar_pagina(anuncios=…, protegidas=…)` acha a faixa da largura toda entre os espaços lisos da cor de fundo da página (`fundo_da_pagina`) e a pinta com essa cor, se tiver até 2× a largura de altura e nenhum texto da história dentro;
+  - `limpeza.REGRA_LIMPEZA` (versão das regras, em `Pagina.regra_limpeza`): ao abrir, `services/manutencao.py` marca para limpar de novo as páginas limpas com regra antiga que têm marca d'água; o "Processar capítulo" refaz só elas.
 
   Mexer nos textos de uma página já limpa (mover, criar, apagar, mudar o "apagar") marca `limpeza_desatualizada`. Desempenho: capítulo de 11 tiras de 700×9000 em cerca de 70 s.
-- **Colocar a tradução** (letreiramento; `backend/app/pipeline/insercao.py`, tarefa em `backend/app/services/insercao.py`, rotas `POST /api/capitulos/{id}/colocar-traducao` e `POST /api/paginas/{id}/colocar-traducao`): escreve a tradução na imagem limpa, só nos textos que foram apagados (`sera_apagado`). Para cada texto:
+- **Colocar a tradução** (letreiramento; `backend/app/pipeline/insercao.py`, tarefa em `backend/app/services/insercao.py`, rotas `POST /api/capitulos/{id}/colocar-traducao` e `POST /api/paginas/{id}/colocar-traducao`): escreve a tradução na imagem limpa, só nos textos que foram apagados (`sera_apagado`) e que não são marca d'água. Para cada texto:
   - **Espaço:** na imagem limpa, a região da cor do fundo ligada à área do original (janela de 2,5× o tamanho do texto; se a região toca a borda da janela, é fundo aberto e cresce pouco). Saem várias caixas candidatas: o retângulo do original crescido para os lados e retângulos centrados de proporções diferentes. Outros textos (e os que ficam no desenho) não são invadidos.
   - **Tamanho e linhas:** a maior letra que cabe sem cortar palavra, até 1,15× a espessura das linhas do original; quebra equilibrada (menor largura com o mesmo número de linhas). A escolha entre candidatas pesa letra grande × formato parecido com o do original (`tamanho * exp(-0,5 * |diferença de proporção|)`), e prefere as que deixam as letras 100% no espaço livre (não encostam em linhas do balão). Texto vertical (ja/zh) não serve de modelo de formato.
   - **Cor:** preto no fundo claro, branco no escuro. Sobre desenho (área do original sem cor única), contorno da cor oposta.

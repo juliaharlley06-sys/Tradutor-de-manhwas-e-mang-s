@@ -12,6 +12,7 @@ from app.models.tabelas import Bloco, Capitulo, Pagina
 from app.pipeline.importacao import ErroImportacao
 from app.pipeline.limpeza import sera_apagado
 from app.pipeline.ocr import leitor
+from app.services.capitulos import sites_do_capitulo
 from app.services.leitura import (
     ler_capitulo,
     marcar_insercao_desatualizada,
@@ -105,7 +106,8 @@ def corrigir_bloco(bloco_id: int, dados: schemas.BlocoAtualizar, db: Session = D
     pagina = bloco.pagina
 
     def decisao_de_apagar() -> bool:
-        return sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado)
+        sites = sites_do_capitulo(pagina.capitulo)
+        return sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado, sites)
 
     apagava_antes = decisao_de_apagar()
     for campo in ("texto_original", "x", "y", "largura", "altura"):

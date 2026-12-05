@@ -109,9 +109,30 @@ def test_simbolos_sem_letra_na_fonte_usam_a_reserva_ou_somem():
         ("OUR WESTERN BORDER", False),
         ("NÃO IMPORTA O QUE FOR PRECISO.", False),
         ("I'M SICK...", False),
+        ("Join us!", False),
+        ("Read it on the way.", False),
+        ("RAW MEAT", False),
+        ("There is discord among the nobles.", False),
+        ("I read chapter one", False),
+        ("TL: Fulano", True),
+        ("PROOFREADERS", True),
+        ("SUPPORT US BY READING ON OUR WEBSITE", True),
     ],
 )
-def test_marca_dagua_fica_no_desenho_no_automatico(texto, esperado):
+def test_marca_dagua_e_apagada_no_automatico(texto, esperado):
     assert e_marca_dagua(texto) is esperado
-    assert sera_apagado(None, texto, 0.99, False) is not esperado
-    assert sera_apagado(True, texto, 0.99, False)  # a escolha da usuária vale mais
+    if esperado:
+        # Apagada mesmo se a leitura foi duvidosa (confiança baixa).
+        assert sera_apagado(None, texto, 0.5, False)
+        assert not sera_apagado(False, texto, 0.99, False)  # a escolha da usuária vale mais
+
+
+def test_pedacos_soltos_do_site_do_capitulo():
+    from app.pipeline.marcas import sites_nos_textos
+
+    sites = sites_nos_textos(["VISIT OUR WEBSITE: EZMANGA.ORG", "DISCORD.GG/MOONTEAM", "HELLO"])
+    assert sites == {"ezmanga", "moonteam"}
+    assert e_marca_dagua("NGA EZMANGA", sites) and e_marca_dagua("MANGA", sites)
+    assert not e_marca_dagua("NGA EZMANGA")  # sem saber o nome do site, não dá para saber
+    assert not e_marca_dagua("THE MANGA WAS GOOD", sites)  # frase de verdade
+    assert sera_apagado(None, "MANGA", 0.5, False, sites)

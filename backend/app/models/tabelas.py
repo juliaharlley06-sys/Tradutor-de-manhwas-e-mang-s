@@ -86,6 +86,8 @@ class Pagina(Base):
     limpeza_feita_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # True quando os textos da página mudaram depois da limpeza (vale limpar de novo).
     limpeza_desatualizada: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Versão das regras de limpeza usada na última limpeza (ver limpeza.REGRA_LIMPEZA).
+    regra_limpeza: Mapped[int] = mapped_column(Integer, default=2)
     # Imagem final, com a tradução escrita nos balões (relativa à pasta de dados). None = não havia
     # tradução para colocar (ou ainda não foi feita: ver insercao_feita_em).
     arquivo_traduzido: Mapped[str | None] = mapped_column(String(500), nullable=True)

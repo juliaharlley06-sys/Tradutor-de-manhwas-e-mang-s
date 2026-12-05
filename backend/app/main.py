@@ -5,12 +5,14 @@ from fastapi import FastAPI
 from app.api import biblioteca, insercao, limpeza, processamento, textos, traducao
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
+from app.services.manutencao import rever_paginas_limpas_com_regra_antiga
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     migrar()
+    rever_paginas_limpas_com_regra_antiga()
     yield
 
 

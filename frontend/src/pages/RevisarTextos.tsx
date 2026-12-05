@@ -333,6 +333,7 @@ function BarraRevisao({
 }) {
   // "Processar" é a ação principal enquanto faltar alguma etapa (ou enquanto roda).
   const mostrarProcessar = capitulo != null && !lendo && (processando || !capituloPronto(estadoDoCapitulo(capitulo)));
+  const temTextoLido = capitulo?.paginas.some((p) => p.blocos.some((b) => b.texto_original.trim())) ?? false;
   return (
     <header className="sticky top-0 z-30 h-barra border-b border-borda/80 bg-leitor/95 backdrop-blur-sm">
       <nav aria-label="Revisão" className="mx-auto flex h-full max-w-[90rem] items-center gap-0.5 px-2 sm:gap-3 sm:px-4">
@@ -410,7 +411,8 @@ function BarraRevisao({
         {capitulo && capitulo.total_blocos > 0 && !lendo && !processando && (
           <BotaoTraduzirBarra capitulo={capitulo} traduzindo={traduzindo} aoTraduzir={aoTraduzir} />
         )}
-        {capitulo && capitulo.total_blocos > 0 && !lendo && !processando && (
+        {/* Limpar também vale para capítulo só com marcas d'água (elas não contam em total_blocos). */}
+        {capitulo && temTextoLido && !lendo && !processando && (
           <BotaoLimparBarra capitulo={capitulo} limpando={limpando} aoLimpar={aoLimpar} />
         )}
         {/* Colocar a tradução avulso: só depois que alguma página foi limpa */}
@@ -714,8 +716,10 @@ function RevisaoDaPagina({
   const [digitarEm, setDigitarEm] = useState<number | null>(null);
   const adicionar = useAdicionarBloco(capitulo.id);
   const blocos = [...pagina.blocos].sort((a, b) => a.ordem - b.ordem);
-  const comTexto = blocos.filter((b) => b.texto_original.trim()).length;
-  const traduzidosNaPagina = blocos.filter((b) => b.traducao).length;
+  // Marcas d'água / créditos não são traduzidos (só apagados), então não entram na conta.
+  const paraTraduzir = blocos.filter((b) => b.texto_original.trim() && !b.marca_dagua);
+  const comTexto = paraTraduzir.length;
+  const traduzidosNaPagina = paraTraduzir.filter((b) => b.traducao).length;
   const temLimpa = pagina.imagem_limpa_url != null;
   // Versões que esta página tem, e a que aparece (a escolhida, ou a mais pronta antes dela).
   const disponiveis = VERSOES.filter(
@@ -1185,8 +1189,14 @@ function CaixaBloco({
   aoClicar: () => void;
 }) {
   const resumo = bloco.texto_original.trim();
-  const traducao = bloco.traducao?.trim();
+  // Marca d'água / crédito não tem tradução: só é apagada (ou fica, se ela escolheu "Manter").
+  const traducao = bloco.marca_dagua ? undefined : bloco.traducao?.trim();
   const conferir = temAlerta(bloco);
+  const situacao = !bloco.sera_apagado
+    ? "fica no desenho"
+    : bloco.marca_dagua
+      ? "marca d’água: é apagada, sem tradução"
+      : "";
   return (
     <button
       type="button"
@@ -1196,13 +1206,13 @@ function CaixaBloco({
       aria-pressed={selecionado}
       aria-label={
         `Texto ${bloco.ordem}: ${resumo ? resumo.slice(0, 80) : "sem texto"}` +
-        (bloco.sera_apagado ? "" : " (fica no desenho)") +
+        (situacao ? ` (${situacao})` : "") +
         (conferir ? " (conferir a tradução)" : "")
       }
       title={
         (resumo || "Sem texto") +
         (traducao ? `\n→ ${traducao}` : "") +
-        (bloco.sera_apagado ? "" : "\n(fica no desenho)") +
+        (situacao ? `\n(${situacao})` : "") +
         (conferir ? "\n(conferir a tradução)" : "")
       }
       className={
@@ -1689,40 +1699,54 @@ function ItemBloco({
         </p>
       )}
 
-      {/* Tradução: lado a lado com o original, para comparar */}
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <label htmlFor={idTraducao} className="text-[0.75rem] font-medium text-cacau">
-          Tradução<span className="sr-only"> do texto {bloco.ordem}</span>
-        </label>
-        {bloco.traducao_editada ? (
-          <span className={`${etiqueta} bg-lavanda`} title="Você corrigiu esta tradução. A tradução automática não vai mudar ela.">
-            ✎ corrigida à mão
-          </span>
-        ) : (
-          semTraducao && <span className="text-[0.75rem] text-cacau/80 italic">ainda não traduzido</span>
-        )}
-      </div>
-      <textarea
-        id={idTraducao}
-        lang="pt-BR"
-        value={rascunhoTraducao}
-        rows={2}
-        placeholder={semTraducao ? "Use “Traduzir” lá em cima, ou escreva aqui" : "Sem tradução"}
-        onChange={(e) => setRascunhoTraducao(e.target.value)}
-        onFocus={() => {
-          setFocadoTraducao(true);
-          aoSelecionar(false);
-        }}
-        onBlur={salvarTraducao}
-        className={
-          `${classesEntrada} mt-1 min-h-[3.25rem] resize-y [field-sizing:content] px-3 py-2 text-[0.95rem] leading-relaxed ` +
-          (semTraducao && !rascunhoTraducao ? "border-dashed" : "")
-        }
-      />
-      {corrigirTraducao.isError && (
-        <p role="alert" className="mt-1.5 text-[0.8rem] text-rosa-escuro">
-          A tradução não salvou: {mensagemDeErro(corrigirTraducao.error)}
-        </p>
+      {/* Tradução: lado a lado com o original, para comparar. Marca d'água / crédito não é traduzida. */}
+      {bloco.marca_dagua ? (
+        <div className="mt-2.5">
+          <p className="text-[0.75rem] font-medium text-cacau">
+            Tradução<span className="sr-only"> do texto {bloco.ordem}</span>
+          </p>
+          <p className="mt-1 rounded-xl border border-dashed border-borda bg-creme/70 px-3 py-2 text-[0.8rem] leading-relaxed text-cacau">
+            Não precisa de tradução —{" "}
+            {bloco.sera_apagado ? "é apagado da imagem." : "fica na imagem como está."}
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <label htmlFor={idTraducao} className="text-[0.75rem] font-medium text-cacau">
+              Tradução<span className="sr-only"> do texto {bloco.ordem}</span>
+            </label>
+            {bloco.traducao_editada ? (
+              <span className={`${etiqueta} bg-lavanda`} title="Você corrigiu esta tradução. A tradução automática não vai mudar ela.">
+                ✎ corrigida à mão
+              </span>
+            ) : (
+              semTraducao && <span className="text-[0.75rem] text-cacau/80 italic">ainda não traduzido</span>
+            )}
+          </div>
+          <textarea
+            id={idTraducao}
+            lang="pt-BR"
+            value={rascunhoTraducao}
+            rows={2}
+            placeholder={semTraducao ? "Use “Traduzir” lá em cima, ou escreva aqui" : "Sem tradução"}
+            onChange={(e) => setRascunhoTraducao(e.target.value)}
+            onFocus={() => {
+              setFocadoTraducao(true);
+              aoSelecionar(false);
+            }}
+            onBlur={salvarTraducao}
+            className={
+              `${classesEntrada} mt-1 min-h-[3.25rem] resize-y [field-sizing:content] px-3 py-2 text-[0.95rem] leading-relaxed ` +
+              (semTraducao && !rascunhoTraducao ? "border-dashed" : "")
+            }
+          />
+          {corrigirTraducao.isError && (
+            <p role="alert" className="mt-1.5 text-[0.8rem] text-rosa-escuro">
+              A tradução não salvou: {mensagemDeErro(corrigirTraducao.error)}
+            </p>
+          )}
+        </>
       )}
 
       {paraConferir && (
@@ -1888,11 +1912,13 @@ function EnsinarGlossario({
 
   const palavra = original.trim();
   const novaTraducao = traducao.trim();
-  // Os balões deste capítulo com a palavra no original (e sempre este), menos os corrigidos à mão.
+  // Os balões deste capítulo com a palavra no original (e sempre este), menos os corrigidos à mão
+  // e as marcas d'água / créditos (que não são traduzidos).
   const alvos = capitulo.paginas.flatMap((p) =>
     p.blocos.filter(
       (b) =>
         !b.traducao_editada &&
+        !b.marca_dagua &&
         b.texto_original.trim() !== "" &&
         (b.id === bloco.id || (palavra !== "" && contemPalavra(b.texto_original, palavra))),
     ),
@@ -2191,8 +2217,9 @@ function EscolhaApagarBloco({
       {atual === "auto" && bloco.marca_dagua ? (
         <p className="mt-2 rounded-xl bg-lavanda/60 px-3 py-2 text-[0.75rem] leading-relaxed text-espresso">
           <span aria-hidden="true">✦ </span>
-          <strong className="font-medium">Parece marca d’água ou crédito do site</strong>, então fica no desenho como
-          está. Se quiser trocar pela tradução, escolha “Apagar do desenho”.
+          <strong className="font-medium">Parece marca d’água, endereço de site ou crédito do grupo</strong>, então
+          eu apago da imagem e não traduzo, para a página ficar limpa. Se quiser que continue na imagem, escolha
+          “Manter no desenho”.
         </p>
       ) : (
         atual === "auto" &&

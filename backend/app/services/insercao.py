@@ -13,7 +13,7 @@ from app.pipeline import insercao as motor
 from app.pipeline.importacao import ErroImportacao
 from app.pipeline.limpeza import sera_apagado
 from app.services import tarefas
-from app.services.capitulos import pasta_capitulo
+from app.services.capitulos import pasta_capitulo, precisa_traduzir, sites_do_capitulo
 
 
 def _precisa_colocar(pagina: Pagina, refazer: bool) -> bool:
@@ -37,6 +37,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
         if capitulo is None:
             raise ErroImportacao("O capítulo não existe mais.")
         obra_id = capitulo.obra_id
+        sites = sites_do_capitulo(capitulo)
         candidatas = [p for p in capitulo.paginas if pagina_ids is None or p.id in pagina_ids]
         if candidatas and all(p.ocr_feito_em is None for p in candidatas):
             raise ErroImportacao("Leia o texto do capítulo antes de colocar a tradução.")
@@ -49,8 +50,10 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
                 continue
             textos, outras_areas = [], []
             for b in pagina.blocos:
-                if not sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado):
+                if not sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites):
                     outras_areas.append((b.x, b.y, b.x + b.largura, b.y + b.altura))
+                elif not precisa_traduzir(b.texto_original, sites):
+                    continue  # marca d'água / créditos: apagados, nada a escrever no lugar
                 elif (b.traducao or "").strip():
                     textos.append(
                         motor.TextoParaColocar.do_bloco(

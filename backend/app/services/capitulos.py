@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import DATA_DIR, OBRAS_DIR
 from app.models.tabelas import Capitulo, Pagina
 from app.pipeline.importacao import PaginaExtraida
+from app.pipeline.marcas import e_marca_dagua, sites_nos_textos
 
 
 class NumeroRepetido(Exception):
@@ -18,6 +19,16 @@ class NumeroRepetido(Exception):
 
 def formatar_numero(numero: float) -> str:
     return str(int(numero)) if numero == int(numero) else str(numero)
+
+
+def sites_do_capitulo(capitulo: Capitulo) -> frozenset[str]:
+    """Nomes de sites citados no capítulo ("ezmanga"), para reconhecer pedaços soltos de marca d'água."""
+    return sites_nos_textos(b.texto_original for p in capitulo.paginas for b in p.blocos)
+
+
+def precisa_traduzir(texto: str, sites: frozenset[str]) -> bool:
+    """Textos que vão para a tradução: com algo escrito e que não são marca d'água / créditos."""
+    return bool(texto.strip()) and not e_marca_dagua(texto, sites)
 
 
 def pasta_obra(obra_id: int) -> Path:

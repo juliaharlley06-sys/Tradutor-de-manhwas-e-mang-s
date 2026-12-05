@@ -413,7 +413,7 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
     falso = TradutorLocalFalso()
     monkeypatch.setattr(local, "tradutor_local", falso)
     ola, vazio, fome, tchau = capitulo["blocos"]
-    with SessionLocal() as db:  # uma marca d'água, que deve voltar igual
+    with SessionLocal() as db:  # uma marca d'água: não é traduzida (é apagada da imagem)
         pagina_id = db.get(Bloco, ola).pagina_id
         marca = Bloco(pagina_id=pagina_id, ordem=3, x=0, y=300, largura=50, altura=20,
                       texto_original="VISIT OUR WEBSITE: EZMANGA.ORG")
@@ -426,7 +426,7 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
         tarefa = _esperar(client, client.post(
             f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={}).json()["tarefa_id"])
         assert tarefa["estado"] == "concluida", tarefa
-        assert "Traduzi 3 textos com o tradutor gratuito" in tarefa["etapa"]
+        assert "Traduzi 2 textos com o tradutor gratuito" in tarefa["etapa"]
         assert "grátis" in tarefa["etapa"]
         assert claude_falso.pedidos == []
         assert falso.carregado is False  # liberou a memória no fim
@@ -439,7 +439,11 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
         paginas = client.get(f"/api/capitulos/{capitulo['capitulo_id']}").json()["paginas"]
         blocos = {b["id"]: b for p in paginas for b in p["blocos"]}
         assert blocos[ola]["traducao"] == "PT HELLO, MINA!"  # voltou para caixa alta
-        assert blocos[marca_id]["traducao"] == "VISIT OUR WEBSITE: EZMANGA.ORG"
+        assert blocos[marca_id]["traducao"] is None
+        assert blocos[marca_id]["marca_dagua"] and blocos[marca_id]["sera_apagado"]
+        # Não conta como texto a traduzir.
+        resumo = client.get(f"/api/capitulos/{capitulo['capitulo_id']}").json()
+        assert (resumo["total_blocos"], resumo["blocos_traduzidos"]) == (3, 3)
         assert blocos[tchau]["traducao"] == "TCHAUZINHO"
         assert blocos[vazio]["traducao"] is None
 
@@ -578,3 +582,31 @@ def test_lista_de_glossarios_de_todas_as_obras(sem_credencial_no_computador):
         assert [t["original"] for t in lista[1]["termos"]] == ["Luce", "Reaper"]
         assert lista[1]["aprendidos_sozinho"] == 1
         assert lista[1]["termos"][1]["criado_em"] is not None
+
+
+def test_paginas_limpas_com_regra_antiga_sao_revistas_ao_abrir(capitulo):
+    """Página limpa quando marca d'água ficava no desenho: ao abrir o app, fica para limpar de novo."""
+    from datetime import datetime
+
+    from app.models.tabelas import Pagina
+    from app.services.manutencao import rever_paginas_limpas_com_regra_antiga
+
+    ola = capitulo["blocos"][0]
+    with SessionLocal() as db:
+        pagina = db.get(Bloco, ola).pagina
+        pagina.limpeza_feita_em = datetime.now()
+        pagina.limpeza_desatualizada = False
+        pagina.regra_limpeza = 1
+        db.add(_bloco(pagina.id, 9, "VISIT OUR WEBSITE: EZMANGA.ORG"))
+        outra = db.get(Bloco, capitulo["blocos"][2]).pagina  # sem marca d'água
+        outra.limpeza_feita_em = datetime.now()
+        outra.regra_limpeza = 1
+        db.commit()
+        pagina_id, outra_id = pagina.id, outra.id
+
+    assert rever_paginas_limpas_com_regra_antiga() == 1
+    assert rever_paginas_limpas_com_regra_antiga() == 0  # só uma vez
+    with SessionLocal() as db:
+        assert db.get(Pagina, pagina_id).limpeza_desatualizada
+        assert not db.get(Pagina, outra_id).limpeza_desatualizada
+        assert db.get(Pagina, outra_id).regra_limpeza == 2

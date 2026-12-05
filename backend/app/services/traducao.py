@@ -27,6 +27,7 @@ from app.pipeline.dicionario import palavras, sem_acentos
 from app.pipeline.importacao import ErroImportacao
 from app.pipeline.limpeza import sera_apagado
 from app.services import tarefas
+from app.services.capitulos import precisa_traduzir, sites_do_capitulo
 from app.services.leitura import marcar_insercao_desatualizada
 
 
@@ -56,11 +57,13 @@ def _carregar(capitulo_id: int, refazer: bool, so_blocos: list[int] | None = Non
             raise ErroImportacao("O capítulo não existe mais.")
         obra = capitulo.obra
         escolhidos = set(so_blocos or [])
+        sites = sites_do_capitulo(capitulo)
+        # Marcas d'água, endereços de site e créditos não são traduzidos: são apagados da imagem.
         todos = [
             (pagina.ordem, bloco)
             for pagina in capitulo.paginas
             for bloco in pagina.blocos
-            if bloco.texto_original.strip()
+            if precisa_traduzir(bloco.texto_original, sites)
         ]
         return _Capitulo(
             obra_id=obra.id,
@@ -83,7 +86,7 @@ def _carregar(capitulo_id: int, refazer: bool, so_blocos: list[int] | None = Non
             textos_confiaveis=[
                 bloco.texto_original
                 for _, bloco in todos
-                if sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado)
+                if sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado, sites)
                 and not local.deve_manter(bloco.texto_original)
             ],
         )

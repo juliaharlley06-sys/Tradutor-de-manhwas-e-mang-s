@@ -20,7 +20,7 @@ export interface CapituloResumo {
   total_paginas: number;
   /** Páginas cujo texto já foi lido (OCR). */
   paginas_lidas: number;
-  /** Quantos textos (balões) foram encontrados no capítulo. */
+  /** Quantos textos (balões) do capítulo vão para a tradução (marcas d'água e créditos não contam). */
   total_blocos: number;
   /** Quantos desses textos já têm tradução. */
   blocos_traduzidos: number;
@@ -82,7 +82,8 @@ export interface Bloco {
   apagar: boolean | null;
   /** O app acha que é um pedaço do desenho lido por engano (ex.: "公", "000"): o automático não apaga. */
   parece_desenho: boolean;
-  /** Endereço de site ou crédito de grupo (ex.: "VISIT OUR WEBSITE"): o automático deixa no desenho. */
+  /** Marca d'água, endereço de site ou crédito do grupo (ex.: "VISIT OUR WEBSITE"): nunca é traduzido;
+   * o automático apaga da imagem e não escreve nada no lugar. */
   marca_dagua: boolean;
   /** Decisão final: este texto vai ser apagado na limpeza? */
   sera_apagado: boolean;

@@ -32,7 +32,17 @@ PASTA = MODELOS_DIR / "lama-manga-onnx-dynamic"
 TAMANHO_DOWNLOAD = "200 MB"
 
 MAIOR_LADO_LAMA = 1024  # recortes maiores são reduzidos antes do LaMa (memória e tempo)
-TOLERANCIA_FUNDO_LISO = 18  # diferença de cor aceita no anel para considerar o fundo liso
+# Versão das regras de "o que apagar". Ao subir, as páginas limpas com regras antigas são revistas
+# quando o app abre (services/manutencao.py). 2 = marcas d'água e créditos passaram a ser apagados.
+REGRA_LIMPEZA = 2
+TOLERANCIA_FUNDO_LISO = 18
+FOLGA_MARCA_DAGUA = 0.6  # marcas d'água têm contorno e brilho: máscara bem mais larga
+# Painel de anúncio: linhas "lisas" (variação de cor até isso) seguidas que separam os quadros, e
+# altura máxima do painel (em larguras da página) para apagá-lo inteiro.
+VARIACAO_DA_LINHA_LISA = 24
+LINHAS_DO_ESPACO = 6
+DISTANCIA_DA_COR_DE_FUNDO = 30
+ALTURA_MAXIMA_DO_ANUNCIO = 2.0  # diferença de cor aceita no anel para considerar o fundo liso
 
 
 @dataclass
@@ -44,14 +54,18 @@ class AreaDeTexto:
     largura: int
     altura: int
     linhas: list[list[list[float]]] = field(default_factory=list)
+    # Marca d'água: letra estilizada (contorno grosso, brilho), apagada com mais folga.
+    marca_dagua: bool = False
 
     @classmethod
-    def do_bloco(cls, x: int, y: int, largura: int, altura: int, linhas_json: str) -> "AreaDeTexto":
+    def do_bloco(
+        cls, x: int, y: int, largura: int, altura: int, linhas_json: str, marca_dagua: bool = False
+    ) -> "AreaDeTexto":
         try:
             linhas = [l["caixa"] for l in json.loads(linhas_json or "[]") if l.get("caixa")]
         except (json.JSONDecodeError, TypeError, KeyError):
             linhas = []
-        return cls(x, y, largura, altura, linhas)
+        return cls(x, y, largura, altura, linhas, marca_dagua)
 
 
 @dataclass
@@ -59,6 +73,7 @@ class ResultadoLimpeza:
     imagem: Image.Image
     lisas: int = 0  # áreas pintadas com a cor do fundo
     reconstruidas: int = 0  # áreas reconstruídas pelo LaMa
+    paineis: int = 0  # painéis de anúncio apagados inteiros
 
 
 def esta_baixado() -> bool:
@@ -87,12 +102,17 @@ def parece_desenho(texto: str, confianca: float, editado: bool) -> bool:
     return letras <= 2 and not tem_pontuacao
 
 
-def sera_apagado(apagar: bool | None, texto: str, confianca: float, editado: bool) -> bool:
-    """A escolha da usuária vale mais. No automático, ficam no desenho os pedaços do desenho lidos
-    por engano e as marcas d'água / créditos (que não são traduzidos)."""
+def sera_apagado(
+    apagar: bool | None, texto: str, confianca: float, editado: bool, sites: frozenset[str] = frozenset()
+) -> bool:
+    """A escolha da usuária vale mais. No automático: marcas d'água, endereços de site e créditos
+    são sempre apagados (`sites` = nomes de site do capítulo, ver `marcas.sites_nos_textos`); os
+    pedaços do desenho lidos por engano ficam."""
     if apagar is not None:
         return apagar
-    return not parece_desenho(texto, confianca, editado) and not e_marca_dagua(texto)
+    if e_marca_dagua(texto, sites):
+        return True
+    return not parece_desenho(texto, confianca, editado)
 
 
 # ---------- Máscara ----------
@@ -245,8 +265,56 @@ reconstrutor = Reconstrutor()
 
 # ---------- Página ----------
 
-def limpar_pagina(caminho: Path, areas: list[AreaDeTexto], usar_lama: bool = True) -> ResultadoLimpeza:
+def fundo_da_pagina(pixels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(cor do fundo da página, linhas que são espaço entre os quadros).
+
+    O fundo é a cor mais comum entre as linhas de uma cor só (em geral, o branco entre os quadros
+    da tira). As linhas de espaço são as lisas dessa cor: a borda preta lisa de um anúncio não conta.
+    """
+    variacao = pixels.max(axis=1).astype(np.int16) - pixels.min(axis=1).astype(np.int16)
+    lisas = variacao.max(axis=1) <= VARIACAO_DA_LINHA_LISA
+    if not lisas.any():
+        return np.array([255, 255, 255]), lisas
+    cores = np.median(pixels[lisas], axis=1)
+    grupos, quantos = np.unique((cores // 16).astype(np.int16), axis=0, return_counts=True)
+    grupo = grupos[quantos.argmax()]
+    cor = np.median(cores[((cores // 16).astype(np.int16) == grupo).all(axis=1)], axis=0)
+    medianas = np.median(pixels, axis=1)
+    perto = (np.abs(medianas - cor) <= DISTANCIA_DA_COR_DE_FUNDO).all(axis=1)
+    return cor, lisas & perto
+
+
+def faixa_do_painel(lisas: np.ndarray, y0: int, y1: int) -> tuple[int, int]:
+    """O painel (faixa da largura toda) em volta das linhas y0..y1: vai até o espaço liso entre
+    os quadros acima e abaixo (ou até a borda da página)."""
+    topo, seguidas = 0, 0
+    for y in range(y0 - 1, -1, -1):
+        seguidas = seguidas + 1 if lisas[y] else 0
+        if seguidas >= LINHAS_DO_ESPACO:
+            topo = y + LINHAS_DO_ESPACO
+            break
+    fundo, seguidas = len(lisas), 0
+    for y in range(y1, len(lisas)):
+        seguidas = seguidas + 1 if lisas[y] else 0
+        if seguidas >= LINHAS_DO_ESPACO:
+            fundo = y - LINHAS_DO_ESPACO + 1
+            break
+    return topo, fundo
+
+
+def limpar_pagina(
+    caminho: Path,
+    areas: list[AreaDeTexto],
+    usar_lama: bool = True,
+    anuncios: list[AreaDeTexto] = (),
+    protegidas: list[tuple[int, int]] = (),
+) -> ResultadoLimpeza:
     """Apaga o texto das áreas. Com usar_lama=False, o fundo não liso usa o inpaint simples do OpenCV.
+
+    `anuncios`: textos de propaganda do grupo. O painel inteiro em volta (faixa da largura toda,
+    entre os espaços lisos que separam os quadros) é pintado com a cor de fundo da página, se o painel
+    não for alto demais e não tiver nenhum texto da história (`protegidas` = faixas y0..y1 dos
+    textos da história). Senão, só o texto do anúncio é apagado, como os outros.
 
     Com usar_lama=True, o reconstrutor precisa estar carregado (reconstrutor.carregar()).
     """
@@ -258,8 +326,25 @@ def limpar_pagina(caminho: Path, areas: list[AreaDeTexto], usar_lama: bool = Tru
     altura, largura = pixels.shape[:2]
     resultado = ResultadoLimpeza(imagem=None)  # type: ignore[arg-type]
 
+    faixas_apagadas: list[tuple[int, int]] = []
+    if anuncios:
+        cor_de_fundo, espacos = fundo_da_pagina(pixels)
+        for anuncio in anuncios:
+            if any(topo <= anuncio.y < fundo for topo, fundo in faixas_apagadas):
+                continue
+            topo, fundo = faixa_do_painel(espacos, anuncio.y, anuncio.y + anuncio.altura)
+            if fundo - topo > ALTURA_MAXIMA_DO_ANUNCIO * largura:
+                continue
+            if any(y0 < fundo and topo < y1 for y0, y1 in protegidas):
+                continue
+            pixels[topo:fundo] = cor_de_fundo.astype(np.uint8)
+            faixas_apagadas.append((topo, fundo))
+            resultado.paineis += 1
+
     for area in areas:
-        mascara = mascara_da_area(area, largura, altura)
+        if any(topo <= area.y and area.y + area.altura <= fundo for topo, fundo in faixas_apagadas):
+            continue  # já sumiu junto com o painel de anúncio
+        mascara = mascara_da_area(area, largura, altura, folga=0.3 if area.marca_dagua else 0.15)
         caixa = _caixa_da_mascara(mascara)
         if caixa is None:
             continue
@@ -276,8 +361,10 @@ def limpar_pagina(caminho: Path, areas: list[AreaDeTexto], usar_lama: bool = Tru
             recorte[masc > 0] = novo[masc > 0]
             resultado.lisas += 1
             continue
-        # Texto sobre desenho: máscara mais larga, para não sobrar o contorno das letras.
-        masc = mascara_da_area(area, largura, altura, folga=0.3)[ry0:ry1, rx0:rx1]
+        # Texto sobre desenho: máscara mais larga, para não sobrar o contorno das letras (e mais
+        # ainda nas marcas d'água, com contorno e brilho).
+        folga = FOLGA_MARCA_DAGUA if area.marca_dagua else 0.3
+        masc = mascara_da_area(area, largura, altura, folga=folga)[ry0:ry1, rx0:rx1]
         if usar_lama:
             novo = reconstrutor.reconstruir(recorte.copy(), masc)
         else:

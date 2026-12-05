@@ -37,7 +37,7 @@ class CapituloResumo(BaseModel):
     titulo: str | None
     total_paginas: int
     paginas_lidas: int  # páginas cujo texto já foi lido pelo OCR
-    total_blocos: int  # quantidade de textos encontrados no capítulo
+    total_blocos: int  # textos do capítulo que vão para a tradução (sem marcas d'água / créditos)
     blocos_traduzidos: int  # quantos desses textos já têm tradução
     paginas_limpas: int  # páginas com a limpeza feita (e em dia)
     paginas_prontas: int  # páginas com a tradução colocada (e em dia)

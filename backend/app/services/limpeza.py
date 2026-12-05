@@ -11,8 +11,9 @@ from app.core.texto import plural
 from app.models.tabelas import Capitulo, Pagina
 from app.pipeline import limpeza as motor
 from app.pipeline.importacao import ErroImportacao
+from app.pipeline.marcas import e_anuncio, e_marca_dagua
 from app.services import tarefas
-from app.services.capitulos import pasta_capitulo
+from app.services.capitulos import pasta_capitulo, sites_do_capitulo
 from app.services.leitura import marcar_insercao_desatualizada
 
 
@@ -20,6 +21,24 @@ def _precisa_limpar(pagina: Pagina, refazer: bool) -> bool:
     if pagina.ocr_feito_em is None:
         return False
     return refazer or pagina.limpeza_feita_em is None or pagina.limpeza_desatualizada
+
+
+def _o_que_apagar(
+    pagina: Pagina, sites: frozenset[str]
+) -> tuple[list[motor.AreaDeTexto], list[motor.AreaDeTexto], list[tuple[int, int]]]:
+    """(textos a apagar, anúncios do grupo, faixas dos textos da história que protegem o painel)."""
+    areas, anuncios, protegidas = [], [], []
+    for b in pagina.blocos:
+        if not motor.sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites):
+            continue
+        marca = e_marca_dagua(b.texto_original, sites)
+        area = motor.AreaDeTexto.do_bloco(b.x, b.y, b.largura, b.altura, b.linhas_json, marca)
+        areas.append(area)
+        if marca and b.apagar is None and e_anuncio(b.texto_original):
+            anuncios.append(area)
+        elif not marca:
+            protegidas.append((b.y, b.y + b.altura))
+    return areas, anuncios, protegidas
 
 
 def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids: list[int] | None = None) -> None:
@@ -33,20 +52,12 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
         if capitulo is None:
             raise ErroImportacao("O capítulo não existe mais.")
         obra_id = capitulo.obra_id
+        sites = sites_do_capitulo(capitulo)
         candidatas = [p for p in capitulo.paginas if pagina_ids is None or p.id in pagina_ids]
         if candidatas and all(p.ocr_feito_em is None for p in candidatas):
             raise ErroImportacao("Leia o texto do capítulo antes de limpar.")
         paginas = [
-            (
-                p.id,
-                p.ordem,
-                p.arquivo,
-                [
-                    motor.AreaDeTexto.do_bloco(b.x, b.y, b.largura, b.altura, b.linhas_json)
-                    for b in p.blocos
-                    if motor.sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado)
-                ],
-            )
+            (p.id, p.ordem, p.arquivo, *_o_que_apagar(p, sites))
             for p in candidatas
             if _precisa_limpar(p, refazer or pagina_ids is not None)
         ]
@@ -69,7 +80,8 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
         pasta = pasta_capitulo(obra_id, capitulo_id) / "limpas"
         pasta.mkdir(parents=True, exist_ok=True)
         areas_apagadas = 0
-        for posicao, (pagina_id, ordem, arquivo, areas) in enumerate(paginas, start=1):
+        paineis = 0
+        for posicao, (pagina_id, ordem, arquivo, areas, anuncios, protegidas) in enumerate(paginas, start=1):
             tarefas.atualizar(
                 tarefa_id,
                 etapa=f"Apagando o texto da página {posicao} de {len(paginas)}…",
@@ -78,7 +90,10 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
             )
             destino = None
             if areas:
-                resultado = motor.limpar_pagina(DATA_DIR / arquivo, areas)
+                resultado = motor.limpar_pagina(
+                    DATA_DIR / arquivo, areas, anuncios=anuncios, protegidas=protegidas
+                )
+                paineis += resultado.paineis
                 caminho = pasta / f"{ordem:04d}.png"
                 resultado.imagem.save(caminho, format="PNG", optimize=False)
                 destino = caminho.relative_to(DATA_DIR).as_posix()
@@ -92,6 +107,7 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
                 pagina.arquivo_limpo = destino
                 pagina.limpeza_feita_em = datetime.now()
                 pagina.limpeza_desatualizada = False
+                pagina.regra_limpeza = motor.REGRA_LIMPEZA
                 marcar_insercao_desatualizada(pagina)
                 db.commit()
     finally:
@@ -102,7 +118,9 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
         tarefa_id,
         estado="concluida",
         etapa=f"Pronto! Apaguei {plural(areas_apagadas, 'texto', 'textos')} em "
-        f"{plural(len(paginas), 'página', 'páginas')}. O original continua guardado.",
+        f"{plural(len(paginas), 'página', 'páginas')}"
+        + (f" e {plural(paineis, 'painel de anúncio', 'painéis de anúncio')} do grupo de tradução" if paineis else "")
+        + ". O original continua guardado.",
         feito=len(paginas),
         total=len(paginas),
         capitulo_id=capitulo_id,
