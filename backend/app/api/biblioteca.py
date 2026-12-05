@@ -147,7 +147,7 @@ def _capa_obra(obra: Obra) -> str | None:
     return None
 
 
-def _obra_resumo(obra: Obra) -> schemas.ObraResumo:
+def obra_resumo(obra: Obra) -> schemas.ObraResumo:
     return schemas.ObraResumo(
         id=obra.id,
         titulo=obra.titulo,
@@ -194,7 +194,7 @@ def listar_obras(db: Session = Depends(get_db)):
         .order_by(Obra.criado_em.desc(), Obra.id.desc())
         .options(selectinload(Obra.capitulos).selectinload(Capitulo.paginas))
     ).all()
-    return [_obra_resumo(obra) for obra in obras]
+    return [obra_resumo(obra) for obra in obras]
 
 
 @router.post("/obras", response_model=schemas.ObraResumo, status_code=status.HTTP_201_CREATED)
@@ -202,14 +202,14 @@ def criar_obra(dados: schemas.ObraCriar, db: Session = Depends(get_db)):
     obra = Obra(titulo=dados.titulo.strip(), idioma_original=dados.idioma_original)
     db.add(obra)
     db.commit()
-    return _obra_resumo(_carregar_obra(db, obra.id))
+    return obra_resumo(_carregar_obra(db, obra.id))
 
 
 @router.get("/obras/{obra_id}", response_model=schemas.ObraDetalhe)
 def detalhar_obra(obra_id: int, db: Session = Depends(get_db)):
     obra = _carregar_obra(db, obra_id)
     return schemas.ObraDetalhe(
-        **_obra_resumo(obra).model_dump(),
+        **obra_resumo(obra).model_dump(),
         capitulos=[_capitulo_resumo(c) for c in obra.capitulos],
     )
 
@@ -222,7 +222,7 @@ def atualizar_obra(obra_id: int, dados: schemas.ObraAtualizar, db: Session = Dep
     if "idioma_original" in dados.model_fields_set:
         obra.idioma_original = dados.idioma_original
     db.commit()
-    return _obra_resumo(obra)
+    return obra_resumo(obra)
 
 
 @router.delete("/obras/{obra_id}", status_code=status.HTTP_204_NO_CONTENT)

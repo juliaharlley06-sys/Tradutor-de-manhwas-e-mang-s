@@ -1,6 +1,12 @@
 import type { ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
-import { IconeEngrenagem } from "./Icones";
+import { IconeEngrenagem, IconeGlossario } from "./Icones";
+
+/** Visual dos links do menu do cabeçalho (só o ícone no celular; ícone e nome no computador). */
+const classesLinkMenu = ({ isActive }: { isActive: boolean }) =>
+  "inline-flex h-10 min-w-10 items-center justify-center gap-2 rounded-full px-2.5 text-sm text-cacau transition-colors " +
+  "hover:bg-rosa-bebe hover:text-rosa-escuro sm:px-3.5 " +
+  (isActive ? "bg-rosa-bebe text-espresso" : "");
 
 /** Moldura das telas da biblioteca: cabeçalho discreto + conteúdo. */
 export function Layout({ children, poa = false }: { children: ReactNode; poa?: boolean }) {
@@ -28,16 +34,12 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
               ˚₊‧
             </span>
           </Link>
-          <nav aria-label="Menu" className="ml-auto pl-3">
-            <NavLink
-              to="/configuracoes"
-              title="Configurações"
-              className={({ isActive }) =>
-                "inline-flex h-10 items-center gap-2 rounded-full px-2.5 text-sm text-cacau transition-colors " +
-                "hover:bg-rosa-bebe hover:text-rosa-escuro sm:px-3.5 " +
-                (isActive ? "bg-rosa-bebe text-espresso" : "")
-              }
-            >
+          <nav aria-label="Menu" className="ml-auto flex shrink-0 items-center gap-0.5 pl-3 sm:gap-1">
+            <NavLink to="/glossarios" title="Glossários" className={classesLinkMenu}>
+              <IconeGlossario tamanho={19} />
+              <span className="sr-only sm:not-sr-only">Glossários</span>
+            </NavLink>
+            <NavLink to="/configuracoes" title="Configurações" className={classesLinkMenu}>
               <IconeEngrenagem tamanho={19} />
               <span className="sr-only sm:not-sr-only">Configurações</span>
             </NavLink>

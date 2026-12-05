@@ -110,8 +110,9 @@ export async function iniciarProcessamento(
   const atualizarListas = () => {
     cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
     cliente.invalidateQueries({ queryKey: chaves.capitulo(capituloId) });
-    // A tradução sugere termos novos para o glossário.
+    // A tradução aprende termos novos para o glossário (o Claude sugere; o gratuito aprende sozinho).
     cliente.invalidateQueries({ queryKey: chaves.glossario(obraId) });
+    cliente.invalidateQueries({ queryKey: chaves.glossarios });
   };
   // O idioma pode ter virado o da obra agora.
   if (idioma) {

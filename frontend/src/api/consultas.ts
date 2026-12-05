@@ -17,6 +17,7 @@ import {
   definirIdiomaObra,
   escolherMotor,
   listarGlossario,
+  listarGlossarios,
   listarObras,
   removerChaveIA,
   renomearObra,
@@ -42,6 +43,8 @@ export const chaves = {
   capitulo: (id: number) => ["capitulo", id] as const,
   configuracaoIA: ["configuracao-ia"] as const,
   glossario: (obraId: number) => ["glossario", obraId] as const,
+  /** Os glossários de todas as obras (página "Glossários"). */
+  glossarios: ["glossarios"] as const,
   modeloLimpeza: ["modelo-limpeza"] as const,
 };
 
@@ -66,7 +69,10 @@ export function useCriarObra() {
   const cliente = useQueryClient();
   return useMutation({
     mutationFn: criarObra,
-    onSuccess: () => cliente.invalidateQueries({ queryKey: chaves.obras }),
+    onSuccess: () => {
+      cliente.invalidateQueries({ queryKey: chaves.obras });
+      cliente.invalidateQueries({ queryKey: chaves.glossarios });
+    },
   });
 }
 
@@ -77,8 +83,9 @@ export function useRenomearObra(id: number) {
     onSuccess: () => {
       cliente.invalidateQueries({ queryKey: chaves.obras });
       cliente.invalidateQueries({ queryKey: chaves.obra(id) });
-      // O título da obra também aparece no leitor
+      // O título da obra também aparece no leitor e nos glossários
       cliente.invalidateQueries({ queryKey: ["capitulo"] });
+      cliente.invalidateQueries({ queryKey: chaves.glossarios });
     },
   });
 }
@@ -89,7 +96,9 @@ export function useApagarObra() {
     mutationFn: apagarObra,
     onSuccess: (_resultado, id) => {
       cliente.removeQueries({ queryKey: chaves.obra(id) });
+      cliente.removeQueries({ queryKey: chaves.glossario(id) });
       cliente.invalidateQueries({ queryKey: chaves.obras });
+      cliente.invalidateQueries({ queryKey: chaves.glossarios });
     },
   });
 }
@@ -102,6 +111,7 @@ export function useApagarCapitulo(obraId: number) {
       cliente.removeQueries({ queryKey: chaves.capitulo(id) });
       cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
       cliente.invalidateQueries({ queryKey: chaves.obras });
+      cliente.invalidateQueries({ queryKey: chaves.glossarios });
       // Os capítulos vizinhos mudam de "anterior/próximo"
       cliente.invalidateQueries({ queryKey: ["capitulo"] });
     },
@@ -237,6 +247,11 @@ export function useGlossario(obraId: number) {
   return useQuery({ queryKey: chaves.glossario(obraId), queryFn: () => listarGlossario(obraId) });
 }
 
+/** Os glossários de todas as obras: a "biblioteca de termos". */
+export function useGlossarios() {
+  return useQuery({ queryKey: chaves.glossarios, queryFn: listarGlossarios });
+}
+
 /** Mantém a lista em ordem alfabética, como o servidor devolve. */
 const emOrdem = (termos: Termo[]) =>
   [...termos].sort((a, b) => a.original.localeCompare(b.original, "pt-BR", { sensitivity: "base" }));
@@ -248,6 +263,7 @@ export function useCriarTermo(obraId: number) {
     onSuccess: (novo) => {
       cliente.setQueryData<Termo[]>(chaves.glossario(obraId), (termos) => (termos ? emOrdem([...termos, novo]) : termos));
       cliente.invalidateQueries({ queryKey: chaves.glossario(obraId) });
+      cliente.invalidateQueries({ queryKey: chaves.glossarios });
     },
   });
 }
@@ -260,6 +276,7 @@ export function useCorrigirTermo(obraId: number) {
       cliente.setQueryData<Termo[]>(chaves.glossario(obraId), (termos) =>
         termos ? emOrdem(termos.map((t) => (t.id === novo.id ? novo : t))) : termos,
       );
+      cliente.invalidateQueries({ queryKey: chaves.glossarios });
     },
   });
 }
@@ -272,6 +289,7 @@ export function useApagarTermo(obraId: number) {
       cliente.setQueryData<Termo[]>(chaves.glossario(obraId), (termos) =>
         termos ? termos.filter((t) => t.id !== termo.id) : termos,
       );
+      cliente.invalidateQueries({ queryKey: chaves.glossarios });
     },
   });
 }

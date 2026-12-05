@@ -27,6 +27,7 @@ def migrar() -> None:
     """Adiciona colunas novas em bancos criados por versões anteriores do app."""
     colunas_novas = {
         "obras": {"idioma_original": "VARCHAR(5)"},
+        "termos": {"criado_em": "DATETIME"},
         "paginas": {
             "ocr_feito_em": "DATETIME",
             "arquivo_limpo": "VARCHAR(500)",

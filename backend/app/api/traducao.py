@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.comum import iniciar_tarefa_do_capitulo
 from app.core.db import get_db
@@ -123,7 +123,7 @@ def traduzir(capitulo_id: int, dados: schemas.Traduzir, db: Session = Depends(ge
 def _termo_out(termo: Termo) -> schemas.TermoOut:
     return schemas.TermoOut(
         id=termo.id, original=termo.original, traducao=termo.traducao,
-        observacao=termo.observacao, origem=termo.origem,
+        observacao=termo.observacao, origem=termo.origem, criado_em=termo.criado_em,
     )
 
 
@@ -147,6 +147,27 @@ def _verificar_repetido(db: Session, obra_id: int, original: str, ignorar_id: in
         consulta = consulta.where(Termo.id != ignorar_id)
     if db.scalar(consulta) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, f"“{original}” já está no glossário desta obra.")
+
+
+@router.get("/glossarios", response_model=list[schemas.GlossarioDaObra])
+def listar_glossarios(db: Session = Depends(get_db)):
+    """Os glossários de todas as obras (a "biblioteca de termos"), obras em ordem alfabética."""
+    from app.api.biblioteca import obra_resumo
+
+    obras = db.scalars(
+        select(Obra).options(
+            selectinload(Obra.termos),
+            selectinload(Obra.capitulos).selectinload(Capitulo.paginas),
+        )
+    ).all()
+    return [
+        schemas.GlossarioDaObra(
+            obra=obra_resumo(obra),
+            termos=[_termo_out(t) for t in sorted(obra.termos, key=lambda t: t.original.lower())],
+            aprendidos_sozinho=sum(1 for t in obra.termos if t.origem in ("ia", "auto")),
+        )
+        for obra in sorted(obras, key=lambda o: o.titulo.lower())
+    ]
 
 
 @router.get("/obras/{obra_id}/glossario", response_model=list[schemas.TermoOut])

@@ -652,7 +652,7 @@ function ResumoConferir({ total, naPagina, aoProximo }: { total: number; naPagin
         </Botao>
       </div>
       <p className="mt-2 text-[0.75rem] leading-relaxed text-cacau">
-        São traduções que podem ter ficado estranhas. Leia, corrija se precisar ou clique em “Está certo”.
+        São só os textos em que fiquei em dúvida; o resto já está pronto. Leia, corrija se precisar ou clique em “Está certo”.
       </p>
     </div>
   );

@@ -175,7 +175,9 @@ class TermoOut(BaseModel):
     original: str
     traducao: str
     observacao: str
-    origem: str  # "ia" (sugerido pela IA) ou "usuaria"
+    # "ia" (sugerido pelo Claude), "auto" (aprendido sozinho pelo tradutor gratuito) ou "usuaria".
+    origem: str
+    criado_em: datetime | None  # quando entrou no glossário
 
 
 # "claude" = Claude, pela internet (melhor qualidade, pago); "local" = tradutor gratuito no computador.
@@ -228,3 +230,11 @@ class ColocarTraducao(BaseModel):
 class Processar(BaseModel):
     idioma: Idioma | None = None  # vazio = o idioma da obra
     motor: Motor | None = None  # vazio = o tradutor escolhido nas Configurações
+
+
+class GlossarioDaObra(BaseModel):
+    """Glossário de uma obra, como aparece na lista "Glossários" (todas as obras)."""
+
+    obra: ObraResumo
+    termos: list[TermoOut]
+    aprendidos_sozinho: int  # termos com origem "ia" ou "auto" (não escritos à mão)

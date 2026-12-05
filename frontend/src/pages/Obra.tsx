@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi } from "../api/cliente";
-import { chaves, useApagarCapitulo, useApagarObra, useObra, useRenomearObra } from "../api/consultas";
+import { chaves, useApagarCapitulo, useApagarObra, useGlossario, useObra, useRenomearObra } from "../api/consultas";
 import { erroDaInsercao, insercaoEmAndamento, insercaoTerminou, useInsercoes, type Insercao } from "../api/insercoes";
 import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
 import { erroDaLimpeza, limpezaEmAndamento, limpezaTerminou, useLimpezas, type Limpeza } from "../api/limpezas";
@@ -65,6 +65,9 @@ import { useTituloDaAba } from "../utils/useTituloDaAba";
 export function Obra() {
   const id = Number(useParams().id);
   const obra = useObra(id);
+  // Só para mostrar quantos termos o glossário tem, ao lado do botão.
+  const glossario = useGlossario(id);
+  const totalTermos = glossario.data?.length;
   const navegar = useNavigate();
   const clienteQuery = useQueryClient();
 
@@ -174,9 +177,23 @@ export function Obra() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link to={`/obras/${id}/glossario`} className={classesBotao("secundario")}>
+          <Link
+            to={`/obras/${id}/glossario`}
+            className={classesBotao("secundario")}
+            aria-label={
+              totalTermos === undefined ? undefined : `Glossário (${plural(totalTermos, "termo", "termos")})`
+            }
+          >
             <IconeGlossario tamanho={18} />
             Glossário
+            {totalTermos !== undefined && totalTermos > 0 && (
+              <span
+                aria-hidden="true"
+                className="-mr-1.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-rosa-bebe px-2 text-[0.8rem] font-semibold text-rosa-escuro-forte tabular-nums"
+              >
+                {totalTermos}
+              </span>
+            )}
           </Link>
           <Botao variante="primario" onClick={() => setImportando(true)}>
             <IconeMais tamanho={18} />
@@ -611,7 +628,7 @@ function LinhaCapitulo({
         {capitulo.textos_para_conferir > 0 && !rodando && (
           <Link
             to={`${linkRevisar}?conferir`}
-            title="Algumas traduções podem ter ficado estranhas. Clique para conferir na revisão."
+            title="Fiquei em dúvida em algumas traduções. Clique para ver na revisão."
             aria-label={`Capítulo ${numero}: ${plural(capitulo.textos_para_conferir, "texto", "textos")} para conferir`}
             className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-peonia-forte/60 bg-rosa-bebe py-0.5 pr-2.5 pl-1 text-xs font-medium text-espresso transition-colors hover:bg-peonia"
           >

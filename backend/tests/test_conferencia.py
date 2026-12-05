@@ -100,3 +100,42 @@ def test_abrasileirar_regras_novas():
     }
     for portugal, brasil in casos.items():
         assert local.abrasileirar(portugal) == brasil, portugal
+
+
+def test_glossario_automatico_acha_nomes_e_expressoes():
+    from app.pipeline import glossario_auto
+
+    textos = [
+        "PRINCE CARLO CHALLENGED THE GRIM REAPER MARQUIS!",
+        "SO LADY LUCE WAS TREATED COLDLY BY THE GRIM REAPER MARQUIS.",
+        "CARLO, YOU IDIOT.",
+        "POOR LUCE...",
+        "LORD ARNOLFO? ARNOLFO! ARNOLFO IS HERE.",
+        "ARNOLFO AGAIN",
+        "ARNOLFO",
+        "PTPBMJFXCJ", "PTPBMJFXCJ", "PTPBMJFXCJ",  # lixo de leitura
+    ]
+    assert glossario_auto.nomes_provaveis(textos, set()) == ["arnolfo", "carlo", "luce"]
+    assert glossario_auto.nomes_provaveis(textos, {"luce"}) == ["arnolfo", "carlo"]  # já no glossário
+    assert glossario_auto.frases_candidatas("reaper", textos) == [
+        "grim reaper marquis", "grim reaper", "reaper marquis", "reaper"
+    ]
+    # Não atravessa vírgula nem começa/termina com "the", "you"…
+    assert glossario_auto.frases_candidatas("idiot", textos) == ["idiot"]
+    assert glossario_auto.forma_de_exibir("grim reaper") == "Grim Reaper"
+    assert glossario_auto.contem_termo("THE GRIM RÉAPER", "Grim Reaper")
+    assert not glossario_auto.contem_termo("THE GRIM REAPERS", "Grim Reaper")
+
+
+def test_traducao_de_termo_so_vale_se_passar_na_prova():
+    """"reaper" → "Requeijão" volta como "Requirement": recusado. "Ceifador" volta "Reaper": aceito."""
+
+    class TradutorDeMentira(local.TradutorLocal):
+        def _gerar(self, textos, origem, destino, opcoes):
+            if destino == local.DESTINO:
+                return [[("Requeijão", -0.5), ("- O Ceifador .", -0.9), ("Reaper", -0.6)] for _ in textos]
+            volta = {"Requeijão": "Requirement", "Ceifador": "Reaper", "O Requeijão.": "The cream cheese.",
+                     "O Ceifador.": "The Reaper."}
+            return [[(volta.get(t, "?"), 0.0)] for t in textos]
+
+    assert TradutorDeMentira().traduzir_termos(["Reaper"], "en") == {"Reaper": "Ceifador"}

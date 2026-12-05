@@ -421,7 +421,7 @@ function OpcaoProcessar({
         <span>
           <span className="block font-medium text-espresso">Já processar depois de importar</span>
           <span id={idDica} className="mt-0.5 block text-[0.8rem] leading-relaxed text-cacau">
-            Em seguida, eu leio o texto, traduzo e limpo as páginas. Você acompanha e revisa depois.
+            Em seguida, eu leio o texto, traduzo, limpo as páginas e coloco a tradução. Você só acompanha.
           </span>
         </span>
       </label>

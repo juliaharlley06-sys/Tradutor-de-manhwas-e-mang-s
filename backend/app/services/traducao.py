@@ -9,6 +9,7 @@ de que vale conferir ("ficou em inglês", "o sentido pode ter mudado"…), mostr
 """
 
 import json
+import re
 
 from dataclasses import dataclass
 
@@ -18,12 +19,13 @@ from sqlalchemy.orm import selectinload
 from app.core.db import SessionLocal
 from app.core.texto import plural
 from app.models.tabelas import Bloco, Capitulo, Pagina, Termo
-from app.pipeline import conferencia, falas_curtas
+from app.pipeline import conferencia, falas_curtas, glossario_auto
 from app.pipeline import traducao as motor
 from app.pipeline import traducao_local as local
 from app.pipeline.correcao_ocr import corrigir_texto_lido
 from app.pipeline.dicionario import palavras, sem_acentos
 from app.pipeline.importacao import ErroImportacao
+from app.pipeline.limpeza import sera_apagado
 from app.services import tarefas
 from app.services.leitura import marcar_insercao_desatualizada
 
@@ -37,6 +39,10 @@ class _Capitulo:
     pendentes: list[motor.TextoParaTraduzir]
     total_textos: int
     paginas_lidas: int
+    # Todos os textos que a tradução automática pode mexer (para traduzir de novo com termos novos).
+    revisaveis: list[motor.TextoParaTraduzir]
+    # Textos lidos com segurança, que vão para a página (base para achar nomes e termos da obra).
+    textos_confiaveis: list[str]
 
 
 def _carregar(capitulo_id: int, refazer: bool, so_blocos: list[int] | None = None) -> _Capitulo:
@@ -69,6 +75,17 @@ def _carregar(capitulo_id: int, refazer: bool, so_blocos: list[int] | None = Non
             ],
             total_textos=len(todos),
             paginas_lidas=sum(1 for p in capitulo.paginas if p.ocr_feito_em is not None),
+            revisaveis=[
+                motor.TextoParaTraduzir(id=bloco.id, pagina=ordem, texto=bloco.texto_original.strip())
+                for ordem, bloco in todos
+                if not bloco.traducao_editada
+            ],
+            textos_confiaveis=[
+                bloco.texto_original
+                for _, bloco in todos
+                if sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado)
+                and not local.deve_manter(bloco.texto_original)
+            ],
         )
 
 
@@ -191,7 +208,7 @@ def _traduzir_com_claude(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> 
             if i in originais
         }
         traduzidos += _salvar_traducoes(capitulo_id, resultado.traducoes, alertas)
-        termos_novos += _salvar_termos(dados.obra_id, resultado.novos_termos)
+        termos_novos += len(_salvar_termos(dados.obra_id, resultado.novos_termos))
 
         contexto_anterior = [
             (t.texto, resultado.traducoes[t.id]) for t in parte if t.id in resultado.traducoes
@@ -204,10 +221,13 @@ def _traduzir_com_claude(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> 
     return etapa, traduzidos
 
 
-def _salvar_termos(obra_id: int, novos: list[motor.TermoGlossario]) -> int:
+def _salvar_termos(
+    obra_id: int, novos: list[motor.TermoGlossario], origem: str = "ia"
+) -> list[motor.TermoGlossario]:
+    """Guarda os termos que ainda não estão no glossário da obra. Devolve os que entraram."""
     if not novos:
-        return 0
-    salvos = 0
+        return []
+    salvos = []
     with SessionLocal() as db:
         existentes = {t.lower() for t in db.scalars(select(Termo.original).where(Termo.obra_id == obra_id)).all()}
         for termo in novos:
@@ -219,23 +239,45 @@ def _salvar_termos(obra_id: int, novos: list[motor.TermoGlossario]) -> int:
                     original=termo.original,
                     traducao=termo.traducao,
                     observacao=termo.observacao,
-                    origem="ia",
+                    origem=origem,
                 )
             )
             existentes.add(termo.original.lower())
-            salvos += 1
+            salvos.append(termo)
         db.commit()
     return salvos
 
 
 # ---------- Tradutor gratuito do computador ----------
 
+MAXIMO_DE_TERMOS_TENTADOS = 15  # cada termo leva uns 2 s para traduzir e conferir
+
+
 def _traduzir_local(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> tuple[str, int]:
+    """Traduz com o tradutor gratuito. Nas obras em inglês, o glossário aprende sozinho:
+
+    1. antes: nomes que se repetem no capítulo entram no glossário ("Carlo", "Luce");
+    2. traduz todos os textos;
+    3. depois: palavras que ficaram em inglês viram termos traduzidos e conferidos ("Grim Reaper"
+       → "Ceifador"), e os textos com esses termos são traduzidos de novo.
+    """
     if dados.idioma not in local.CODIGOS:
         raise ErroImportacao("Escolha o idioma original da obra antes de traduzir.")
-    trocas = [local.TermoTroca(t.original, t.traducao) for t in dados.glossario]
     tradutor = local.tradutor_local
     pendentes = dados.pendentes
+    aprendidos: list[motor.TermoGlossario] = []
+
+    if dados.idioma == "en":
+        ja_tem = {t.original.lower() for t in dados.glossario}
+        nomes = glossario_auto.nomes_provaveis(dados.textos_confiaveis, ja_tem)
+        novos = [
+            motor.TermoGlossario(
+                glossario_auto.forma_de_exibir(n), glossario_auto.forma_de_exibir(n), "Nome: fica igual."
+            )
+            for n in nomes
+        ]
+        aprendidos += _salvar_termos(dados.obra_id, novos, origem="auto")
+        dados.glossario = dados.glossario + aprendidos
 
     if not tradutor.trava.acquire(blocking=False):
         tarefas.atualizar(tarefa_id, etapa="Esperando outra tradução terminar…")
@@ -245,7 +287,9 @@ def _traduzir_local(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> tuple
         tarefas.atualizar(tarefa_id, etapa="Preparando o tradutor gratuito…")
         tradutor.carregar()
 
+        trocas = [local.TermoTroca(t.original, t.traducao) for t in dados.glossario]
         traduzidos = 0
+        em_ingles: dict[str, int] = {}  # palavra que ficou em inglês → em quantos textos
         for inicio in range(0, len(pendentes), local.LOTE):
             lote = pendentes[inicio : inicio + local.LOTE]
             tarefas.atualizar(
@@ -256,15 +300,143 @@ def _traduzir_local(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> tuple
             )
             traducoes, alertas = _traduzir_lote_local(tradutor, lote, trocas, dados)
             traduzidos += _salvar_traducoes(capitulo_id, traducoes, alertas)
+            for lista in alertas.values():
+                for alerta in lista:
+                    for palavra in alerta.get("palavras", []):
+                        em_ingles[palavra.lower()] = em_ingles.get(palavra.lower(), 0) + 1
+
+        if dados.idioma == "en" and em_ingles:
+            tarefas.atualizar(tarefa_id, etapa="Aprendendo termos novos para o glossário da obra…")
+            termos = _aprender_termos(tradutor, dados, em_ingles)
+            aprendidos += termos
+            if termos:
+                dados.glossario = dados.glossario + termos
+                trocas = [local.TermoTroca(t.original, t.traducao) for t in dados.glossario]
+                com_termo = [
+                    t
+                    for t in dados.revisaveis
+                    if any(glossario_auto.contem_termo(corrigir_texto_lido(t.texto, "en"), n.original) for n in termos)
+                ]
+                for inicio in range(0, len(com_termo), local.LOTE):
+                    tarefas.atualizar(
+                        tarefa_id,
+                        etapa=(
+                            "Traduzindo de novo com os termos aprendidos… "
+                            f"(texto {inicio + 1} de {len(com_termo)})"
+                        ),
+                    )
+                    traducoes, alertas = _traduzir_lote_local(
+                        tradutor, com_termo[inicio : inicio + local.LOTE], trocas, dados
+                    )
+                    _salvar_traducoes(capitulo_id, traducoes, alertas)
     finally:
         tradutor.descarregar()
         tradutor.trava.release()
 
     etapa = (
         f"Pronto! Traduzi {plural(traduzidos, 'texto', 'textos')} com o tradutor gratuito do "
-        "computador. Custo: grátis. Revise com carinho: ele traduz cada balão sozinho."
+        "computador. Custo: grátis."
     )
+    if aprendidos:
+        exemplos = ", ".join(
+            f"{t.original} → {t.traducao}" if t.original != t.traducao else t.original for t in aprendidos[:4]
+        )
+        etapa += (
+            f" Aprendi {plural(len(aprendidos), 'termo novo', 'termos novos')} para o glossário da obra "
+            f"({exemplos}{'…' if len(aprendidos) > 4 else ''})."
+        )
     return etapa, traduzidos
+
+
+def _aprender_termos(
+    tradutor: local.TradutorLocal, dados: _Capitulo, em_ingles: dict[str, int]
+) -> list[motor.TermoGlossario]:
+    """Transforma as palavras que ficaram em inglês em termos do glossário (só os que passam na
+    prova da tradução de volta). Devolve os que entraram no glossário."""
+    ja_tem = {t.original.lower() for t in dados.glossario}
+    textos = [corrigir_texto_lido(t, "en") for t in dados.textos_confiaveis]
+    candidatas: dict[str, list[str]] = {}
+    tentativas: list[str] = []
+    # As palavras que mais aparecem primeiro.
+    for palavra in sorted(em_ingles, key=lambda p: -em_ingles[p]):
+        frases = [f for f in glossario_auto.frases_candidatas(palavra, textos) if f not in ja_tem]
+        candidatas[palavra] = frases
+        for frase in frases:
+            if frase not in tentativas and len(tentativas) < MAXIMO_DE_TERMOS_TENTADOS:
+                tentativas.append(frase)
+    traduzidas = tradutor.traduzir_termos([glossario_auto.forma_de_exibir(f) for f in tentativas], "en")
+
+    novos: list[motor.TermoGlossario] = []
+    cobertas: set[str] = set()
+    for palavra, frases in candidatas.items():
+        if palavra in cobertas:
+            continue
+        for frase in frases:
+            traducao = traduzidas.get(glossario_auto.forma_de_exibir(frase))
+            if traducao:
+                novos.append(
+                    motor.TermoGlossario(glossario_auto.forma_de_exibir(frase), traducao, "Aprendido sozinho.")
+                )
+                cobertas.update(frase.split())
+                break
+    return _salvar_termos(dados.obra_id, novos, origem="auto")
+
+
+def _partes_da_fala(texto: str) -> list[str]:
+    """Divide uma fala em frases ("HEY, DID YOU HEAR?!" → "HEY," + "DID YOU HEAR?!").
+
+    Usado quando o tradutor pula um pedaço: traduzindo por partes, ele não pula.
+    """
+    frases = [f.strip() for f in re.findall(r"[^.!?…]+[.!?…]*", texto) if f.strip()]
+    if len(frases) >= 2:
+        return frases
+    chamada = re.match(r"^(\W*[^\W\d_]+(?:[\s-]+[^\W\d_]+)?,)\s+(\S.*)$", texto.strip())
+    if chamada:
+        return [chamada.group(1), chamada.group(2)]
+    return [texto]
+
+
+def _traduzir_textos(
+    tradutor: local.TradutorLocal,
+    textos: list[str],
+    trocas: list[local.TermoTroca],
+    idioma: str,
+    do_glossario: set[str],
+) -> list[tuple[str | None, list[conferencia.Alerta]]]:
+    """(tradução, alertas) de cada texto, com os consertos de antes e depois:
+
+    1. marcas d'água e textos sem letras ficam iguais;
+    2. falas curtas conhecidas ("Hey.", "B-but...") usam a lista pronta (o tradutor inventa nelas);
+    3. o resto: conserta erros de leitura ("ANDI" → "AND I"), tira a gagueira, aplica o glossário,
+       traduz (escolhendo entre opções e conferindo pela tradução de volta) e devolve a gagueira e
+       a caixa alta.
+    """
+    resultado: list[tuple[str | None, list[conferencia.Alerta]]] = [(None, [])] * len(textos)
+    a_traduzir: list[tuple[int, str, bool]] = []
+    for i, texto in enumerate(textos):
+        if local.deve_manter(texto):
+            resultado[i] = (texto, [])
+            continue
+        # A lista pronta só vale se o glossário não tiver nada a dizer sobre o texto.
+        pronta = None
+        if local.aplicar_glossario(texto, trocas).lower() == texto.lower():
+            pronta = falas_curtas.traducao_pronta(texto, idioma)
+        if pronta:
+            resultado[i] = (pronta.upper() if local.esta_em_caixa_alta(texto) else pronta, [])
+            continue
+        corrigido = corrigir_texto_lido(falas_curtas.tirar_gagueira(texto), idioma)
+        preparado, caixa_alta = local.preparar_texto(corrigido, trocas, idioma)
+        a_traduzir.append((i, preparado, caixa_alta))
+
+    if a_traduzir:
+        pares = tradutor.traduzir_e_conferir([preparado for _, preparado, _ in a_traduzir], idioma)
+        for (i, preparado, caixa_alta), (saida, volta) in zip(a_traduzir, pares, strict=True):
+            if not saida:
+                continue
+            saida = falas_curtas.gaguejar(saida, textos[i])
+            final = saida.upper() if caixa_alta else saida
+            resultado[i] = (final, conferencia.alertas(preparado, final, idioma, volta, do_glossario))
+    return resultado
 
 
 def _traduzir_lote_local(
@@ -273,42 +445,34 @@ def _traduzir_lote_local(
     trocas: list[local.TermoTroca],
     dados: _Capitulo,
 ) -> tuple[dict[int, str], dict[int, list[dict]]]:
-    """Traduz um lote com o tradutor gratuito, com os consertos de antes e depois:
-
-    1. marcas d'água e textos sem letras ficam iguais;
-    2. falas curtas conhecidas ("Hey.", "B-but...") usam a lista pronta (o tradutor inventa nelas);
-    3. o resto: conserta erros de leitura ("ANDI" → "AND I"), tira a gagueira, aplica o glossário,
-       traduz (escolhendo entre opções e conferindo pela tradução de volta) e devolve a gagueira e
-       a caixa alta.
-    """
+    """Traduz um lote. Se o tradutor pulou um pedaço de uma fala, traduz a fala por partes."""
     idioma = dados.idioma
     do_glossario = _palavras_do_glossario(dados.glossario)
+    resultado = _traduzir_textos(tradutor, [t.texto for t in lote], trocas, idioma, do_glossario)
+
+    pulados = []
+    for k, (texto, (saida, achados)) in enumerate(zip(lote, resultado, strict=True)):
+        partes = _partes_da_fala(texto.texto)
+        if saida and len(partes) > 1 and any(a.tipo == "a_menos" for a in achados):
+            pulados.append((k, partes))
+    if pulados:
+        todas = [p for _, partes in pulados for p in partes]
+        traduzidas = iter(_traduzir_textos(tradutor, todas, trocas, idioma, do_glossario))
+        for k, partes in pulados:
+            pedacos = [next(traduzidas) for _ in partes]
+            if any(saida is None for saida, _ in pedacos):
+                continue
+            junto = " ".join(saida for saida, _ in pedacos)
+            original = corrigir_texto_lido(lote[k].texto, idioma)
+            achados = conferencia.alertas(original, junto, idioma, None, do_glossario)
+            achados += [a for _, lista in pedacos for a in lista if a.tipo == "sentido"]
+            if not any(a.tipo == "a_menos" for a in achados):
+                resultado[k] = (junto, achados)
+
     traducoes: dict[int, str] = {}
     alertas: dict[int, list[dict]] = {}
-    a_traduzir: list[tuple[motor.TextoParaTraduzir, str, bool]] = []
-    for texto in lote:
-        if local.deve_manter(texto.texto):
-            traducoes[texto.id], alertas[texto.id] = texto.texto, []
-            continue
-        # A lista pronta só vale se o glossário não tiver nada a dizer sobre o texto.
-        pronta = None
-        if local.aplicar_glossario(texto.texto, trocas) == texto.texto:
-            pronta = falas_curtas.traducao_pronta(texto.texto, idioma)
-        if pronta:
-            traducoes[texto.id] = pronta.upper() if local.esta_em_caixa_alta(texto.texto) else pronta
-            alertas[texto.id] = []
-            continue
-        corrigido = corrigir_texto_lido(falas_curtas.tirar_gagueira(texto.texto), idioma)
-        preparado, caixa_alta = local.preparar_texto(corrigido, trocas, idioma)
-        a_traduzir.append((texto, preparado, caixa_alta))
-
-    if a_traduzir:
-        pares = tradutor.traduzir_e_conferir([preparado for _, preparado, _ in a_traduzir], idioma)
-        for (texto, preparado, caixa_alta), (saida, volta) in zip(a_traduzir, pares, strict=True):
-            if not saida:
-                continue
-            saida = falas_curtas.gaguejar(saida, texto.texto)
-            traducoes[texto.id] = saida.upper() if caixa_alta else saida
-            achados = conferencia.alertas(preparado, traducoes[texto.id], idioma, volta, do_glossario)
+    for texto, (saida, achados) in zip(lote, resultado, strict=True):
+        if saida:
+            traducoes[texto.id] = saida
             alertas[texto.id] = conferencia.alertas_para_json(achados)
     return traducoes, alertas

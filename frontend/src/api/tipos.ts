@@ -272,16 +272,30 @@ export interface PedidoTraduzir {
 
 // ---------- Glossário da obra ----------
 
-/** "ia" = sugerido pela IA (vale revisar); "usuaria" = escrito ou revisado à mão. */
-export type OrigemTermo = "ia" | "usuaria";
+/**
+ * De onde veio o termo: "usuaria" = escrito ou editado à mão (o app nunca troca);
+ * "ia" = sugerido pelo Claude ao traduzir; "auto" = aprendido sozinho pelo tradutor gratuito.
+ */
+export type OrigemTermo = "usuaria" | "ia" | "auto";
 
 export interface Termo {
   id: number;
   original: string;
   traducao: string;
-  /** Texto livre, pode ser vazio. */
+  /** Texto livre, pode ser vazio (ex.: "Nome: fica igual.", "Aprendido sozinho."). */
   observacao: string;
   origem: OrigemTermo;
+  /** Quando entrou no glossário (texto ISO); null em termos antigos. */
+  criado_em: string | null;
+}
+
+/** O glossário de uma obra na "biblioteca de termos" (GET /api/glossarios). */
+export interface GlossarioDaObra {
+  obra: ObraResumo;
+  /** Em ordem alfabética. */
+  termos: Termo[];
+  /** Quantos termos o app aprendeu sozinho (origem "ia" ou "auto"). */
+  aprendidos_sozinho: number;
 }
 
 export interface TermoNovo {

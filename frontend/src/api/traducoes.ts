@@ -111,8 +111,9 @@ export async function iniciarTraducao(
   const atualizarListas = () => {
     cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
     cliente.invalidateQueries({ queryKey: chaves.capitulo(capituloId) });
-    // A IA sugere termos novos para o glossário a cada parte.
+    // A tradução aprende termos novos para o glossário (o Claude sugere; o gratuito aprende sozinho).
     cliente.invalidateQueries({ queryKey: chaves.glossario(obraId) });
+    cliente.invalidateQueries({ queryKey: chaves.glossarios });
   };
 
   let feitoAntes: number | null = null;

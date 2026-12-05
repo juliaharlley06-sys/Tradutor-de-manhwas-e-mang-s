@@ -8,6 +8,7 @@ import type {
   ConfiguracaoIA,
   CorrecaoBloco,
   CorrecaoTermo,
+  GlossarioDaObra,
   Idioma,
   ModeloLimpeza,
   Motor,
@@ -303,6 +304,9 @@ export const colocarTraducaoNaPagina = (paginaId: number) =>
 // ---------- Glossário da obra ----------
 
 export const listarGlossario = (obraId: number) => requisitar<Termo[]>(`/api/obras/${obraId}/glossario`);
+
+/** Os glossários de todas as obras (a "biblioteca de termos"), obras em ordem alfabética. */
+export const listarGlossarios = () => requisitar<GlossarioDaObra[]>("/api/glossarios");
 
 export const criarTermo = (obraId: number, termo: TermoNovo) =>
   enviarJson<Termo>(`/api/obras/${obraId}/glossario`, "POST", termo);

@@ -33,6 +33,17 @@ LOTE = 8  # textos traduzidos juntos
 OPCOES = 4  # opções geradas por texto; a conferência escolhe a melhor
 EMPATE = 0.05  # opções com nota até essa distância da melhor são desempatadas pela tradução de volta
 PESO_DA_VOLTA = 0.5  # quanto a semelhança da volta com o original pesa no desempate
+# Termos soltos (glossário automático): frases-modelo, e quanto a volta tem que lembrar o termo.
+_MODELOS_DE_TERMO = ["{}", "the {}", "The {}."]
+SEMELHANCA_DO_TERMO = 0.6
+_ARTIGOS_PT = re.compile(r"^(?:é\s+)?(?:o|a|os|as|um|uma)\s+", re.IGNORECASE)
+_ARTIGOS_EN = re.compile(r"^(?:it'?s\s+|it\s+is\s+)?(?:the|a|an|your|his|her)\s+", re.IGNORECASE)
+
+
+def _limpar_termo(texto: str, artigos: re.Pattern) -> str:
+    """'- O Ceifador .' → 'Ceifador' (tira travessão, aspas, artigo e pontuação)."""
+    texto = re.sub(r"^[\s\-–—\"“”'‘’«»]+|[\s.!?,;:\"“”'‘’«»…]+$", "", texto.strip())
+    return artigos.sub("", texto).strip()
 
 _LETRA = re.compile(r"[^\W\d_]")
 
@@ -329,6 +340,49 @@ class TradutorLocal:
             traducao, _nota, volta = max(avaliadas, key=lambda x: x[1])
             saida.append((traducao, volta))
         return saida
+
+    def traduzir_termos(self, termos: list[str], idioma: str) -> dict[str, str]:
+        """Tradução de termos soltos ("Grim Reaper" → "Ceifador"), só as que passam na prova.
+
+        O tradutor erra muito com palavra solta ("reaper" → "Requeijão"), então: cada termo é
+        traduzido em alguns modelos de frase ("the Grim Reaper"), cada opção é limpa (sem artigo nem
+        pontuação) e traduzida de volta; só vale a opção sem palavra em inglês cuja volta é
+        parecida com o termo. Termo sem opção boa fica de fora do resultado.
+        """
+        from app.pipeline import conferencia
+        from app.pipeline.dicionario import palavras, parece_ingles
+
+        if not termos:
+            return {}
+        fontes = [(termo, modelo.format(termo)) for termo in termos for modelo in _MODELOS_DE_TERMO]
+        opcoes: dict[str, dict[str, float]] = {termo: {} for termo in termos}
+        geradas = self._gerar([fonte for _, fonte in fontes], CODIGOS[idioma], DESTINO, OPCOES)
+        for (termo, _), hipoteses in zip(fontes, geradas, strict=True):
+            for texto, nota in hipoteses:
+                candidata = _limpar_termo(abrasileirar(texto), _ARTIGOS_PT)
+                if not candidata or len(palavras(candidata)) > len(palavras(termo)) + 2:
+                    continue
+                if any(parece_ingles(p.lower()) for p in palavras(candidata)):
+                    continue
+                opcoes[termo][candidata] = max(nota, opcoes[termo].get(candidata, -1e9))
+
+        pares = [(termo, candidata) for termo in termos for candidata in opcoes[termo]]
+        # Volta da opção sozinha e com artigo ("Caçador" → "Hunting", "O Caçador" → "The Hunter").
+        voltas = self.traduzir_de_volta(
+            [c for _, c in pares] + [f"O {c}." for _, c in pares], idioma
+        )
+        sozinhas, com_artigo = voltas[: len(pares)], voltas[len(pares) :]
+        melhores: dict[str, tuple[float, str]] = {}
+        for (termo, candidata), v1, v2 in zip(pares, sozinhas, com_artigo, strict=True):
+            parecida = max(
+                conferencia.semelhanca(termo, _limpar_termo(v, _ARTIGOS_EN)) for v in (v1, v2)
+            )
+            if parecida < SEMELHANCA_DO_TERMO:
+                continue
+            nota = opcoes[termo][candidata] + parecida
+            if termo not in melhores or nota > melhores[termo][0]:
+                melhores[termo] = (nota, candidata)
+        return {termo: candidata for termo, (_, candidata) in melhores.items()}
 
     def traduzir_de_volta(self, traducoes: list[str], idioma: str) -> list[str]:
         """Traduz do português de volta para o idioma original (para conferir o sentido)."""

@@ -272,7 +272,7 @@ function Concluido({ leitura }: { leitura: Leitura }) {
         </span>
       </p>
       {etapa && <p className="mt-1 text-[0.95rem] text-cacau">{etapa}</p>}
-      <p className="mt-3 text-[0.8rem] text-cacau">Agora dá para conferir e corrigir cada texto.</p>
+      <p className="mt-3 text-[0.8rem] text-cacau">Se quiser, dá para conferir e corrigir cada texto.</p>
     </div>
   );
 }

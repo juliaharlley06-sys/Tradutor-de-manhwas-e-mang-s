@@ -53,6 +53,9 @@ class TradutorFalso:
         # (tradução, tradução de volta)
         return [("Olá, meu amigo!", "Hello, my friend!") for _ in textos]
 
+    def traduzir_termos(self, termos, idioma):
+        return {}
+
 
 class ReconstrutorFalso(TradutorFalso):
     def reconstruir(self, recorte, mascara):
@@ -113,8 +116,7 @@ def test_processar_faz_tudo_numa_tarefa_so(falsos):
         assert tarefa["etapa"] == "Pronto! O capítulo foi processado."
         assert tarefa["resultados"] == [
             "Encontrei 2 textos em 2 páginas.",
-            "Traduzi 2 textos com o tradutor gratuito do computador. Custo: grátis. "
-            "Revise com carinho: ele traduz cada balão sozinho.",
+            "Traduzi 2 textos com o tradutor gratuito do computador. Custo: grátis.",
             "Apaguei 2 textos em 2 páginas. O original continua guardado.",
             "Coloquei a tradução de 2 textos em 2 páginas.",
         ]

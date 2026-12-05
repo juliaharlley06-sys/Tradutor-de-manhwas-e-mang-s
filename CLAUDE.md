@@ -91,7 +91,7 @@ backend/
     core/         # configuração, banco de dados
     models/       # modelos SQLAlchemy e schemas Pydantic
     pipeline/     # importacao, download_url, ocr, traducao (Claude), traducao_local, marcas, conferencia,
-                  # falas_curtas, correcao_ocr, dicionario,
+                  # falas_curtas, correcao_ocr, dicionario, glossario_auto,
                   # limpeza (inpainting), insercao (letreiramento); falta: exportacao
     assets/       # arquivos que vão junto com o app (ex.: fontes, com a licença ao lado)
     services/     # orquestração das etapas e fila de processamento
@@ -138,6 +138,13 @@ Frontend (dentro de `frontend/`):
   - **erros de leitura** (`pipeline/correcao_ocr.py`, só inglês, com o dicionário `wordfreq` em `pipeline/dicionario.py`): palavras grudadas ("ANDI" → "AND I"), acento que o inglês não tem ("RÉAPER"), letras trocadas ("ENOLIGH" → "ENOUGH"). Só mexe em palavra rara quando o conserto dá palavras comuns; o texto guardado não muda;
   - a gagueira sai antes de traduzir e volta depois ("B-BUT I" → "M-MAS EU");
   - **escolha entre opções** (`traduzir_e_conferir`): o modelo gera 4 opções; cada uma ganha nota (a do modelo, menos coisa inventada, travessão inventado, nome trocado); as quase empatadas (até 0,05) são traduzidas de volta e ganha a que volta mais parecida com o original ("O perdedor" × "O vencedor"). Palavra que ficou em inglês **não** tira nota (o modelo a trocava por outra errada: "Reaper" → "Ceia"); vira só alerta.
+
+  - **pedaço pulado** ("HEY, DID YOU HEAR?!" → "OUVIU?"): a fala é traduzida por partes (frases, ou chamada + resto) e o resultado fica se o alerta `a_menos` some.
+
+  **Glossário que aprende sozinho** (`pipeline/glossario_auto.py`, só obras em inglês, no tradutor gratuito): a usuária quer tudo automático, sem conferir à mão.
+  - antes de traduzir: nomes que aparecem em 2+ textos confiáveis, com frequência parecida em inglês e português (ou desconhecidos e repetidos 3+ vezes), entram como "fica igual" (`origem="auto"`);
+  - depois de traduzir: cada palavra que ficou em inglês (alerta `ingles`) vira candidatas de expressão em volta (`frases_candidatas`: até 3 palavras presentes em todas as ocorrências, da maior para a menor). `TradutorLocal.traduzir_termos` traduz cada uma em frases-modelo ("the X") e só aceita opção sem inglês cuja volta lembra o termo (semelhança ≥ 0,6): "reaper" → "Requeijão" é recusado, "Grim Reaper" → "Ceifador" é aceito. Os termos aceitos entram no glossário (`origem="auto"`) e todos os textos do capítulo com eles são traduzidos de novo na mesma tarefa. Até 15 expressões tentadas por capítulo (~2 s cada).
+  - termos da usuária (`origem="usuaria"`) nunca são trocados; editar um termo automático o torna da usuária. `GET /api/glossarios` lista os glossários de todas as obras (página "Glossários").
 
   O tradutor padrão fica salvo em `data/configuracoes.json` (`motor_traducao`). Sem escolha salva, vale o Claude se houver chave, senão o gratuito. `POST /traduzir` aceita `motor` para uma vez só.
 - **Conferência das traduções** (`backend/app/pipeline/conferencia.py`): toda tradução (Claude ou gratuita) grava em `Bloco.alertas_json` os sinais de que vale conferir: `ingles` (palavra ficou em inglês, decidido comparando a frequência em inglês e em português; nomes, "Lady"/"Sir" e palavras do glossário não contam; traz `palavras` para o atalho do glossário), `sobra` (pedaço em japonês/coreano sem traduzir), `a_mais` (inventou), `a_menos` (pulou um pedaço) e `sentido` (só gratuito, só inglês, só frases de 4+ palavras: a tradução de volta ficou diferente do original). `BlocoOut.alertas` mostra os alertas só se o texto tem tradução, não foi conferido (`Bloco.conferido`, "Está certo" pelo PATCH) e será apagado; `CapituloResumo.textos_para_conferir` conta. Tradução nova que muda o texto zera `conferido`; corrigir à mão zera os alertas. `POST /traduzir` aceita `blocos` para traduzir de novo só alguns textos (usado depois de ensinar um termo no glossário).

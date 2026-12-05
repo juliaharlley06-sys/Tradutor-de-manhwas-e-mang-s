@@ -32,6 +32,7 @@ export function classesBotao(variante: VarianteBotao = "secundario", tamanho: Ta
 interface PropsBotao extends ButtonHTMLAttributes<HTMLButtonElement> {
   variante?: VarianteBotao;
   tamanho?: TamanhoBotao;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function Botao({ variante, tamanho, className = "", type = "button", ...resto }: PropsBotao) {

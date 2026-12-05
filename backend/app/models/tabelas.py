@@ -39,8 +39,13 @@ class Termo(Base):
     original: Mapped[str] = mapped_column(String(200))
     traducao: Mapped[str] = mapped_column(String(200))
     observacao: Mapped[str] = mapped_column(String(500), default="")
-    # "ia" = sugerido pela IA durante a tradução; "usuaria" = criado ou editado à mão.
+    # "ia" = sugerido pelo Claude; "auto" = aprendido sozinho pelo tradutor gratuito;
+    # "usuaria" = criado ou editado à mão (a tradução automática nunca troca esses).
     origem: Mapped[str] = mapped_column(String(10), default="usuaria")
+    # Quando entrou no glossário (None em termos de versões antigas do app).
+    criado_em: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True, default=datetime.now, server_default=func.now()
+    )
 
     obra: Mapped[Obra] = relationship(back_populates="termos")
 

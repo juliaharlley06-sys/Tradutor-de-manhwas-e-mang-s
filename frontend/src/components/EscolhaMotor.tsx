@@ -29,7 +29,7 @@ export const OPCOES_MOTOR: Opcao[] = [
     titulo: "Tradutor do computador",
     subtitulo: "Grátis, roda aqui mesmo",
     resumo: "Grátis · qualidade mais simples",
-    pontos: ["Grátis, quantas vezes quiser", "Funciona sem internet", "Qualidade mais simples: revise com carinho"],
+    pontos: ["Grátis, quantas vezes quiser", "Funciona sem internet", "Qualidade mais simples, mas aprende os nomes da obra sozinho"],
   },
 ];
 

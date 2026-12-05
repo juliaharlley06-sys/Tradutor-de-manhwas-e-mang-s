@@ -30,7 +30,7 @@ import { Carregando } from "./Estados";
 import { IconeBaixar, IconeLivro, IconeProcessar, IconeRecomecar, IconeVisto } from "./Icones";
 import { EscolhaIdioma } from "./Idioma";
 import { Mascote } from "./Mascote";
-import { SemChave } from "./TraduzirCapitulo";
+import { RecadoConferir, SemChave } from "./TraduzirCapitulo";
 
 /** Nomes curtos dos 4 passos, para a linha "Ler → Traduzir → Limpar → Escrever". */
 const NOMES_CURTOS = ["Ler", "Traduzir", "Limpar", "Escrever"] as const;
@@ -575,7 +575,7 @@ function Concluido({ processamento }: { processamento: Processamento }) {
           {aviso}
         </p>
       )}
-      <p className="mt-3 text-[0.8rem] text-cacau">Vale dar uma revisada nas traduções com carinho.</p>
+      <RecadoConferir obraId={processamento.obraId} capituloId={processamento.capituloId} />
     </div>
   );
 }

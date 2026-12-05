@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { capituloOcupado, mensagemDeErro } from "../api/cliente";
-import { useConfiguracaoIA } from "../api/consultas";
+import { useConfiguracaoIA, useObra } from "../api/consultas";
 import {
   erroDaTraducao,
   esquecerTraducao,
@@ -17,7 +17,7 @@ import {
   type Traducao,
 } from "../api/traducoes";
 import type { ConfiguracaoIA, Motor } from "../api/tipos";
-import { formatarNumero } from "../utils/formatar";
+import { formatarNumero, plural } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
 import { CapituloOcupado } from "./CapituloOcupado";
@@ -153,7 +153,7 @@ function JanelaTraduzir({
           </>
         ) : sucesso && atual ? (
           <>
-            <Concluido traducao={atual} motor={motorUsado} />
+            <Concluido traducao={atual} />
             <RodapeDialogo>
               {atual.tarefa?.aviso && (
                 <Botao variante="secundario" onClick={() => comecar(atual.motor, false)}>
@@ -281,7 +281,8 @@ function Preparar({
       ) : motor === "local" ? (
         <p className="mt-4 rounded-2xl bg-menta/50 px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
           <span aria-hidden="true">♡ </span>
-          Grátis. Ele traduz cada balão sozinho, então vale revisar com carinho.
+          Grátis. Ele traduz balão por balão e vai aprendendo sozinho os nomes da obra. Se ficar em dúvida em algum
+          texto, ele avisa com “Conferir”.
         </p>
       ) : null}
 
@@ -373,7 +374,7 @@ function Andamento({ traducao, motor }: { traducao: Traducao | null; motor: Moto
   );
 }
 
-function Concluido({ traducao, motor }: { traducao: Traducao; motor: Motor | null }) {
+function Concluido({ traducao }: { traducao: Traducao }) {
   const etapa = traducao.tarefa?.etapa;
   const aviso = traducao.tarefa?.aviso;
   return (
@@ -394,12 +395,30 @@ function Concluido({ traducao, motor }: { traducao: Traducao; motor: Motor | nul
           {aviso}
         </p>
       )}
-      <p className="mt-3 inline-flex items-center gap-1.5 text-[0.8rem] text-cacau">
-        <IconeTraduzir tamanho={15} className="shrink-0 text-rosa-escuro" />
-        {motor === "local"
-          ? "Agora é só conferir: revise cada balão com carinho."
-          : "Agora dá para conferir e ajustar cada tradução."}
-      </p>
+      <RecadoConferir obraId={traducao.obraId} capituloId={traducao.capituloId} />
     </div>
+  );
+}
+
+/**
+ * Recado do fim (traduzir ou processar): o app cuida de tudo; só os textos em que ele ficou em dúvida
+ * ganham o aviso "Conferir". Usa a contagem do capítulo na página da obra.
+ */
+export function RecadoConferir({ obraId, capituloId }: { obraId: number; capituloId: number }) {
+  const obra = useObra(obraId);
+  const capitulo = obra.data?.capitulos.find((c) => c.id === capituloId);
+  // Enquanto a contagem atualiza, um recado que vale para qualquer caso.
+  const quantos = obra.isFetching ? undefined : capitulo?.textos_para_conferir;
+  return (
+    <p className="mt-3 inline-flex items-start gap-1.5 text-left text-[0.8rem] leading-relaxed text-cacau">
+      <IconeTraduzir tamanho={15} className="mt-0.5 shrink-0 text-rosa-escuro" />
+      <span>
+        {quantos === undefined
+          ? "Se eu ficar em dúvida em alguma tradução, ela aparece com o aviso “Conferir” na revisão. O resto já está pronto."
+          : quantos === 0
+            ? "Não fiquei em dúvida em nenhuma tradução: não precisa conferir nada ♡"
+            : `Fiquei em dúvida em ${plural(quantos, "texto", "textos")}: ${quantos === 1 ? "ele está" : "eles estão"} com o aviso “Conferir” na revisão. O resto já está pronto.`}
+      </span>
+    </p>
   );
 }

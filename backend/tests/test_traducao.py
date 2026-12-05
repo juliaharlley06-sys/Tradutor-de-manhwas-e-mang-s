@@ -379,6 +379,8 @@ class TradutorLocalFalso:
         self.trava = threading.Lock()
         self.recebidos = []
         self.carregado = False
+        self.dicionario = {}  # termos que o "tradutor" sabe traduzir sozinho
+        self.termos_pedidos = []
 
     def baixar(self, ao_avisar):
         ao_avisar("Baixando o tradutor gratuito…")
@@ -392,6 +394,10 @@ class TradutorLocalFalso:
     def traduzir_e_conferir(self, textos, idioma):
         self.recebidos.append((list(textos), idioma))
         return [(f"pt {t.lower()}", t) for t in textos]  # (tradução, tradução de volta)
+
+    def traduzir_termos(self, termos, idioma):
+        self.termos_pedidos = list(termos)
+        return {t: self.dicionario[t] for t in termos if t in self.dicionario}
 
 
 def test_escolher_tradutor_padrao(sem_credencial_no_computador):
@@ -491,3 +497,84 @@ def test_honorificos_e_creditos():
     assert local.preparar_texto("형, 배고파!", [], "ko")[0] == "Hyung, 배고파!"
     assert local.preparar_texto("이 인형 예쁘다.", [], "ko")[0] == "이 인형 예쁘다."  # 형 dentro de "boneca"
     assert local.deve_manter("Visit our website:") and local.deve_manter("Translated by Moon Scans")
+
+
+def test_glossario_aprende_sozinho_com_o_tradutor_gratuito(capitulo, monkeypatch):
+    """Nomes repetidos entram como "fica igual"; palavra que ficou em inglês vira termo traduzido,
+    e os textos com ela são traduzidos de novo, sem a usuária fazer nada."""
+    falso = TradutorLocalFalso()
+    falso.dicionario = {"Grim Reaper": "Ceifador"}
+    monkeypatch.setattr(local, "tradutor_local", falso)
+    ola, _vazio, fome, _tchau = capitulo["blocos"]
+    with SessionLocal() as db:
+        pagina_id = db.get(Bloco, ola).pagina_id
+        extras = [
+            _bloco(pagina_id, 5, "THE GRIM REAPER MARQUIS IS HERE."),
+            _bloco(pagina_id, 6, "LUCE, THE GRIM REAPER MARQUIS CAME."),
+            _bloco(pagina_id, 7, "I MISS LUCE."),
+        ]
+        db.add_all(extras)
+        db.commit()
+        marques = extras[0].id
+    with TestClient(app) as client:
+        tarefa = _esperar(client, client.post(
+            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={"motor": "local"}).json()["tarefa_id"])
+        assert tarefa["estado"] == "concluida", tarefa
+        assert "Aprendi 2 termos novos" in tarefa["etapa"] and "Grim Reaper → Ceifador" in tarefa["etapa"]
+        # Tentou a expressão inteira antes das menores.
+        assert falso.termos_pedidos[0] == "Grim Reaper Marquis"
+
+        termos = {t["original"]: t for t in client.get(f"/api/obras/{capitulo['obra_id']}/glossario").json()}
+        assert termos["Grim Reaper"]["traducao"] == "Ceifador" and termos["Grim Reaper"]["origem"] == "auto"
+        assert termos["Luce"]["traducao"] == "Luce" and termos["Luce"]["origem"] == "auto"
+
+        # O texto foi traduzido de novo já com o termo, e o alerta de inglês sumiu.
+        assert falso.recebidos[-1][0][0] == "The Ceifador marquis is here."
+        bloco = next(b for p in client.get(f"/api/capitulos/{capitulo['capitulo_id']}").json()["paginas"]
+                     for b in p["blocos"] if b["id"] == marques)
+        assert bloco["traducao"] == "PT THE CEIFADOR MARQUIS IS HERE."
+        assert [a for a in bloco["alertas"] if "Grim" in a["mensagem"] or "GRIM" in a["mensagem"]] == []
+
+
+def test_fala_com_pedaco_pulado_e_traduzida_por_partes(capitulo, monkeypatch):
+    class Pulador(TradutorLocalFalso):
+        def traduzir_e_conferir(self, textos, idioma):
+            self.recebidos.append((list(textos), idioma))
+            # Pula o "Hey" quando recebe a fala inteira.
+            return [("Ouviu?" if t.startswith("Hey") else f"pt {t.lower()}", t) for t in textos]
+
+    falso = Pulador()
+    monkeypatch.setattr(local, "tradutor_local", falso)
+    ola = capitulo["blocos"][0]
+    with SessionLocal() as db:
+        pagina_id = db.get(Bloco, ola).pagina_id
+        bloco = _bloco(pagina_id, 5, "HEY, DID YOU HEAR ABOUT THE DUEL TODAY?!")
+        db.add(bloco)
+        db.commit()
+        bloco_id = bloco.id
+    with TestClient(app) as client:
+        tarefa = _esperar(client, client.post(
+            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={"motor": "local"}).json()["tarefa_id"])
+        assert tarefa["estado"] == "concluida", tarefa
+        bloco = next(b for p in client.get(f"/api/capitulos/{capitulo['capitulo_id']}").json()["paginas"]
+                     for b in p["blocos"] if b["id"] == bloco_id)
+        # "HEY," veio da lista pronta e o resto foi traduzido sozinho.
+        assert bloco["traducao"] == "EI, PT DID YOU HEAR ABOUT THE DUEL TODAY?!"
+
+
+def test_lista_de_glossarios_de_todas_as_obras(sem_credencial_no_computador):
+    with TestClient(app) as client:
+        b = client.post("/api/obras", json={"titulo": "B obra", "idioma_original": "en"}).json()
+        a = client.post("/api/obras", json={"titulo": "a obra", "idioma_original": "ko"}).json()
+        client.post(f"/api/obras/{b['id']}/glossario", json={"original": "Reaper", "traducao": "Ceifador"})
+        with SessionLocal() as db:
+            from app.models.tabelas import Termo
+
+            db.add(Termo(obra_id=b["id"], original="Luce", traducao="Luce", origem="auto"))
+            db.commit()
+        lista = [g for g in client.get("/api/glossarios").json() if g["obra"]["id"] in (a["id"], b["id"])]
+        assert [g["obra"]["titulo"] for g in lista] == ["a obra", "B obra"]
+        assert lista[0]["termos"] == [] and lista[0]["aprendidos_sozinho"] == 0
+        assert [t["original"] for t in lista[1]["termos"]] == ["Luce", "Reaper"]
+        assert lista[1]["aprendidos_sozinho"] == 1
+        assert lista[1]["termos"][1]["criado_em"] is not None
