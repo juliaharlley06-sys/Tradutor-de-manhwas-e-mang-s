@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Segredos
+.env
+.env.*
+!.env.example
+
+# Dados locais (biblioteca, imagens, exportações, banco)
+data/
+*.db
+
+# Editores e sistema
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
