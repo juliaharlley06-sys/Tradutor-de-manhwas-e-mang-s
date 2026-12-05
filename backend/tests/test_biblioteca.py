@@ -168,3 +168,17 @@ def test_listar_renomear_e_apagar(client):
     assert client.delete(f"/api/obras/{obra_id}").status_code == 204
     assert client.get(f"/api/obras/{obra_id}").status_code == 404
     assert not pasta.exists()
+
+
+def test_importar_webp_e_servir_com_tipo_certo(client):
+    obra_id = _criar_obra(client, "WEBP")
+    buffer = io.BytesIO()
+    Image.new("RGB", (60, 80), (250, 210, 225)).save(buffer, format="WEBP")
+    resposta = client.post(
+        f"/api/obras/{obra_id}/capitulos",
+        files={"arquivos": ("pagina.webp", buffer.getvalue(), "image/webp")},
+    )
+    assert resposta.status_code == 201, resposta.text
+    imagem = client.get(resposta.json()["capa_url"])
+    assert imagem.headers["content-type"] == "image/webp"
+    assert imagem.content == buffer.getvalue()

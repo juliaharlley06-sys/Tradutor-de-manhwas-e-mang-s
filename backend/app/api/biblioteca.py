@@ -24,6 +24,15 @@ from app.services.capitulos import (
 
 router = APIRouter(prefix="/api")
 
+TIPOS_DE_IMAGEM = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+}
+
 
 # ---------- Auxiliares ----------
 
@@ -248,4 +257,9 @@ def imagem_da_pagina(pagina_id: int, db: Session = Depends(get_db)):
     caminho = DATA_DIR / pagina.arquivo
     if not caminho.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "O arquivo da página sumiu do disco.")
-    return FileResponse(caminho, headers={"Cache-Control": "private, max-age=86400"})
+    return FileResponse(
+        caminho,
+        # Tipo explícito: o Windows nem sempre conhece formatos como WEBP.
+        media_type=TIPOS_DE_IMAGEM.get(caminho.suffix.lower(), "application/octet-stream"),
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
