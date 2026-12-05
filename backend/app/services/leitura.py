@@ -1,0 +1,109 @@
+"""Leitura do texto (OCR) de capítulos inteiros, como tarefa em segundo plano."""
+
+import json
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.texto import plural
+from app.core.config import DATA_DIR
+from app.core.db import SessionLocal
+from app.models.tabelas import Bloco, Capitulo, Pagina
+from app.pipeline.importacao import ErroImportacao
+from app.pipeline.ocr import IDIOMAS, BlocoDetectado, leitor, ordenar_blocos
+from app.services import tarefas
+
+
+def _linhas_para_json(bloco: BlocoDetectado) -> str:
+    return json.dumps(
+        [{"texto": l.texto, "confianca": round(l.confianca, 3), "caixa": l.caixa} for l in bloco.linhas],
+        ensure_ascii=False,
+    )
+
+
+def novo_bloco(pagina_id: int, ordem: int, detectado: BlocoDetectado, editado: bool = False) -> Bloco:
+    return Bloco(
+        pagina_id=pagina_id,
+        ordem=ordem,
+        x=detectado.x,
+        y=detectado.y,
+        largura=detectado.largura,
+        altura=detectado.altura,
+        texto_original=detectado.texto,
+        confianca=detectado.confianca,
+        vertical=detectado.vertical,
+        linhas_json=_linhas_para_json(detectado),
+        editado=editado,
+    )
+
+
+def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:
+    """Recalcula a ordem de leitura dos blocos de uma página."""
+    blocos = db.scalars(select(Bloco).where(Bloco.pagina_id == pagina_id)).all()
+    if idioma:
+        ordenados = ordenar_blocos(blocos, idioma)  # usa só x, y, largura e altura
+    else:
+        ordenados = sorted(blocos, key=lambda b: (b.y, b.x))
+    for posicao, bloco in enumerate(ordenados, start=1):
+        bloco.ordem = posicao
+
+
+def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -> None:
+    """Lê o texto de todas as páginas do capítulo (pulando as já lidas, se refazer=False)."""
+    with SessionLocal() as db:
+        capitulo = db.scalar(
+            select(Capitulo).where(Capitulo.id == capitulo_id).options(selectinload(Capitulo.paginas))
+        )
+        if capitulo is None:
+            raise ErroImportacao("O capítulo não existe mais.")
+        paginas = [(p.id, p.arquivo) for p in capitulo.paginas if refazer or p.ocr_feito_em is None]
+        total = len(capitulo.paginas)
+
+    if not paginas:
+        tarefas.atualizar(
+            tarefa_id, estado="concluida", etapa="O texto deste capítulo já foi lido.", feito=total, total=total
+        )
+        return
+
+    if not leitor.trava.acquire(blocking=False):
+        tarefas.atualizar(tarefa_id, etapa="Esperando outra leitura terminar…")
+        leitor.trava.acquire()
+    try:
+        tarefas.atualizar(
+            tarefa_id, etapa=f"Preparando o leitor de {IDIOMAS[idioma]} (na primeira vez, baixa os modelos)…"
+        )
+        leitor.preparar(idioma)
+
+        textos_encontrados = 0
+        for posicao, (pagina_id, arquivo) in enumerate(paginas, start=1):
+            tarefas.atualizar(
+                tarefa_id,
+                etapa=f"Lendo o texto da página {posicao} de {len(paginas)}…",
+                feito=posicao - 1,
+                total=len(paginas),
+            )
+            detectados = leitor.ler_pagina(DATA_DIR / arquivo, idioma)
+            with SessionLocal() as db:
+                pagina = db.get(Pagina, pagina_id)
+                if pagina is None:  # capítulo apagado no meio da leitura
+                    raise ErroImportacao("O capítulo foi apagado durante a leitura.")
+                for antigo in db.scalars(select(Bloco).where(Bloco.pagina_id == pagina_id)).all():
+                    db.delete(antigo)
+                for ordem, detectado in enumerate(detectados, start=1):
+                    db.add(novo_bloco(pagina_id, ordem, detectado))
+                pagina.ocr_feito_em = datetime.now()
+                db.commit()
+            textos_encontrados += len(detectados)
+    finally:
+        leitor.trava.release()
+
+    tarefas.atualizar(
+        tarefa_id,
+        estado="concluida",
+        etapa=f"Pronto! Encontrei {plural(textos_encontrados, 'texto', 'textos')} em "
+        f"{plural(len(paginas), 'página', 'páginas')}.",
+        feito=len(paginas),
+        total=len(paginas),
+        capitulo_id=capitulo_id,
+    )

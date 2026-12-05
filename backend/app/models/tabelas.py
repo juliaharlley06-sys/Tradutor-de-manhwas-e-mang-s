@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -11,6 +11,8 @@ class Obra(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     titulo: Mapped[str] = mapped_column(String(300))
+    # Idioma do texto original: ja, ko, zh ou en (usado pelo OCR).
+    idioma_original: Mapped[str | None] = mapped_column(String(5), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     capitulos: Mapped[list["Capitulo"]] = relationship(
@@ -49,5 +51,37 @@ class Pagina(Base):
     arquivo: Mapped[str] = mapped_column(String(500))
     largura: Mapped[int] = mapped_column(Integer)
     altura: Mapped[int] = mapped_column(Integer)
+    # Quando o texto da página foi lido pelo OCR (None = ainda não foi lido).
+    ocr_feito_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     capitulo: Mapped[Capitulo] = relationship(back_populates="paginas")
+    blocos: Mapped[list["Bloco"]] = relationship(
+        back_populates="pagina",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="Bloco.ordem",
+    )
+
+
+class Bloco(Base):
+    """Uma área de texto da página (geralmente um balão), com o texto original lido pelo OCR."""
+
+    __tablename__ = "blocos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pagina_id: Mapped[int] = mapped_column(ForeignKey("paginas.id", ondelete="CASCADE"), index=True)
+    ordem: Mapped[int] = mapped_column(Integer)  # ordem de leitura na página, começa em 1
+    # Retângulo em pixels da imagem original.
+    x: Mapped[int] = mapped_column(Integer)
+    y: Mapped[int] = mapped_column(Integer)
+    largura: Mapped[int] = mapped_column(Integer)
+    altura: Mapped[int] = mapped_column(Integer)
+    texto_original: Mapped[str] = mapped_column(Text, default="")
+    confianca: Mapped[float] = mapped_column(Float, default=0.0)
+    vertical: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Linhas detectadas (texto, confiança e os 4 cantos), em JSON; usadas depois na limpeza.
+    linhas_json: Mapped[str] = mapped_column(Text, default="[]")
+    # True quando a usuária criou ou corrigiu o bloco à mão.
+    editado: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    pagina: Mapped[Pagina] = relationship(back_populates="blocos")

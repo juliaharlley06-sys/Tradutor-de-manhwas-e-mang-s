@@ -1,16 +1,28 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi } from "../api/cliente";
 import { chaves, useApagarCapitulo, useApagarObra, useObra, useRenomearObra } from "../api/consultas";
+import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
 import type { CapituloResumo } from "../api/tipos";
+import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { Capa } from "../components/Capa";
 import { DialogoConfirmar } from "../components/DialogoConfirmar";
 import { DialogoTitulo } from "../components/DialogoTitulo";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
-import { IconeFechar, IconeLapis, IconeLixeira, IconeMais, IconeVoltar } from "../components/Icones";
+import {
+  IconeBalao,
+  IconeFechar,
+  IconeLapis,
+  IconeLixeira,
+  IconeMais,
+  IconeRecomecar,
+  IconeVoltar,
+} from "../components/Icones";
+import { ConviteIdioma, SeletorIdioma } from "../components/Idioma";
 import { ImportarCapitulo } from "../components/ImportarCapitulo";
+import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
 import { Layout, TituloSecao } from "../components/Layout";
 import { formatarNumero, plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
@@ -30,6 +42,8 @@ export function Obra() {
   const [capituloParaApagar, setCapituloParaApagar] = useState<CapituloResumo | null>(null);
   const [importando, setImportando] = useState(false);
   const [importadoId, setImportadoId] = useState<number | null>(null);
+  const [pedidoLeitura, setPedidoLeitura] = useState<PedidoLeitura | null>(null);
+  const leituras = useLeituras();
   useTituloDaAba(obra.data?.titulo);
 
   const atualizar = () => {
@@ -104,7 +118,17 @@ export function Obra() {
               <IconeLapis tamanho={18} />
             </BotaoIcone>
           </div>
-          <p className="mt-1 text-cacau">{plural(capitulos.length, "capítulo", "capítulos")}</p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-cacau">
+            <span>{plural(capitulos.length, "capítulo", "capítulos")}</span>
+            {dados.idioma_original && (
+              <>
+                <span aria-hidden="true" className="text-peonia-forte">
+                  ·
+                </span>
+                <SeletorIdioma obraId={id} idioma={dados.idioma_original} />
+              </>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Botao variante="primario" onClick={() => setImportando(true)}>
@@ -113,6 +137,9 @@ export function Obra() {
           </Botao>
         </div>
       </div>
+
+      {/* Convite para escolher o idioma (precisa dele para ler os textos) */}
+      {!dados.idioma_original && <ConviteIdioma obraId={id} />}
 
       {/* Aviso de sucesso depois de importar */}
       {importado && (
@@ -165,6 +192,10 @@ export function Obra() {
                 key={capitulo.id}
                 capitulo={capitulo}
                 destacado={capitulo.id === importadoId}
+                leitura={leituras[capitulo.id]}
+                aoLerTexto={(refazer) =>
+                  setPedidoLeitura({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
+                }
                 aoApagar={() => {
                   apagarCapitulo.reset();
                   setCapituloParaApagar(capitulo);
@@ -202,6 +233,13 @@ export function Obra() {
           setImportadoId(capituloId);
           atualizar();
         }}
+      />
+
+      <LerTexto
+        pedido={pedidoLeitura}
+        obraId={id}
+        idiomaObra={dados.idioma_original}
+        aoFechar={() => setPedidoLeitura(null)}
       />
 
       <DialogoTitulo
@@ -271,24 +309,38 @@ export function Obra() {
 function LinhaCapitulo({
   capitulo,
   destacado,
+  leitura,
+  aoLerTexto,
   aoApagar,
 }: {
   capitulo: CapituloResumo;
   destacado: boolean;
+  leitura: Leitura | undefined;
+  aoLerTexto: (refazer: boolean) => void;
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
+  const idStatus = useId();
+  const lendo = leituraEmAndamento(leitura);
+  const erroLeitura = leitura && leituraTerminou(leitura) ? erroDaLeitura(leitura) : null;
+  const temPaginas = capitulo.total_paginas > 0;
+  const completo = temPaginas && capitulo.paginas_lidas >= capitulo.total_paginas;
+  const parcial = capitulo.paginas_lidas > 0 && !completo;
+  const linkRevisar = `/capitulos/${capitulo.id}/textos`;
+
   return (
     <li
       className={
-        "group flex items-center gap-2 rounded-cartao border bg-white pr-2 shadow-suave transition-colors hover:border-peonia " +
+        "group flex flex-col gap-1 rounded-cartao border bg-white p-2.5 shadow-suave transition-colors hover:border-peonia " +
+        "sm:flex-row sm:items-center sm:gap-2 " +
         (destacado ? "border-peonia ring-3 ring-rosa-bebe" : "border-borda")
       }
     >
       <Link
         to={`/capitulos/${capitulo.id}`}
-        className="flex min-w-0 flex-1 items-center gap-4 rounded-cartao p-2.5"
+        className="flex min-w-0 flex-1 items-center gap-4 rounded-miniatura"
         aria-label={`Ler capítulo ${numero}${capitulo.titulo ? `: ${capitulo.titulo}` : ""}`}
+        aria-describedby={temPaginas ? idStatus : undefined}
       >
         <div className="h-[4.5rem] w-[3.25rem] shrink-0 overflow-hidden rounded-miniatura border border-borda bg-rosa-bebe">
           <Capa url={capitulo.capa_url} alt="" className="size-full" tamanhoIcone={16} />
@@ -299,17 +351,114 @@ function LinhaCapitulo({
             {capitulo.titulo && <span className="font-normal text-cacau"> · {capitulo.titulo}</span>}
           </p>
           <p className="mt-0.5 text-sm text-cacau">{plural(capitulo.total_paginas, "página", "páginas")}</p>
+          {temPaginas && (
+            <div id={idStatus} className="mt-1.5">
+              <StatusTexto capitulo={capitulo} leitura={lendo ? leitura : undefined} erro={erroLeitura} />
+            </div>
+          )}
         </div>
         <span
           aria-hidden="true"
-          className="hidden rounded-full bg-rosa-bebe px-3.5 py-1.5 text-sm font-medium text-espresso transition-colors group-hover:bg-peonia sm:inline"
+          className="hidden rounded-full bg-rosa-bebe px-3.5 py-1.5 text-sm font-medium text-espresso transition-colors group-hover:bg-peonia md:inline"
         >
-          Ler
+          Abrir
         </span>
       </Link>
-      <BotaoIcone aria-label={`Apagar capítulo ${numero}`} title="Apagar capítulo" onClick={aoApagar}>
-        <IconeLixeira tamanho={18} />
-      </BotaoIcone>
+
+      {/* Ações do texto (OCR) + apagar */}
+      <div className="flex items-center justify-end gap-1.5 sm:justify-start">
+        {temPaginas &&
+          (lendo ? (
+            <Botao variante="fantasma" tamanho="sm" onClick={() => aoLerTexto(false)}>
+              Ver andamento
+            </Botao>
+          ) : completo ? (
+            <>
+              <Link to={linkRevisar} className={classesBotao("secundario", "sm")}>
+                <IconeBalao tamanho={17} />
+                Revisar textos
+              </Link>
+              <BotaoIcone
+                aria-label={`Ler o texto do capítulo ${numero} de novo`}
+                title="Ler de novo"
+                onClick={() => aoLerTexto(true)}
+                className="size-9"
+              >
+                <IconeRecomecar tamanho={17} />
+              </BotaoIcone>
+            </>
+          ) : (
+            <>
+              {parcial && (
+                <Link to={linkRevisar} className={classesBotao("fantasma", "sm")}>
+                  Revisar textos
+                </Link>
+              )}
+              <Botao variante="secundario" tamanho="sm" onClick={() => aoLerTexto(false)}>
+                <IconeBalao tamanho={17} />
+                {erroLeitura ? "Tentar de novo" : parcial ? "Ler o resto" : "Ler texto"}
+              </Botao>
+            </>
+          ))}
+        <BotaoIcone aria-label={`Apagar capítulo ${numero}`} title="Apagar capítulo" onClick={aoApagar}>
+          <IconeLixeira tamanho={18} />
+        </BotaoIcone>
+      </div>
     </li>
+  );
+}
+
+/** Etiqueta com o estado do texto do capítulo: não lido, lido em parte, lido ou lendo agora. */
+function StatusTexto({
+  capitulo,
+  leitura,
+  erro,
+}: {
+  capitulo: CapituloResumo;
+  leitura?: Leitura;
+  erro: string | null;
+}) {
+  const etiqueta = "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium";
+
+  if (leitura) {
+    const tarefa = leitura.tarefa;
+    const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
+    const texto = tarefa?.total ? `Lendo o texto… ${tarefa.feito} de ${tarefa.total}` : "Lendo o texto…";
+    return (
+      <span className="flex items-center gap-2">
+        <span className={`${etiqueta} bg-rosa-bebe text-espresso`}>{texto}</span>
+        <span className="w-20 sm:w-28">
+          <BarraProgresso fracao={fracao} rotulo={texto} />
+        </span>
+      </span>
+    );
+  }
+  if (erro) {
+    return (
+      <span className={`${etiqueta} bg-pessego text-espresso`} title={erro}>
+        <span aria-hidden="true" className="font-bold text-rosa-escuro">
+          !
+        </span>
+        A leitura parou. {erro}
+      </span>
+    );
+  }
+
+  const { paginas_lidas: lidas, total_paginas: total } = capitulo;
+  if (lidas === 0) {
+    return <span className={`${etiqueta} border border-borda bg-creme text-cacau`}>Texto ainda não lido</span>;
+  }
+  if (lidas < total) {
+    return (
+      <span className={`${etiqueta} bg-baunilha text-espresso`}>
+        Lido em {lidas} de {total} páginas
+      </span>
+    );
+  }
+  return (
+    <span className={`${etiqueta} bg-menta text-espresso`}>
+      <span aria-hidden="true">✓</span>
+      Texto lido · {plural(capitulo.total_blocos, "texto", "textos")}
+    </span>
   );
 }

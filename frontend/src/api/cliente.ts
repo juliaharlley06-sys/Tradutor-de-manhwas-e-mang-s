@@ -1,11 +1,16 @@
 // Cliente da API do backend (rotas em /api, encaminhadas pelo Vite).
 import type {
+  AreaNova,
   ArquivoParaEnviar,
+  Bloco,
   CapituloDetalhe,
   CapituloResumo,
   ObraDetalhe,
+  CorrecaoBloco,
+  Idioma,
   ObraResumo,
   PedidoImportacaoUrl,
+  PedidoLerTexto,
   Tarefa,
   TarefaCriada,
 } from "./tipos";
@@ -88,8 +93,13 @@ export const buscarObra = (id: number) => requisitar<ObraDetalhe>(`/api/obras/${
 export const criarObra = (titulo: string) =>
   enviarJson<ObraResumo>("/api/obras", "POST", { titulo });
 
-export const renomearObra = (id: number, titulo: string) =>
-  enviarJson<ObraResumo>(`/api/obras/${id}`, "PATCH", { titulo });
+/** Altera só o que for enviado (título e/ou idioma original). */
+export const atualizarObra = (id: number, dados: { titulo?: string; idioma_original?: Idioma }) =>
+  enviarJson<ObraResumo>(`/api/obras/${id}`, "PATCH", dados);
+
+export const renomearObra = (id: number, titulo: string) => atualizarObra(id, { titulo });
+
+export const definirIdiomaObra = (id: number, idioma: Idioma) => atualizarObra(id, { idioma_original: idioma });
 
 export const apagarObra = (id: number) =>
   requisitar<void>(`/api/obras/${id}`, { method: "DELETE" });
@@ -208,6 +218,22 @@ export async function acompanharTarefa(
     await esperar(intervaloMs, sinal);
   }
 }
+
+// ---------- Leitura do texto (OCR) e revisão ----------
+
+/** Começa a ler o texto do capítulo. Responde na hora com o id da tarefa (acompanhe com acompanharTarefa). */
+export const lerTextoDoCapitulo = (capituloId: number, pedido: PedidoLerTexto) =>
+  enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/ler-texto`, "POST", pedido);
+
+/** Lê o texto de uma área desenhada pela usuária e cria um bloco com ela. */
+export const adicionarBloco = (paginaId: number, area: AreaNova) =>
+  enviarJson<Bloco>(`/api/paginas/${paginaId}/blocos`, "POST", area);
+
+export const corrigirBloco = (blocoId: number, correcao: CorrecaoBloco) =>
+  enviarJson<Bloco>(`/api/blocos/${blocoId}`, "PATCH", correcao);
+
+export const apagarBloco = (blocoId: number) =>
+  requisitar<void>(`/api/blocos/${blocoId}`, { method: "DELETE" });
 
 // ---------- Mensagens ----------
 

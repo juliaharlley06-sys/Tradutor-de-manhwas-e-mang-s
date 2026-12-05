@@ -5,7 +5,7 @@ import { useCapitulo } from "../api/consultas";
 import type { CapituloDetalhe } from "../api/tipos";
 import { classesBotao } from "../components/Botao";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
-import { IconeAnterior, IconeProximo, IconeVoltar } from "../components/Icones";
+import { IconeAnterior, IconeBalao, IconeProximo, IconeVoltar } from "../components/Icones";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 import { formatarNumero } from "../utils/formatar";
 
@@ -80,6 +80,18 @@ function BarraSuperior({ capitulo }: { capitulo?: CapituloDetalhe }) {
             </>
           )}
         </div>
+
+        {capitulo && total > 0 && (
+          // Link discreto para a revisão dos textos, já na página que está na tela.
+          <Link
+            to={`/capitulos/${capitulo.id}/textos?pagina=${pagina}`}
+            title="Revisar textos"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro"
+          >
+            <IconeBalao tamanho={18} />
+            <span className="sr-only md:not-sr-only">Revisar textos</span>
+          </Link>
+        )}
 
         {capitulo && total > 0 && (
           <p className="shrink-0 rounded-full border border-borda bg-white/80 px-3 py-1 text-sm text-cacau tabular-nums">

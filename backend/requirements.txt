@@ -6,4 +6,6 @@ pillow
 pymupdf
 httpx
 beautifulsoup4
+rapidocr
+onnxruntime
 pytest

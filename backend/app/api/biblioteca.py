@@ -7,10 +7,11 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.texto import plural
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal, get_db
 from app.models import schemas
-from app.models.tabelas import Capitulo, Obra, Pagina
+from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline import download_url
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
 from app.services import tarefas
@@ -40,12 +41,30 @@ def _url_imagem(pagina: Pagina) -> str:
     return f"/api/paginas/{pagina.id}/imagem"
 
 
+def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
+    return schemas.BlocoOut(
+        id=bloco.id,
+        pagina_id=bloco.pagina_id,
+        ordem=bloco.ordem,
+        x=bloco.x,
+        y=bloco.y,
+        largura=bloco.largura,
+        altura=bloco.altura,
+        texto_original=bloco.texto_original,
+        confianca=bloco.confianca,
+        vertical=bloco.vertical,
+        editado=bloco.editado,
+    )
+
+
 def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
     return schemas.CapituloResumo(
         id=capitulo.id,
         numero=capitulo.numero,
         titulo=capitulo.titulo,
         total_paginas=len(capitulo.paginas),
+        paginas_lidas=sum(1 for p in capitulo.paginas if p.ocr_feito_em is not None),
+        total_blocos=sum(len(p.blocos) for p in capitulo.paginas),
         capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
         criado_em=capitulo.criado_em,
     )
@@ -62,6 +81,7 @@ def _obra_resumo(obra: Obra) -> schemas.ObraResumo:
     return schemas.ObraResumo(
         id=obra.id,
         titulo=obra.titulo,
+        idioma_original=obra.idioma_original,
         criado_em=obra.criado_em,
         total_capitulos=len(obra.capitulos),
         capa_url=_capa_obra(obra),
@@ -72,7 +92,7 @@ def _carregar_obra(db: Session, obra_id: int) -> Obra:
     obra = db.scalar(
         select(Obra)
         .where(Obra.id == obra_id)
-        .options(selectinload(Obra.capitulos).selectinload(Capitulo.paginas))
+        .options(selectinload(Obra.capitulos).selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
         .execution_options(populate_existing=True)
     )
     if obra is None:
@@ -84,7 +104,10 @@ def _carregar_capitulo(db: Session, capitulo_id: int) -> Capitulo:
     capitulo = db.scalar(
         select(Capitulo)
         .where(Capitulo.id == capitulo_id)
-        .options(selectinload(Capitulo.paginas), selectinload(Capitulo.obra).selectinload(Obra.capitulos))
+        .options(
+            selectinload(Capitulo.paginas).selectinload(Pagina.blocos),
+            selectinload(Capitulo.obra).selectinload(Obra.capitulos),
+        )
         .execution_options(populate_existing=True)
     )
     if capitulo is None:
@@ -106,7 +129,7 @@ def listar_obras(db: Session = Depends(get_db)):
 
 @router.post("/obras", response_model=schemas.ObraResumo, status_code=status.HTTP_201_CREATED)
 def criar_obra(dados: schemas.ObraCriar, db: Session = Depends(get_db)):
-    obra = Obra(titulo=dados.titulo.strip())
+    obra = Obra(titulo=dados.titulo.strip(), idioma_original=dados.idioma_original)
     db.add(obra)
     db.commit()
     return _obra_resumo(_carregar_obra(db, obra.id))
@@ -122,9 +145,12 @@ def detalhar_obra(obra_id: int, db: Session = Depends(get_db)):
 
 
 @router.patch("/obras/{obra_id}", response_model=schemas.ObraResumo)
-def renomear_obra(obra_id: int, dados: schemas.ObraCriar, db: Session = Depends(get_db)):
+def atualizar_obra(obra_id: int, dados: schemas.ObraAtualizar, db: Session = Depends(get_db)):
     obra = _carregar_obra(db, obra_id)
-    obra.titulo = dados.titulo.strip()
+    if dados.titulo is not None:
+        obra.titulo = dados.titulo.strip()
+    if "idioma_original" in dados.model_fields_set:
+        obra.idioma_original = dados.idioma_original
     db.commit()
     return _obra_resumo(obra)
 
@@ -199,7 +225,7 @@ def importar_capitulo_por_link(obra_id: int, dados: schemas.ImportarPorLink, db:
         tarefas.atualizar(
             tarefa_id,
             estado="concluida",
-            etapa=f"Pronto! {len(paginas)} páginas importadas.",
+            etapa=f"Pronto! {plural(len(paginas), 'página importada', 'páginas importadas')}.",
             feito=len(paginas),
             total=len(paginas),
             capitulo_id=capitulo_id,
@@ -228,7 +254,13 @@ def detalhar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
         obra_titulo=capitulo.obra.titulo,
         paginas=[
             schemas.PaginaOut(
-                id=p.id, ordem=p.ordem, largura=p.largura, altura=p.altura, imagem_url=_url_imagem(p)
+                id=p.id,
+                ordem=p.ordem,
+                largura=p.largura,
+                altura=p.altura,
+                imagem_url=_url_imagem(p),
+                ocr_feito=p.ocr_feito_em is not None,
+                blocos=[bloco_out(b) for b in p.blocos],
             )
             for p in capitulo.paginas
         ],

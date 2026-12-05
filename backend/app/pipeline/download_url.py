@@ -19,6 +19,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
+from app.core.texto import plural
 from app.pipeline.importacao import (
     EXTENSOES_ARQUIVO,
     TAMANHO_MAXIMO_IMAGEM,
@@ -185,12 +186,13 @@ def baixar_paginas(urls: list[str], ao_progredir: AoProgredir) -> tuple[list[Pag
                         "Não consegui baixar as páginas desse link. O site pode estar bloqueando "
                         "downloads. Salve as imagens e importe por arquivo ou pasta."
                     )
-                aviso = (
-                    f"{falhas} imagem(ns) da página não puderam ser baixadas. Confira se não falta "
-                    "nenhuma página no capítulo."
-                    if falhas
-                    else None
-                )
+                aviso = None
+                if falhas:
+                    verbo = "pôde ser baixada" if falhas == 1 else "puderam ser baixadas"
+                    aviso = (
+                        f"{plural(falhas, 'imagem', 'imagens')} da página não {verbo}. "
+                        "Confira se não falta nenhuma página no capítulo."
+                    )
                 return paginas, aviso
 
             if tipo == "application/pdf" or PurePosixPath(nome).suffix.lower() in EXTENSOES_ARQUIVO | {".pdf"} \

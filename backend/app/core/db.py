@@ -23,6 +23,20 @@ class Base(DeclarativeBase):
     pass
 
 
+def migrar() -> None:
+    """Adiciona colunas novas em bancos criados por versões anteriores do app."""
+    colunas_novas = {
+        "obras": {"idioma_original": "VARCHAR(5)"},
+        "paginas": {"ocr_feito_em": "DATETIME"},
+    }
+    with engine.begin() as conexao:
+        for tabela, colunas in colunas_novas.items():
+            existentes = {linha[1] for linha in conexao.exec_driver_sql(f"PRAGMA table_info({tabela})")}
+            for coluna, tipo in colunas.items():
+                if existentes and coluna not in existentes:
+                    conexao.exec_driver_sql(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+
+
 def get_db() -> Iterator[Session]:
     db = SessionLocal()
     try:

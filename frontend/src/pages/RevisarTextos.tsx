@@ -1,0 +1,870 @@
+import { useEffect, useId, useRef, useState, type PointerEvent as EventoPonteiro, type ReactNode } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ErroApi, mensagemDeErro } from "../api/cliente";
+import { useAdicionarBloco, useApagarBloco, useCapitulo, useCorrigirBloco, useObra } from "../api/consultas";
+import { leituraEmAndamento, useLeitura, type Leitura } from "../api/leituras";
+import type { AreaNova, Bloco, CapituloDetalhe, Idioma, Pagina } from "../api/tipos";
+import { BarraProgresso } from "../components/BarraProgresso";
+import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
+import { classesEntrada } from "../components/Campo";
+import { AvisoErro } from "../components/Dialogo";
+import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
+import {
+  IconeAnterior,
+  IconeArea,
+  IconeBalao,
+  IconeFechar,
+  IconeLivro,
+  IconeLixeira,
+  IconeProximo,
+  IconeVoltar,
+} from "../components/Icones";
+import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
+import { Mascote } from "../components/Mascote";
+import { formatarNumero, plural } from "../utils/formatar";
+import { useTituloDaAba } from "../utils/useTituloDaAba";
+
+/**
+ * Revisar textos: uma página por vez, com as caixas dos textos lidos sobre a arte
+ * (à esquerda, em fundo neutro e liso) e a lista dos textos para corrigir (à direita).
+ * É o começo do "Painel de tradução e revisão".
+ */
+export function RevisarTextos() {
+  const id = Number(useParams().id);
+  const capitulo = useCapitulo(id);
+  const dados = capitulo.data;
+  const obra = useObra(dados?.obra_id ?? 0, dados != null);
+  const leitura = useLeitura(id);
+  const [busca, setBusca] = useSearchParams();
+  const [pedidoLeitura, setPedidoLeitura] = useState<PedidoLeitura | null>(null);
+
+  const total = dados?.paginas.length ?? 0;
+  const pedida = Math.trunc(Number(busca.get("pagina")) || 1);
+  const numero = Math.min(Math.max(pedida, 1), Math.max(total, 1));
+  const pagina = dados?.paginas[numero - 1];
+
+  useTituloDaAba(dados ? `Revisar textos · ${dados.obra_titulo} · Capítulo ${formatarNumero(dados.numero)}` : "Revisar textos");
+
+  function irPara(n: number) {
+    if (n < 1 || n > total || n === numero) return;
+    setBusca({ pagina: String(n) }, { replace: true });
+    window.scrollTo({ top: 0 });
+  }
+
+  // Deixa a próxima página já baixada, para a troca ser rápida.
+  const proxima = dados?.paginas[numero];
+  useEffect(() => {
+    if (proxima) new Image().src = proxima.imagem_url;
+  }, [proxima]);
+
+  return (
+    <div className="min-h-dvh bg-leitor text-espresso">
+      <BarraRevisao capitulo={dados} numero={numero} total={total} irPara={irPara} />
+
+      <main>
+        {capitulo.isPending && <Carregando texto="Abrindo os textos…" />}
+
+        {capitulo.isError && (
+          <div className="px-5 pt-12">
+            {capitulo.error instanceof ErroApi && [404, 422].includes(capitulo.error.status) ? (
+              <EstadoComMascote
+                humor="preocupado"
+                titulo="Não encontrei este capítulo"
+                acao={
+                  <Link to="/" className={classesBotao("primario")}>
+                    Voltar para a biblioteca
+                  </Link>
+                }
+              >
+                <p>Talvez ele tenha sido apagado.</p>
+              </EstadoComMascote>
+            ) : (
+              <EstadoErro erro={capitulo.error} aoTentarDeNovo={() => capitulo.refetch()} />
+            )}
+          </div>
+        )}
+
+        {dados && !pagina && <p className="px-5 py-16 text-center text-cacau">Este capítulo não tem páginas.</p>}
+
+        {dados && pagina && (
+          <RevisaoDaPagina
+            key={pagina.id}
+            capitulo={dados}
+            pagina={pagina}
+            numero={numero}
+            total={total}
+            irPara={irPara}
+            idioma={obra.data?.idioma_original ?? null}
+            leitura={leituraEmAndamento(leitura) ? leitura : null}
+            podeLer={obra.data != null}
+            aoLerTexto={() => setPedidoLeitura({ capituloId: dados.id, numero: dados.numero, refazer: false })}
+          />
+        )}
+      </main>
+
+      {dados && (
+        <LerTexto
+          pedido={pedidoLeitura}
+          obraId={dados.obra_id}
+          idiomaObra={obra.data?.idioma_original ?? null}
+          aoFechar={() => setPedidoLeitura(null)}
+          oferecerRevisao={false}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---------- Barra de cima ----------
+
+function BarraRevisao({
+  capitulo,
+  numero,
+  total,
+  irPara,
+}: {
+  capitulo?: CapituloDetalhe;
+  numero: number;
+  total: number;
+  irPara: (n: number) => void;
+}) {
+  return (
+    <header className="sticky top-0 z-30 h-barra border-b border-borda/80 bg-leitor/95 backdrop-blur-sm">
+      <nav aria-label="Revisão" className="mx-auto flex h-full max-w-[90rem] items-center gap-1.5 px-2 sm:gap-3 sm:px-4">
+        <Link
+          to={capitulo ? `/obras/${capitulo.obra_id}` : "/"}
+          aria-label={capitulo ? `Voltar para ${capitulo.obra_titulo}` : "Voltar"}
+          title="Voltar para a obra"
+          className="inline-flex size-10 shrink-0 items-center justify-center rounded-full text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro"
+        >
+          <IconeVoltar tamanho={20} />
+        </Link>
+
+        <div className="min-w-0 flex-1 leading-tight">
+          {capitulo && (
+            <>
+              <p className="truncate text-xs text-cacau">
+                {capitulo.obra_titulo} · Capítulo {formatarNumero(capitulo.numero)}
+              </p>
+              <h1 className="truncate text-[0.95rem] font-medium">Revisar textos</h1>
+            </>
+          )}
+        </div>
+
+        {capitulo && total > 0 && (
+          <div className="flex shrink-0 items-center">
+            <BotaoIcone aria-label="Página anterior" title="Página anterior (←)" disabled={numero <= 1} onClick={() => irPara(numero - 1)}>
+              <IconeAnterior tamanho={20} />
+            </BotaoIcone>
+            <p className="rounded-full border border-borda bg-white/80 px-3 py-1 text-sm text-cacau tabular-nums" aria-live="polite">
+              <span className="sr-only sm:not-sr-only">Página </span>
+              {numero}
+              <span className="sm:hidden">/</span>
+              <span className="sr-only sm:not-sr-only"> de </span>
+              {total}
+            </p>
+            <BotaoIcone aria-label="Próxima página" title="Próxima página (→)" disabled={numero >= total} onClick={() => irPara(numero + 1)}>
+              <IconeProximo tamanho={20} />
+            </BotaoIcone>
+          </div>
+        )}
+
+        {capitulo && (
+          <Link
+            to={`/capitulos/${capitulo.id}`}
+            title="Ler capítulo"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro"
+          >
+            <IconeLivro tamanho={18} />
+            <span className="sr-only md:not-sr-only">Ler capítulo</span>
+          </Link>
+        )}
+      </nav>
+    </header>
+  );
+}
+
+// ---------- Uma página: arte + painel ----------
+
+/** true no computador (duas colunas); false em telas estreitas (empilhado). */
+const telaLarga = () => window.matchMedia("(min-width: 64rem)").matches;
+
+/** Rola até o elemento só se ele não estiver visível. */
+function mostrar(elemento: Element | null, onde: ScrollLogicalPosition = "center") {
+  if (!elemento) return;
+  const r = elemento.getBoundingClientRect();
+  const topoUtil = 64; // abaixo da barra de cima
+  if (r.top >= topoUtil && r.bottom <= window.innerHeight) return;
+  elemento.scrollIntoView({ block: onde, behavior: "smooth" });
+}
+
+const ehCampoDeTexto = (alvo: EventTarget | null) =>
+  alvo instanceof HTMLElement && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
+
+function RevisaoDaPagina({
+  capitulo,
+  pagina,
+  numero,
+  total,
+  irPara,
+  idioma,
+  leitura,
+  podeLer,
+  aoLerTexto,
+}: {
+  capitulo: CapituloDetalhe;
+  pagina: Pagina;
+  numero: number;
+  total: number;
+  irPara: (n: number) => void;
+  idioma: Idioma | null;
+  leitura: Leitura | null;
+  podeLer: boolean;
+  aoLerTexto: () => void;
+}) {
+  const [selecionado, setSelecionado] = useState<number | null>(null);
+  const [desenhando, setDesenhando] = useState(false);
+  const [areaPendente, setAreaPendente] = useState<AreaNova | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [dica, setDica] = useState<string | null>(null);
+  const [digitarEm, setDigitarEm] = useState<number | null>(null);
+  const adicionar = useAdicionarBloco(capitulo.id);
+  const blocos = [...pagina.blocos].sort((a, b) => a.ordem - b.ordem);
+
+  // Teclado: Esc cancela o desenho; ← → trocam de página (fora dos campos de texto).
+  useEffect(() => {
+    function aoTeclar(evento: KeyboardEvent) {
+      if (evento.key === "Escape" && desenhando) {
+        evento.preventDefault();
+        setDesenhando(false);
+        return;
+      }
+      if (evento.key !== "ArrowLeft" && evento.key !== "ArrowRight") return;
+      if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
+      if (desenhando || ehCampoDeTexto(evento.target) || document.querySelector("dialog[open]")) return;
+      evento.preventDefault();
+      irPara(numero + (evento.key === "ArrowRight" ? 1 : -1));
+    }
+    window.addEventListener("keydown", aoTeclar);
+    return () => window.removeEventListener("keydown", aoTeclar);
+  }, [desenhando, irPara, numero]);
+
+  /** Clique numa caixa da página: seleciona e mostra o texto no painel. */
+  function selecionarPelaCaixa(bloco: Bloco) {
+    setSelecionado(bloco.id);
+    const item = document.getElementById(`item-${bloco.id}`);
+    item?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (telaLarga()) item?.querySelector("textarea")?.focus({ preventScroll: true });
+  }
+
+  /** A partir do painel: seleciona e rola a página até a caixa. */
+  function selecionarPeloPainel(bloco: Bloco, sempreRolar: boolean) {
+    setSelecionado(bloco.id);
+    // Em tela estreita, só rola quando pedido (senão o campo que está sendo editado sairia da tela).
+    if (sempreRolar || telaLarga()) mostrar(document.getElementById(`caixa-${bloco.id}`));
+  }
+
+  function aoDesenhar(area: AreaNova | "pequena") {
+    setDesenhando(false);
+    if (area === "pequena") {
+      setDica("Arraste um retângulo um pouco maior, cobrindo o texto todo.");
+      return;
+    }
+    setErro(null);
+    setDica(null);
+    setAreaPendente(area);
+    adicionar.mutate(
+      { paginaId: pagina.id, area },
+      {
+        onSuccess: (bloco) => {
+          setSelecionado(bloco.id);
+          if (!bloco.texto_original.trim()) setDigitarEm(bloco.id);
+          // Espera o item aparecer na lista para mostrá-lo.
+          requestAnimationFrame(() =>
+            document.getElementById(`item-${bloco.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+          );
+        },
+        onError: (e) => setErro(mensagemDeErro(e)),
+        onSettled: () => setAreaPendente(null),
+      },
+    );
+  }
+
+  function alternarDesenho() {
+    setErro(null);
+    setDica(null);
+    setDesenhando((d) => !d);
+  }
+
+  const podeAdicionar = pagina.ocr_feito && !leitura && !areaPendente;
+
+  return (
+    <div className="mx-auto grid max-w-[90rem] lg:grid-cols-[minmax(0,1fr)_var(--spacing-painel)]">
+      {/* Coluna da página: fundo neutro e liso, sem enfeites sobre a arte */}
+      <section aria-label={`Página ${numero} de ${total}`} className="min-w-0 px-3 pt-5 pb-10 sm:px-6">
+        {desenhando && (
+          <div className="sticky top-[calc(var(--spacing-barra)+0.75rem)] z-20 mx-auto mb-3 flex w-fit max-w-full animate-aparecer items-center gap-2 rounded-full border border-borda bg-white py-1.5 pr-1.5 pl-4 text-sm shadow-elevada">
+            <IconeArea tamanho={18} className="shrink-0 text-rosa-escuro" />
+            <span role="status">
+              Arraste sobre a página para marcar o texto. <span className="text-cacau">Esc cancela.</span>
+            </span>
+            <Botao variante="fantasma" tamanho="sm" onClick={() => setDesenhando(false)}>
+              Cancelar
+            </Botao>
+          </div>
+        )}
+
+        <QuadroPagina
+          pagina={pagina}
+          numero={numero}
+          total={total}
+          blocos={blocos}
+          selecionado={selecionado}
+          desenhando={desenhando}
+          areaPendente={areaPendente}
+          aoSelecionar={selecionarPelaCaixa}
+          aoDesenhar={aoDesenhar}
+        />
+
+        {/* No fim de uma tira comprida, já dá para seguir para a próxima página */}
+        <nav aria-label="Trocar de página" className="mx-auto mt-6 flex max-w-md items-center justify-center gap-2.5">
+          <Botao variante="secundario" tamanho="sm" disabled={numero <= 1} onClick={() => irPara(numero - 1)}>
+            <IconeAnterior tamanho={17} />
+            Anterior
+          </Botao>
+          <span className="px-2 text-sm text-cacau tabular-nums">
+            Página {numero} de {total}
+          </span>
+          <Botao variante="secundario" tamanho="sm" disabled={numero >= total} onClick={() => irPara(numero + 1)}>
+            Próxima
+            <IconeProximo tamanho={17} />
+          </Botao>
+        </nav>
+      </section>
+
+      {/* Painel dos textos: fixo ao lado no computador; embaixo da página em telas estreitas */}
+      <aside
+        aria-label="Textos da página"
+        className="border-t border-borda bg-creme lg:sticky lg:top-barra lg:h-[calc(100dvh-var(--spacing-barra))] lg:self-start lg:overflow-y-auto lg:border-t-0 lg:border-l"
+      >
+        <div className="px-4 pt-5 pb-8 sm:px-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="font-titulo text-[1.65rem] leading-tight font-semibold italic">
+              <span className="marca-texto">Textos da página</span>
+            </h2>
+            {pagina.ocr_feito && (
+              <p className="shrink-0 text-sm text-cacau">{plural(blocos.length, "texto", "textos")}</p>
+            )}
+          </div>
+
+          {!pagina.ocr_feito ? (
+            leitura ? (
+              <LendoAgora leitura={leitura} />
+            ) : (
+              <PaginaNaoLida podeLer={podeLer} aoLerTexto={aoLerTexto} />
+            )
+          ) : (
+            <>
+              {leitura && (
+                <div className="mt-4">
+                  <LendoAgora leitura={leitura} compacto />
+                </div>
+              )}
+
+              <Botao
+                variante={desenhando ? "fantasma" : "secundario"}
+                tamanho="sm"
+                className="mt-4 w-full"
+                disabled={!podeAdicionar}
+                aria-pressed={desenhando}
+                onClick={alternarDesenho}
+              >
+                {desenhando ? <IconeFechar tamanho={17} /> : <IconeArea tamanho={17} />}
+                {desenhando ? "Cancelar" : "Adicionar texto"}
+              </Botao>
+              {!desenhando && !areaPendente && (
+                <p className="mt-1.5 text-center text-[0.75rem] text-cacau">
+                  Para um texto que ficou de fora: marque a área na página.
+                </p>
+              )}
+
+              {areaPendente && (
+                <p role="status" className="mt-3 flex items-center justify-center gap-2 text-sm text-cacau">
+                  <span className="size-1.5 rounded-full bg-rosa-escuro/70 motion-safe:animate-brilho" aria-hidden="true" />
+                  Lendo a área que você marcou…
+                </p>
+              )}
+              {dica && (
+                <p role="status" className="mt-3 rounded-2xl bg-baunilha px-4 py-2.5 text-sm text-espresso">
+                  <span aria-hidden="true">⋆ </span>
+                  {dica}
+                </p>
+              )}
+              {erro && <AvisoErro>{erro}</AvisoErro>}
+
+              {blocos.length === 0 ? (
+                <div className="mt-6 rounded-cartao border border-dashed border-peonia bg-white/70 px-5 py-6 text-center">
+                  <p className="font-medium text-espresso">
+                    Nenhum texto nesta página <span aria-hidden="true">( ˶ᵔ ᵕ ᵔ˶ )</span>
+                  </p>
+                  <p className="mt-1 text-sm text-cacau">Se algum texto ficou de fora, use “Adicionar texto”.</p>
+                </div>
+              ) : (
+                <ol className="mt-5 grid gap-3">
+                  {blocos.map((bloco) => (
+                    <ItemBloco
+                      key={bloco.id}
+                      bloco={bloco}
+                      capituloId={capitulo.id}
+                      idioma={idioma}
+                      selecionado={bloco.id === selecionado}
+                      pedirDigitacao={bloco.id === digitarEm}
+                      aoSelecionar={(sempreRolar) => selecionarPeloPainel(bloco, sempreRolar)}
+                      aoApagado={() => setSelecionado((s) => (s === bloco.id ? null : s))}
+                    />
+                  ))}
+                </ol>
+              )}
+
+              {blocos.length > 0 && (
+                <p className="mt-5 text-[0.75rem] leading-relaxed text-cacau">
+                  <span aria-hidden="true" className="text-rosa-escuro">
+                    ♡{" "}
+                  </span>
+                  Clique numa caixa da página para achar o texto aqui. As correções são salvas quando você sai do campo.
+                  As setas ← → trocam de página.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+// ---------- A página com as caixas ----------
+
+const porcento = (valor: number, totalPx: number) => `${(valor / totalPx) * 100}%`;
+
+function posicao(area: AreaNova, pagina: Pagina) {
+  return {
+    left: porcento(area.x, pagina.largura),
+    top: porcento(area.y, pagina.altura),
+    width: porcento(area.largura, pagina.largura),
+    height: porcento(area.altura, pagina.altura),
+  };
+}
+
+function QuadroPagina({
+  pagina,
+  numero,
+  total,
+  blocos,
+  selecionado,
+  desenhando,
+  areaPendente,
+  aoSelecionar,
+  aoDesenhar,
+}: {
+  pagina: Pagina;
+  numero: number;
+  total: number;
+  blocos: Bloco[];
+  selecionado: number | null;
+  desenhando: boolean;
+  areaPendente: AreaNova | null;
+  aoSelecionar: (bloco: Bloco) => void;
+  aoDesenhar: (area: AreaNova | "pequena") => void;
+}) {
+  return (
+    // Nunca estica a página além do tamanho original (esticar deixa a arte borrada).
+    <div className="relative mx-auto w-full select-none" style={{ maxWidth: pagina.largura }}>
+      <img
+        src={pagina.imagem_url}
+        width={pagina.largura}
+        height={pagina.altura}
+        alt={`Página ${pagina.ordem} de ${total}`}
+        draggable={false}
+        className="block h-auto w-full"
+      />
+
+      {blocos.map((bloco) => (
+        <CaixaBloco
+          key={bloco.id}
+          bloco={bloco}
+          pagina={pagina}
+          selecionado={bloco.id === selecionado}
+          inativo={desenhando}
+          aoClicar={() => aoSelecionar(bloco)}
+        />
+      ))}
+
+      {areaPendente && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute rounded-[3px] border-2 border-dashed border-rosa-escuro bg-peonia/30 shadow-caixa motion-safe:animate-brilho"
+          style={posicao(areaPendente, pagina)}
+        />
+      )}
+
+      {desenhando && <CamadaDesenho key={numero} pagina={pagina} aoConcluir={aoDesenhar} />}
+    </div>
+  );
+}
+
+function CaixaBloco({
+  bloco,
+  pagina,
+  selecionado,
+  inativo,
+  aoClicar,
+}: {
+  bloco: Bloco;
+  pagina: Pagina;
+  selecionado: boolean;
+  inativo: boolean;
+  aoClicar: () => void;
+}) {
+  const resumo = bloco.texto_original.trim();
+  return (
+    <button
+      type="button"
+      id={`caixa-${bloco.id}`}
+      onClick={aoClicar}
+      tabIndex={inativo ? -1 : undefined}
+      aria-pressed={selecionado}
+      aria-label={`Texto ${bloco.ordem}: ${resumo ? resumo.slice(0, 80) : "sem texto"}`}
+      title={resumo || "Sem texto"}
+      className={
+        "absolute rounded-[3px] border-rosa-escuro shadow-caixa transition-[background-color,border-width] duration-150 " +
+        "scroll-my-24 focus-visible:outline-offset-1 " +
+        (inativo ? "pointer-events-none " : "cursor-pointer ") +
+        (selecionado ? "z-10 border-[3px] bg-peonia/40" : "border-2 bg-rosa-escuro/[0.07] hover:bg-peonia/30")
+      }
+      style={posicao(bloco, pagina)}
+    >
+      <span
+        aria-hidden="true"
+        className={
+          // Selinho acima do canto da caixa, para não cobrir as letras.
+          "absolute bottom-full -left-[3px] mb-[3px] flex min-w-[1.375rem] items-center justify-center rounded-full border-2 border-white px-1 " +
+          "text-[0.7rem] leading-[1.1rem] font-bold text-white " +
+          (selecionado ? "bg-rosa-escuro-forte" : "bg-rosa-escuro")
+        }
+      >
+        {bloco.ordem}
+      </span>
+    </button>
+  );
+}
+
+/** Camada para arrastar um retângulo sobre a página (o texto que o leitor não pegou). */
+function CamadaDesenho({ pagina, aoConcluir }: { pagina: Pagina; aoConcluir: (area: AreaNova | "pequena") => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [inicio, setInicio] = useState<{ x: number; y: number } | null>(null);
+  const [fim, setFim] = useState<{ x: number; y: number } | null>(null);
+
+  // Posição do ponteiro em frações (0 a 1) da página mostrada.
+  function fracao(evento: EventoPonteiro<HTMLDivElement>) {
+    const r = ref.current!.getBoundingClientRect();
+    const limitar = (v: number) => Math.min(1, Math.max(0, v));
+    return { x: limitar((evento.clientX - r.left) / r.width), y: limitar((evento.clientY - r.top) / r.height) };
+  }
+
+  function emPixels(a: { x: number; y: number }, b: { x: number; y: number }): AreaNova {
+    // Converte para pixels da imagem original, sempre dentro da página.
+    const x = Math.max(0, Math.floor(Math.min(a.x, b.x) * pagina.largura));
+    const y = Math.max(0, Math.floor(Math.min(a.y, b.y) * pagina.altura));
+    const x2 = Math.min(pagina.largura, Math.ceil(Math.max(a.x, b.x) * pagina.largura));
+    const y2 = Math.min(pagina.altura, Math.ceil(Math.max(a.y, b.y) * pagina.altura));
+    return { x, y, largura: x2 - x, altura: y2 - y };
+  }
+
+  const retangulo =
+    inicio && fim
+      ? {
+          left: `${Math.min(inicio.x, fim.x) * 100}%`,
+          top: `${Math.min(inicio.y, fim.y) * 100}%`,
+          width: `${Math.abs(fim.x - inicio.x) * 100}%`,
+          height: `${Math.abs(fim.y - inicio.y) * 100}%`,
+        }
+      : null;
+
+  return (
+    <div
+      ref={ref}
+      aria-hidden="true"
+      className="absolute inset-0 z-20 cursor-crosshair touch-none bg-espresso/[0.06]"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const p = fracao(e);
+        setInicio(p);
+        setFim(p);
+      }}
+      onPointerMove={(e) => {
+        if (inicio) setFim(fracao(e));
+      }}
+      onPointerUp={(e) => {
+        if (!inicio) return;
+        const area = emPixels(inicio, fracao(e));
+        setInicio(null);
+        setFim(null);
+        aoConcluir(area.largura > 4 && area.altura > 4 ? area : "pequena");
+      }}
+      onPointerCancel={() => {
+        setInicio(null);
+        setFim(null);
+      }}
+    >
+      {retangulo && (
+        <div
+          className="absolute rounded-[3px] border-2 border-dashed border-rosa-escuro bg-peonia/30 shadow-caixa"
+          style={retangulo}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---------- Painel: estados da página ----------
+
+function PaginaNaoLida({ podeLer, aoLerTexto }: { podeLer: boolean; aoLerTexto: () => void }) {
+  return (
+    <div className="mt-6 flex flex-col items-center rounded-cartao border border-borda bg-white/80 px-6 py-8 text-center shadow-suave">
+      <Mascote humor="dormindo" tamanho={92} />
+      <p className="mt-3 font-titulo text-[1.5rem] leading-tight font-semibold italic">
+        O texto desta página ainda não foi lido
+      </p>
+      <p className="mt-1.5 text-sm leading-relaxed text-cacau">
+        Peça para eu ler o capítulo. Depois, os textos aparecem aqui para você conferir.
+      </p>
+      <Botao variante="primario" className="mt-5" disabled={!podeLer} onClick={aoLerTexto}>
+        <IconeBalao tamanho={18} />
+        Ler texto
+      </Botao>
+    </div>
+  );
+}
+
+function LendoAgora({ leitura, compacto = false }: { leitura: Leitura; compacto?: boolean }) {
+  const tarefa = leitura.tarefa;
+  const etapa = tarefa?.etapa || "Começando a ler…";
+  const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
+  if (compacto) {
+    return (
+      <div className="rounded-2xl border border-borda bg-rosa-bebe/60 px-4 py-3">
+        <p role="status" className="text-sm text-espresso">
+          {etapa}
+        </p>
+        <div className="mt-2">
+          <BarraProgresso fracao={fracao} rotulo={etapa} />
+        </div>
+        <p className="mt-1.5 text-[0.75rem] text-cacau">Os textos desta página vão ser trocados quando ela for lida.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-6 flex flex-col items-center rounded-cartao border border-borda bg-white/80 px-6 py-8 text-center shadow-suave">
+      <Mascote humor="pensando" tamanho={84} pulando />
+      <p role="status" aria-live="polite" className="mt-3 font-medium text-espresso">
+        {etapa}
+      </p>
+      <div className="mt-3 w-full">
+        <BarraProgresso fracao={fracao} rotulo={etapa} />
+      </div>
+      <p className="mt-3 text-[0.8rem] leading-relaxed text-cacau">
+        {/preparando/i.test(etapa)
+          ? "Na primeira vez com cada idioma, eu baixo os arquivos que me ensinam a ler. Pode demorar alguns minutos, é normal ♡"
+          : "Os textos aparecem aqui sozinhos quando esta página ficar pronta."}
+      </p>
+    </div>
+  );
+}
+
+// ---------- Painel: cada texto ----------
+
+function ItemBloco({
+  bloco,
+  capituloId,
+  idioma,
+  selecionado,
+  pedirDigitacao,
+  aoSelecionar,
+  aoApagado,
+}: {
+  bloco: Bloco;
+  capituloId: number;
+  idioma: Idioma | null;
+  selecionado: boolean;
+  pedirDigitacao: boolean;
+  aoSelecionar: (sempreRolar: boolean) => void;
+  aoApagado: () => void;
+}) {
+  const corrigir = useCorrigirBloco(capituloId);
+  const apagar = useApagarBloco(capituloId);
+  const [rascunho, setRascunho] = useState(bloco.texto_original);
+  const [focado, setFocado] = useState(false);
+  const [confirmando, setConfirmando] = useState(false);
+  const [salvo, setSalvo] = useState(false);
+  const campo = useRef<HTMLTextAreaElement>(null);
+  const botaoApagar = useRef<HTMLButtonElement>(null);
+  const idCampo = useId();
+  const idAviso = useId();
+
+  // Se o texto mudar no servidor (e não estiver sendo editado), mostra o novo.
+  useEffect(() => {
+    if (!focado) setRascunho(bloco.texto_original);
+  }, [bloco.texto_original, focado]);
+
+  // Área nova que o leitor não conseguiu ler: já deixa o campo pronto para digitar.
+  useEffect(() => {
+    if (pedirDigitacao) campo.current?.focus();
+  }, [pedirDigitacao]);
+
+  useEffect(() => {
+    if (!salvo) return;
+    const relogio = setTimeout(() => setSalvo(false), 2500);
+    return () => clearTimeout(relogio);
+  }, [salvo]);
+
+  function salvar() {
+    setFocado(false);
+    if (rascunho.trim() === bloco.texto_original.trim()) return;
+    corrigir.mutate({ bloco, correcao: { texto_original: rascunho } }, { onSuccess: () => setSalvo(true) });
+  }
+
+  const duvida = !bloco.editado && bloco.confianca < 0.8;
+  const vazio = !rascunho.trim();
+  const etiqueta = "rounded-full px-2 py-0.5 text-[0.7rem] font-medium text-espresso";
+
+  return (
+    <li
+      id={`item-${bloco.id}`}
+      className={
+        "scroll-my-4 rounded-2xl border bg-white p-3 transition-[border-color,box-shadow] duration-150 " +
+        (selecionado ? "border-rosa-escuro shadow-suave ring-3 ring-rosa-bebe" : "border-borda hover:border-peonia")
+      }
+    >
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => aoSelecionar(true)}
+          aria-label={`Mostrar o texto ${bloco.ordem} na página`}
+          title="Mostrar na página"
+          className={
+            "flex h-7 min-w-7 items-center justify-center rounded-full border-2 border-white px-1.5 text-xs font-bold text-white " +
+            "shadow-suave transition-colors hover:bg-rosa-escuro-forte " +
+            (selecionado ? "bg-rosa-escuro-forte" : "bg-rosa-escuro")
+          }
+        >
+          {bloco.ordem}
+        </button>
+        {duvida && (
+          <span className={`${etiqueta} bg-estrela/70`} title="O leitor ficou em dúvida neste texto. Confira se está certo.">
+            confira
+          </span>
+        )}
+        {bloco.editado && <span className={`${etiqueta} bg-menta`}>✓ corrigido</span>}
+        <span className="flex-1" />
+        <span aria-live="polite" className="text-xs text-rosa-escuro">
+          {corrigir.isPending ? <span className="text-cacau">Salvando…</span> : salvo ? "salvo ♡" : ""}
+        </span>
+        <BotaoIcone
+          ref={botaoApagar}
+          aria-label={`Apagar o texto ${bloco.ordem}`}
+          title="Apagar texto"
+          className="size-8"
+          onClick={() => setConfirmando(true)}
+          disabled={confirmando}
+        >
+          <IconeLixeira tamanho={16} />
+        </BotaoIcone>
+      </div>
+
+      <label htmlFor={idCampo} className="sr-only">
+        Texto {bloco.ordem}
+      </label>
+      <textarea
+        ref={campo}
+        id={idCampo}
+        lang={idioma ?? undefined}
+        value={rascunho}
+        rows={2}
+        spellCheck={false}
+        placeholder="Digite o texto deste balão"
+        aria-describedby={pedirDigitacao && vazio ? idAviso : undefined}
+        onChange={(e) => setRascunho(e.target.value)}
+        onFocus={() => {
+          setFocado(true);
+          aoSelecionar(false);
+        }}
+        onBlur={salvar}
+        className={`${classesEntrada} mt-2 min-h-[3.25rem] resize-y [field-sizing:content] px-3 py-2 text-[0.95rem] leading-relaxed`}
+      />
+
+      {pedirDigitacao && vazio && (
+        <p id={idAviso} className="mt-1.5 text-[0.8rem] text-rosa-escuro">
+          <span aria-hidden="true">⋆ </span>Não consegui ler; digite o texto.
+        </p>
+      )}
+      {corrigir.isError && (
+        <p role="alert" className="mt-1.5 text-[0.8rem] text-rosa-escuro">
+          Não salvou: {mensagemDeErro(corrigir.error)}
+        </p>
+      )}
+
+      {confirmando && (
+        <ConfirmarApagar
+          ocupado={apagar.isPending}
+          erro={apagar.isError ? mensagemDeErro(apagar.error) : null}
+          aoCancelar={() => {
+            setConfirmando(false);
+            apagar.reset();
+            botaoApagar.current?.focus();
+          }}
+          aoConfirmar={() => apagar.mutate(bloco, { onSuccess: aoApagado })}
+        />
+      )}
+    </li>
+  );
+}
+
+function ConfirmarApagar({
+  ocupado,
+  erro,
+  aoCancelar,
+  aoConfirmar,
+}: {
+  ocupado: boolean;
+  erro: string | null;
+  aoCancelar: () => void;
+  aoConfirmar: () => void;
+}): ReactNode {
+  return (
+    <div
+      role="group"
+      aria-label="Confirmar apagar"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          aoCancelar();
+        }
+      }}
+      className="mt-2 animate-aparecer rounded-2xl border border-rosa-escuro/25 bg-pessego/60 px-3 py-2.5"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="flex-1 text-sm text-espresso">Apagar este texto?</p>
+        <Botao variante="secundario" tamanho="sm" onClick={aoCancelar} disabled={ocupado} autoFocus>
+          Cancelar
+        </Botao>
+        <Botao variante="perigo" tamanho="sm" onClick={aoConfirmar} disabled={ocupado}>
+          {ocupado ? "Apagando…" : "Apagar"}
+        </Botao>
+      </div>
+      {erro && <p className="mt-1.5 text-[0.8rem] text-rosa-escuro">{erro}</p>}
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 
 export type VarianteBotao = "primario" | "secundario" | "fantasma" | "perigo";
 export type TamanhoBotao = "md" | "sm";
@@ -43,7 +43,7 @@ export function BotaoIcone({
   className = "",
   type = "button",
   ...resto
-}: ButtonHTMLAttributes<HTMLButtonElement> & { "aria-label": string }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { "aria-label": string; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button
       type={type}

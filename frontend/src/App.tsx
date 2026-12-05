@@ -6,6 +6,7 @@ import { Layout } from "./components/Layout";
 import { Biblioteca } from "./pages/Biblioteca";
 import { Leitor } from "./pages/Leitor";
 import { Obra } from "./pages/Obra";
+import { RevisarTextos } from "./pages/RevisarTextos";
 
 export default function App() {
   const { pathname } = useLocation();
@@ -19,6 +20,7 @@ export default function App() {
       <Route path="/" element={<Biblioteca />} />
       <Route path="/obras/:id" element={<Obra />} />
       <Route path="/capitulos/:id" element={<Leitor />} />
+      <Route path="/capitulos/:id/textos" element={<RevisarTextos />} />
       <Route path="*" element={<PaginaNaoEncontrada />} />
     </Routes>
   );
