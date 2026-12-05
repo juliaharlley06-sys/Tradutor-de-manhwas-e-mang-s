@@ -123,6 +123,7 @@ Frontend (dentro de `frontend/`):
 ## Regras e convenções
 
 - Idioma das respostas, da interface e da documentação: português do Brasil.
+- Tarefas visuais e de interface (telas, cores, layout, componentes) vão para o agente `designer` (`.claude/agents/designer.md`), que segue as referências pessoais em `design/referencias/`.
 - Nunca alterar a arte original além das áreas de texto; toda edição deve ser não destrutiva (manter as imagens originais intactas).
 - Preservar sempre a ordem das páginas em todas as etapas.
 <!-- Estilo de código, nomes, padrões de commit, o que evitar. -->
