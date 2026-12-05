@@ -1,4 +1,4 @@
-"""Rota do botão único "Processar capítulo" (ler o texto → traduzir → limpar)."""
+"""Rota do botão único "Processar capítulo" (ler o texto → traduzir → limpar → colocar a tradução)."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -19,8 +19,8 @@ router = APIRouter(prefix="/api")
     status_code=status.HTTP_202_ACCEPTED,
 )
 def processar(capitulo_id: int, dados: schemas.Processar, db: Session = Depends(get_db)):
-    """Lê o texto, traduz e limpa o capítulo, numa tarefa só. Acompanhe por GET /api/tarefas/{id}
-    (campos passo, total_passos e nome_passo). Cada etapa pula o que já está feito.
+    """Lê o texto, traduz, limpa e coloca a tradução nas páginas, numa tarefa só. Acompanhe por
+    GET /api/tarefas/{id} (campos passo, total_passos e nome_passo). Cada etapa pula o que já está feito.
 
     `idioma` vazio usa o da obra (se vier, passa a ser o da obra). `motor` vazio usa o tradutor
     escolhido nas Configurações.

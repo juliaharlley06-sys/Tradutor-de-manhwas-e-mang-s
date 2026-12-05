@@ -38,10 +38,17 @@ def novo_bloco(pagina_id: int, ordem: int, detectado: BlocoDetectado, editado: b
     )
 
 
+def marcar_insercao_desatualizada(pagina: Pagina) -> None:
+    """A tradução (ou o fundo) da página mudou: se ela já estava pronta, vale colocar de novo."""
+    if pagina.insercao_feita_em is not None:
+        pagina.insercao_desatualizada = True
+
+
 def marcar_limpeza_desatualizada(pagina: Pagina) -> None:
-    """Os textos da página mudaram: se ela já foi limpa, vale limpar de novo."""
+    """Os textos da página mudaram: se ela já foi limpa (ou ficou pronta), vale refazer."""
     if pagina.limpeza_feita_em is not None:
         pagina.limpeza_desatualizada = True
+    marcar_insercao_desatualizada(pagina)
 
 
 def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:

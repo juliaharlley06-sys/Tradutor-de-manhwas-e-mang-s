@@ -26,6 +26,8 @@ export interface CapituloResumo {
   blocos_traduzidos: number;
   /** Páginas com a limpeza feita e em dia (as "desatualizadas" não contam). */
   paginas_limpas: number;
+  /** Páginas com a tradução colocada nos balões e em dia (as "desatualizadas" não contam). */
+  paginas_prontas: number;
   capa_url: string | null;
   criado_em: string;
 }
@@ -61,12 +63,20 @@ export interface Bloco {
   apagar: boolean | null;
   /** O app acha que é um pedaço do desenho lido por engano (ex.: "公", "000"): o automático não apaga. */
   parece_desenho: boolean;
+  /** Endereço de site ou crédito de grupo (ex.: "VISIT OUR WEBSITE"): o automático deixa no desenho. */
+  marca_dagua: boolean;
   /** Decisão final: este texto vai ser apagado na limpeza? */
   sera_apagado: boolean;
 }
 
 /** Limpeza de uma página: não feita, feita, ou feita mas os textos mudaram depois ("desatualizada"). */
 export type EstadoLimpeza = "nao_feita" | "feita" | "desatualizada";
+
+/**
+ * Tradução colocada nos balões: não feita, feita, ou feita mas depois mudou a tradução,
+ * os textos ou a limpeza da página ("desatualizada": vale colocar de novo).
+ */
+export type EstadoInsercao = "nao_feita" | "feita" | "desatualizada";
 
 export interface Pagina {
   id: number;
@@ -79,6 +89,9 @@ export interface Pagina {
   /** Imagem sem o texto original (já com "?versao=limpa&v=…"); null enquanto não foi limpa. */
   imagem_limpa_url: string | null;
   limpeza: EstadoLimpeza;
+  /** Imagem com a tradução nos balões (já com "?versao=traduzida&v=…"); null enquanto não foi feita. */
+  imagem_traduzida_url: string | null;
+  insercao: EstadoInsercao;
   blocos: Bloco[];
 }
 
@@ -129,7 +142,7 @@ export interface CorrecaoBloco {
 /** Escolha de apagar ou manter um texto na limpeza. */
 export type EscolhaApagar = "sim" | "nao" | "auto";
 
-/** Pedido do "Processar capítulo" (ler → traduzir → limpar, numa tarefa só). */
+/** Pedido do "Processar capítulo" (ler → traduzir → limpar → colocar a tradução, numa tarefa só). */
 export interface PedidoProcessar {
   /** Só quando a obra ainda não tem idioma (ele passa a ser o da obra). */
   idioma?: Idioma;
@@ -141,6 +154,12 @@ export interface PedidoProcessar {
 export interface PedidoLimpar {
   /** true = limpa de novo todas as páginas lidas; sem ele, só as que faltam ou mudaram. */
   refazer?: boolean;
+}
+
+/** Pedido para colocar a tradução nos balões (POST /api/capitulos/{id}/colocar-traducao). */
+export interface PedidoColocarTraducao {
+  /** true = escreve de novo em todas as páginas; false = só nas que faltam ou mudaram. */
+  refazer: boolean;
 }
 
 /** Situação do modelo de limpeza (GET /api/limpeza/modelo). */

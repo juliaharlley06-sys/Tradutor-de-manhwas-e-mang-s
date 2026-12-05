@@ -1,4 +1,4 @@
-// "Processar capítulo" em andamento (ler o texto → traduzir → limpar, numa tarefa só),
+// "Processar capítulo" em andamento (ler o texto → traduzir → limpar → colocar a tradução, numa tarefa só),
 // guardado fora das telas igual às leituras, traduções e limpezas: continua sendo acompanhado
 // com o diálogo fechado, e as listas se atualizam a cada passo e a cada página pronta.
 import { useSyncExternalStore } from "react";
@@ -7,8 +7,8 @@ import { acompanharTarefa, ErroApi, mensagemDeErro, processarCapitulo } from "./
 import { chaves } from "./consultas";
 import type { Idioma, Motor, PedidoProcessar, Tarefa } from "./tipos";
 
-/** Os três passos, na ordem em que o servidor faz. */
-export const PASSOS_PROCESSAR = ["Ler o texto", "Traduzir", "Limpar as páginas"] as const;
+/** Os quatro passos, na ordem em que o servidor faz. (Exportar fica num botão separado.) */
+export const PASSOS_PROCESSAR = ["Ler o texto", "Traduzir", "Limpar as páginas", "Colocar a tradução"] as const;
 
 export interface Processamento {
   capituloId: number;
@@ -65,7 +65,7 @@ export function erroDoProcessamento(processamento: Processamento): string | null
   return null;
 }
 
-/** Passo atual (1, 2 ou 3), ou null antes de começar. */
+/** Passo atual (de 1 a 4), ou null antes de começar. */
 export function passoAtual(processamento: Processamento | null | undefined): number | null {
   return processamento?.tarefa?.passo ?? null;
 }

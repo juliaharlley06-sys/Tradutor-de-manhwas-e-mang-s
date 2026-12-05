@@ -40,6 +40,7 @@ class CapituloResumo(BaseModel):
     total_blocos: int  # quantidade de textos encontrados no capítulo
     blocos_traduzidos: int  # quantos desses textos já têm tradução
     paginas_limpas: int  # páginas com a limpeza feita (e em dia)
+    paginas_prontas: int  # páginas com a tradução colocada (e em dia)
     capa_url: str | None
     criado_em: datetime
 
@@ -64,6 +65,7 @@ class BlocoOut(BaseModel):
     traducao_editada: bool  # corrigida à mão (a IA não sobrescreve)
     apagar: bool | None  # escolha da usuária; None = automático
     parece_desenho: bool  # o app acha que é um pedaço do desenho lido por engano
+    marca_dagua: bool  # endereço de site / créditos: no automático, fica no desenho
     sera_apagado: bool  # decisão final usada na limpeza
 
 
@@ -97,6 +99,9 @@ class PaginaOut(BaseModel):
     # Imagem sem o texto original (None = limpeza ainda não feita).
     imagem_limpa_url: str | None
     limpeza: Literal["nao_feita", "feita", "desatualizada"]
+    # Imagem final, com a tradução nos balões (None = ainda não feita).
+    imagem_traduzida_url: str | None
+    insercao: Literal["nao_feita", "feita", "desatualizada"]
     blocos: list[BlocoOut]
 
 
@@ -195,6 +200,11 @@ class ResultadoTeste(BaseModel):
 
 class Limpar(BaseModel):
     # True = limpa de novo páginas já limpas; False = só as que faltam ou ficaram desatualizadas.
+    refazer: bool = False
+
+
+class ColocarTraducao(BaseModel):
+    # True = escreve de novo em páginas já prontas; False = só as que faltam ou ficaram desatualizadas.
     refazer: bool = False
 
 

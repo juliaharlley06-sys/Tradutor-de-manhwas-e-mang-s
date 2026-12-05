@@ -203,6 +203,14 @@ export const IconeBorracha = (p: PropsIcone) => (
   </Icone>
 );
 
+/** Balão de fala com a letra "A": "Colocar a tradução" (escrever o texto traduzido nos balões). */
+export const IconeEscrever = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+    <path d="m9 13.5 3-6.5 3 6.5M10.1 11.2h3.8" />
+  </Icone>
+);
+
 /** "Processar": um caminho de etapas (pontinhos ligados) com uma estrelinha no fim. */
 export const IconeProcessar = (p: PropsIcone) => (
   <Icone {...p}>

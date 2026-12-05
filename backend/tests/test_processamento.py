@@ -1,4 +1,4 @@
-"""Testes do botão único "Processar capítulo" (ler → traduzir → limpar)."""
+"""Testes do botão único "Processar capítulo" (ler → traduzir → limpar → colocar a tradução)."""
 
 import io
 import threading
@@ -108,18 +108,25 @@ def test_processar_faz_tudo_numa_tarefa_so(falsos):
                 break
             time.sleep(0.005)
         assert tarefa["estado"] == "concluida", tarefa
-        assert tarefa["total_passos"] == 3
+        assert tarefa["total_passos"] == 4
         assert tarefa["etapa"] == "Pronto! O capítulo foi processado."
         assert tarefa["resultados"] == [
             "Encontrei 2 textos em 2 páginas.",
             "Traduzi 2 textos com o tradutor gratuito do computador. Custo: grátis. "
             "Revise com carinho: ele traduz cada balão sozinho.",
             "Apaguei 2 textos em 2 páginas. O original continua guardado.",
+            "Coloquei a tradução de 2 textos em 2 páginas.",
         ]
-        assert passos_vistos <= {(1, "Ler o texto"), (2, "Traduzir"), (3, "Limpar as páginas")}
+        assert passos_vistos <= {
+            (1, "Ler o texto"), (2, "Traduzir"), (3, "Limpar as páginas"), (4, "Colocar a tradução")
+        }
 
         detalhe = client.get(f"/api/capitulos/{cap['id']}").json()
         assert (detalhe["paginas_lidas"], detalhe["blocos_traduzidos"], detalhe["paginas_limpas"]) == (2, 2, 2)
+        assert detalhe["paginas_prontas"] == 2
+        pagina = detalhe["paginas"][0]
+        assert pagina["insercao"] == "feita" and "versao=traduzida" in pagina["imagem_traduzida_url"]
+        assert client.get(pagina["imagem_traduzida_url"]).headers["content-type"] == "image/png"
         assert all(b["traducao"] == "OLÁ!" for p in detalhe["paginas"] for b in p["blocos"])
         assert client.get(f"/api/obras/{obra['id']}").json()["idioma_original"] == "en"
 
@@ -127,6 +134,7 @@ def test_processar_faz_tudo_numa_tarefa_so(falsos):
         tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])
         assert tarefa["estado"] == "concluida"
         assert "já foi lido" in tarefa["resultados"][0] and "já estão" in tarefa["resultados"][2]
+        assert "já está em todas" in tarefa["resultados"][3]
         assert falsos.paginas_lidas == 2
 
 
@@ -167,3 +175,48 @@ def test_erro_no_meio_para_e_continua_depois(falsos, monkeypatch):
         tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])
         assert tarefa["estado"] == "concluida"
         assert falsos.paginas_lidas == 2  # não leu de novo
+
+
+def test_colocar_traducao_sozinha_e_quando_fica_desatualizada(falsos):
+    with TestClient(app) as client:
+        _obra, cap = _capitulo(client, "en")
+
+        def rodar(rota, corpo=None):
+            return _esperar(client, client.post(rota, json=corpo if corpo is not None else {}).json()["tarefa_id"])
+
+        colocar = f"/api/capitulos/{cap['id']}/colocar-traducao"
+        assert "Leia o texto" in rodar(colocar)["erro"]
+        rodar(f"/api/capitulos/{cap['id']}/ler-texto")
+        assert "Traduza o capítulo" in rodar(colocar)["erro"]
+        rodar(f"/api/capitulos/{cap['id']}/traduzir", {"motor": "local"})
+        assert "Limpe as páginas" in rodar(colocar)["erro"]
+        rodar(f"/api/capitulos/{cap['id']}/limpar")
+        tarefa = rodar(colocar)
+        assert tarefa["etapa"] == "Pronto! Coloquei a tradução de 2 textos em 2 páginas.", tarefa
+
+        detalhe = client.get(f"/api/capitulos/{cap['id']}").json()
+        assert detalhe["paginas_prontas"] == 2
+        pagina = detalhe["paginas"][0]
+        bloco = pagina["blocos"][0]
+        assert not bloco["marca_dagua"]
+
+        # Corrigir a tradução deixa a página desatualizada; a outra continua pronta.
+        client.patch(f"/api/blocos/{bloco['id']}", json={"traducao": "OI, TUDO BEM?"})
+        detalhe = client.get(f"/api/capitulos/{cap['id']}").json()
+        assert [p["insercao"] for p in detalhe["paginas"]] == ["desatualizada", "feita"]
+        assert detalhe["paginas_prontas"] == 1
+
+        # Refazer só aquela página.
+        tarefa = rodar(f"/api/paginas/{pagina['id']}/colocar-traducao")
+        assert tarefa["etapa"] == "Pronto! Coloquei a tradução de 1 texto em 1 página."
+        assert client.get(f"/api/capitulos/{cap['id']}").json()["paginas_prontas"] == 2
+
+        # Limpar de novo também desatualiza (o fundo mudou).
+        rodar(f"/api/paginas/{pagina['id']}/limpar")
+        assert client.get(f"/api/capitulos/{cap['id']}").json()["paginas"][0]["insercao"] == "desatualizada"
+
+        # Marcar "manter no desenho": o texto sai da página pronta (e ela fica desatualizada).
+        rodar(colocar)
+        client.patch(f"/api/blocos/{bloco['id']}", json={"apagar": "nao"})
+        assert client.get(f"/api/capitulos/{cap['id']}").json()["paginas"][0]["insercao"] == "desatualizada"
+        assert client.get(f"/api/paginas/{pagina['id']}/imagem?versao=traduzida").status_code == 200

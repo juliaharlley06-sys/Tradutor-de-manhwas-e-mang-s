@@ -1,7 +1,17 @@
 import { useEffect, useId, useRef, useState, type PointerEvent as EventoPonteiro, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi, mensagemDeErro } from "../api/cliente";
 import { useAdicionarBloco, useApagarBloco, useCapitulo, useCorrigirBloco, useObra } from "../api/consultas";
+import {
+  erroDaInsercao,
+  esquecerInsercao,
+  iniciarInsercao,
+  insercaoEmAndamento,
+  insercaoTerminou,
+  useInsercao,
+  type Insercao,
+} from "../api/insercoes";
 import { leituraEmAndamento, useLeitura, type Leitura } from "../api/leituras";
 import { limpezaEmAndamento, useLimpeza, type Limpeza } from "../api/limpezas";
 import { processamentoEmAndamento, useProcessamento } from "../api/processamentos";
@@ -17,17 +27,20 @@ import {
   IconeArea,
   IconeBalao,
   IconeBorracha,
+  IconeEscrever,
   IconeFechar,
   IconeLivro,
   IconeLixeira,
   IconeProcessar,
   IconeProximo,
+  IconeRecomecar,
   IconeTraduzir,
   IconeVoltar,
 } from "../components/Icones";
 import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { EXPLICACAO_LIMPEZA, LimparCapitulo, type PedidoLimpeza } from "../components/LimparCapitulo";
+import { ColocarTraducao, EXPLICACAO_COLOCAR, type PedidoColocar } from "../components/ColocarTraducao";
 import {
   capituloPronto,
   estadoDoCapitulo,
@@ -35,7 +48,7 @@ import {
   ProcessarCapitulo,
   type PedidoProcessamento,
 } from "../components/ProcessarCapitulo";
-import { TrocaVersao, type Versao } from "../components/TrocaVersao";
+import { TrocaVersao, VERSOES, type Versao } from "../components/TrocaVersao";
 import { Mascote } from "../components/Mascote";
 import { formatarNumero, plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
@@ -59,9 +72,13 @@ export function RevisarTextos() {
   const limpeza = useLimpeza(id);
   const limpando = limpezaEmAndamento(limpeza);
   const [pedidoLimpeza, setPedidoLimpeza] = useState<PedidoLimpeza | null>(null);
+  const insercao = useInsercao(id);
+  const colocando = insercaoEmAndamento(insercao);
+  const [pedidoColocar, setPedidoColocar] = useState<PedidoColocar | null>(null);
   const processando = processamentoEmAndamento(useProcessamento(id));
   const [pedidoProcessar, setPedidoProcessar] = useState<PedidoProcessamento | null>(null);
-  // Original ou limpa: vale para todas as páginas enquanto a tela estiver aberta.
+  // Original, limpa ou traduzida: vale para todas as páginas enquanto a tela estiver aberta
+  // (a página que ainda não tem a versão escolhida aparece na mais pronta que tiver).
   const [versao, setVersao] = useState<Versao>("original");
 
   const total = dados?.paginas.length ?? 0;
@@ -95,6 +112,8 @@ export function RevisarTextos() {
         aoTraduzir={(refazer) => dados && setPedidoTraducao({ capituloId: dados.id, numero: dados.numero, refazer })}
         limpando={limpando}
         aoLimpar={(refazer) => dados && setPedidoLimpeza({ capituloId: dados.id, numero: dados.numero, refazer })}
+        colocando={colocando}
+        aoColocar={(refazer) => dados && setPedidoColocar({ capituloId: dados.id, numero: dados.numero, refazer })}
         processando={processando}
         aoProcessar={() =>
           dados &&
@@ -139,16 +158,9 @@ export function RevisarTextos() {
             leitura={leituraEmAndamento(leitura) ? leitura : null}
             traducao={traduzindo ? traducao : null}
             limpeza={limpando ? limpeza : null}
+            insercao={insercao}
             versao={versao}
             aoTrocarVersao={setVersao}
-            aoLimparPagina={() =>
-              setPedidoLimpeza({
-                capituloId: dados.id,
-                numero: dados.numero,
-                refazer: true,
-                pagina: { id: pagina.id, numero },
-              })
-            }
             podeLer={obra.data != null}
             aoLerTexto={() => setPedidoLeitura({ capituloId: dados.id, numero: dados.numero, refazer: false })}
           />
@@ -188,14 +200,28 @@ export function RevisarTextos() {
       )}
 
       {dados && (
+        <ColocarTraducao
+          pedido={pedidoColocar}
+          obraId={dados.obra_id}
+          aoFechar={() => {
+            setPedidoColocar(null);
+            // Depois de colocar a tradução, já mostra o resultado.
+            if (dados.paginas.some((p) => p.imagem_traduzida_url)) setVersao("traduzida");
+          }}
+          oferecerLeitor={false}
+        />
+      )}
+
+      {dados && (
         <ProcessarCapitulo
           pedido={pedidoProcessar}
           obraId={dados.obra_id}
           idiomaObra={obra.data?.idioma_original ?? null}
           aoFechar={() => {
             setPedidoProcessar(null);
-            // Depois de processar, já mostra as páginas limpas.
-            if (dados.paginas.some((p) => p.imagem_limpa_url)) setVersao("limpa");
+            // Depois de processar, já mostra a versão mais pronta.
+            if (dados.paginas.some((p) => p.imagem_traduzida_url)) setVersao("traduzida");
+            else if (dados.paginas.some((p) => p.imagem_limpa_url)) setVersao("limpa");
           }}
           oferecerRevisao={false}
         />
@@ -216,6 +242,8 @@ function BarraRevisao({
   aoTraduzir,
   limpando,
   aoLimpar,
+  colocando,
+  aoColocar,
   processando,
   aoProcessar,
 }: {
@@ -228,6 +256,8 @@ function BarraRevisao({
   aoTraduzir: (refazer: boolean) => void;
   limpando: boolean;
   aoLimpar: (refazer: boolean) => void;
+  colocando: boolean;
+  aoColocar: (refazer: boolean) => void;
   processando: boolean;
   aoProcessar: () => void;
 }) {
@@ -299,6 +329,10 @@ function BarraRevisao({
         {capitulo && capitulo.total_blocos > 0 && !lendo && !processando && (
           <BotaoLimparBarra capitulo={capitulo} limpando={limpando} aoLimpar={aoLimpar} />
         )}
+        {/* Colocar a tradução avulso: só depois que alguma página foi limpa */}
+        {capitulo && (capitulo.paginas_limpas > 0 || colocando) && !lendo && !processando && (
+          <BotaoColocarBarra capitulo={capitulo} colocando={colocando} aoColocar={aoColocar} />
+        )}
 
         {capitulo && (
           <Link
@@ -335,10 +369,10 @@ function BotaoTraduzirBarra({
       onClick={() => aoTraduzir(tudo && !traduzindo)}
       title={tudo ? "Traduz de novo o que foi traduzido automaticamente. As traduções corrigidas à mão ficam." : rotulo}
       aria-label={rotulo}
-      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro lg:px-3.5"
+      className={CLASSES_BOTAO_BARRA}
     >
       <IconeTraduzir tamanho={18} className={traduzindo ? "motion-safe:animate-brilho" : undefined} />
-      <span className="sr-only lg:not-sr-only">{rotulo}</span>
+      <span className="sr-only xl:not-sr-only">{rotulo}</span>
     </button>
   );
 }
@@ -361,13 +395,50 @@ function BotaoLimparBarra({
       onClick={() => aoLimpar(tudo && !limpando)}
       title={`${rotulo}. ${EXPLICACAO_LIMPEZA}`}
       aria-label={rotulo}
-      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro lg:px-3.5"
+      className={CLASSES_BOTAO_BARRA}
     >
       <IconeBorracha tamanho={18} className={limpando ? "motion-safe:animate-brilho" : undefined} />
-      <span className="sr-only lg:not-sr-only">{rotulo}</span>
+      <span className="sr-only xl:not-sr-only">{rotulo}</span>
     </button>
   );
 }
+
+/** Botão da barra de cima: "Colocar a tradução", "Colocar no resto", "Colocar de novo" ou "Colocando…". */
+function BotaoColocarBarra({
+  capitulo,
+  colocando,
+  aoColocar,
+}: {
+  capitulo: CapituloDetalhe;
+  colocando: boolean;
+  aoColocar: (refazer: boolean) => void;
+}) {
+  const { paginas_prontas: prontas, total_paginas: totalPaginas } = capitulo;
+  const tudo = prontas > 0 && prontas >= totalPaginas;
+  const rotulo = colocando
+    ? "Colocando a tradução…"
+    : tudo
+      ? "Colocar de novo"
+      : prontas > 0
+        ? "Colocar no resto"
+        : "Colocar a tradução";
+  return (
+    <button
+      type="button"
+      onClick={() => aoColocar(tudo && !colocando)}
+      title={`${rotulo}. ${EXPLICACAO_COLOCAR}`}
+      aria-label={colocando ? rotulo : `${rotulo} nos balões`}
+      className={CLASSES_BOTAO_BARRA}
+    >
+      <IconeEscrever tamanho={18} className={colocando ? "motion-safe:animate-brilho" : undefined} />
+      <span className="sr-only xl:not-sr-only">{rotulo}</span>
+    </button>
+  );
+}
+
+/** Etapas avulsas da barra: discretas (o destaque é o "Continuar"); o nome só aparece em telas bem largas. */
+const CLASSES_BOTAO_BARRA =
+  "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro xl:px-3.5";
 
 // ---------- Uma página: arte + painel ----------
 
@@ -396,9 +467,9 @@ function RevisaoDaPagina({
   leitura,
   traducao,
   limpeza,
+  insercao,
   versao,
   aoTrocarVersao,
-  aoLimparPagina,
   podeLer,
   aoLerTexto,
 }: {
@@ -411,9 +482,10 @@ function RevisaoDaPagina({
   leitura: Leitura | null;
   traducao: Traducao | null;
   limpeza: Limpeza | null;
+  /** A última vez que a tradução foi colocada (no capítulo ou numa página), rodando ou não. */
+  insercao: Insercao | null;
   versao: Versao;
   aoTrocarVersao: (versao: Versao) => void;
-  aoLimparPagina: () => void;
   podeLer: boolean;
   aoLerTexto: () => void;
 }) {
@@ -428,8 +500,54 @@ function RevisaoDaPagina({
   const comTexto = blocos.filter((b) => b.texto_original.trim()).length;
   const traduzidosNaPagina = blocos.filter((b) => b.traducao).length;
   const temLimpa = pagina.imagem_limpa_url != null;
-  const mostrarLimpa = versao === "limpa" && temLimpa;
-  const desatualizada = pagina.limpeza === "desatualizada";
+  // Versões que esta página tem, e a que aparece (a escolhida, ou a mais pronta antes dela).
+  const disponiveis = VERSOES.filter(
+    (v) => v === "original" || (v === "limpa" ? temLimpa : pagina.imagem_traduzida_url != null),
+  );
+  const versaoNaTela: Versao = disponiveis.includes(versao)
+    ? versao
+    : versao === "traduzida" && temLimpa
+      ? "limpa"
+      : "original";
+  const src =
+    versaoNaTela === "traduzida"
+      ? pagina.imagem_traduzida_url!
+      : versaoNaTela === "limpa"
+        ? pagina.imagem_limpa_url!
+        : pagina.imagem_url;
+  const limpezaDesatualizada = pagina.limpeza === "desatualizada";
+  const precisaAtualizar = limpezaDesatualizada || pagina.insercao === "desatualizada";
+
+  // "Atualizar esta página": limpa de novo (se precisar) e coloca a tradução de novo (se já tinha sido colocada).
+  const cliente = useQueryClient();
+  const [pediuAtualizar, setPediuAtualizar] = useState(false);
+  const [erroAtualizar, setErroAtualizar] = useState<string | null>(null);
+  const colocandoNoCapitulo = insercaoEmAndamento(insercao) && insercao.paginaId == null ? insercao : null;
+  const atualizacao = pediuAtualizar && insercao?.paginaId === pagina.id ? insercao : null;
+  const atualizando = insercaoEmAndamento(atualizacao);
+  const atualizou = atualizacao != null && insercaoTerminou(atualizacao) && !erroDaInsercao(atualizacao);
+
+  function atualizarPagina() {
+    setErroAtualizar(null);
+    setPediuAtualizar(true);
+    esquecerInsercao(capitulo.id); // tira da memória uma atualização antiga que já terminou
+    iniciarInsercao(cliente, {
+      capituloId: capitulo.id,
+      obraId: capitulo.obra_id,
+      paginaId: pagina.id,
+      limparAntes: limpezaDesatualizada,
+      // Se a tradução ainda não tinha sido colocada nesta página, só limpa.
+      colocar: pagina.insercao !== "nao_feita",
+    }).catch((e) => {
+      setPediuAtualizar(false);
+      setErroAtualizar(mensagemDeErro(e));
+    });
+  }
+
+  // Terminou de atualizar: já mostra o resultado.
+  useEffect(() => {
+    if (atualizou) aoTrocarVersao(atualizacao?.fase === "colocar" ? "traduzida" : "limpa");
+  }, [atualizou]); // só quando termina
 
   // Teclado: Esc cancela o desenho; ← → trocam de página (fora dos campos de texto).
   useEffect(() => {
@@ -444,16 +562,18 @@ function RevisaoDaPagina({
       if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
       if (desenhando || ehCampoDeTexto(evento.target) || document.querySelector("dialog[open]")) return;
       evento.preventDefault();
-      // L alterna entre a página original e a limpa.
+      // L passa para a próxima versão que a página tem (original → limpa → traduzida → original).
       if (tecla === "l") {
-        if (temLimpa) aoTrocarVersao(versao === "limpa" ? "original" : "limpa");
+        if (disponiveis.length > 1) {
+          aoTrocarVersao(disponiveis[(disponiveis.indexOf(versaoNaTela) + 1) % disponiveis.length]);
+        }
         return;
       }
       irPara(numero + (evento.key === "ArrowRight" ? 1 : -1));
     }
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
-  }, [desenhando, irPara, numero, temLimpa, versao, aoTrocarVersao]);
+  }, [desenhando, irPara, numero, disponiveis, versaoNaTela, aoTrocarVersao]);
 
   /** Clique numa caixa da página: seleciona e mostra o texto no painel. */
   function selecionarPelaCaixa(bloco: Bloco) {
@@ -522,22 +642,32 @@ function RevisaoDaPagina({
 
         {temLimpa && (
           <div className="mx-auto mb-3 flex w-fit max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
-            <TrocaVersao valor={mostrarLimpa ? "limpa" : "original"} aoTrocar={aoTrocarVersao} />
-            {desatualizada ? (
+            <TrocaVersao
+              valor={versaoNaTela}
+              aoTrocar={aoTrocarVersao}
+              mostrar={disponiveis}
+              dicas={{
+                original: "Original: como a página foi importada.",
+                limpa: "Limpa: sem o texto original, com o desenho reconstruído.",
+                traduzida: "Traduzida: com a tradução nos balões.",
+              }}
+            />
+            {precisaAtualizar ? (
               <span className="rounded-full bg-baunilha px-2.5 py-0.5 text-xs font-medium text-espresso">
-                <span aria-hidden="true">⋆ </span>mudou depois da limpeza
+                <span aria-hidden="true">⋆ </span>
+                {limpezaDesatualizada ? "mudou depois da limpeza" : "a tradução mudou"}
               </span>
             ) : (
               <span className="text-xs text-cacau">
-                Tecla <kbd className="rounded border border-borda bg-white px-1 font-sans">L</kbd> alterna
+                Tecla <kbd className="rounded border border-borda bg-white px-1 font-sans">L</kbd> troca
               </span>
             )}
           </div>
         )}
 
         <QuadroPagina
-          src={mostrarLimpa && pagina.imagem_limpa_url ? pagina.imagem_limpa_url : pagina.imagem_url}
-          versaoLimpa={mostrarLimpa}
+          src={src}
+          versao={versaoNaTela}
           pagina={pagina}
           numero={numero}
           total={total}
@@ -610,22 +740,33 @@ function RevisaoDaPagina({
                   <LimpandoAgora limpeza={limpeza} />
                 </div>
               )}
-              {desatualizada && !limpeza && (
-                <div className="mt-4 rounded-2xl border border-estrela bg-baunilha/80 px-4 py-3">
-                  <p className="text-sm font-medium text-espresso">
-                    <span aria-hidden="true" className="text-rosa-escuro">
-                      ⋆{" "}
-                    </span>
-                    Esta página mudou depois da limpeza
-                  </p>
-                  <p className="mt-0.5 text-[0.8rem] leading-relaxed text-cacau">
-                    Os textos ou as escolhas de apagar e manter mudaram. Limpe de novo para a imagem limpa ficar em dia.
-                  </p>
-                  <Botao variante="secundario" tamanho="sm" className="mt-2.5" onClick={aoLimparPagina}>
-                    <IconeBorracha tamanho={16} />
-                    Limpar esta página de novo
-                  </Botao>
+              {colocandoNoCapitulo && (
+                <div className="mt-4">
+                  <ColocandoAgora insercao={colocandoNoCapitulo} />
                 </div>
+              )}
+              {atualizacao && atualizando ? (
+                <div className="mt-4">
+                  <ColocandoAgora insercao={atualizacao} umaPagina />
+                </div>
+              ) : precisaAtualizar && !limpeza && !colocandoNoCapitulo ? (
+                <AvisoAtualizar
+                  ocupado={insercaoEmAndamento(insercao)}
+                  limpezaMudou={limpezaDesatualizada}
+                  traducaoColocada={pagina.insercao !== "nao_feita"}
+                  erro={erroAtualizar ?? (atualizacao ? erroDaInsercao(atualizacao) : null)}
+                  aoAtualizar={atualizarPagina}
+                />
+              ) : (
+                atualizou && (
+                  <p
+                    role="status"
+                    className="mt-4 animate-aparecer rounded-2xl border border-menta bg-menta/60 px-4 py-2.5 text-sm text-espresso"
+                  >
+                    <span aria-hidden="true">✦ </span>
+                    Página atualizada ♡
+                  </p>
+                )
               )}
 
               <Botao
@@ -689,8 +830,8 @@ function RevisaoDaPagina({
                     ♡{" "}
                   </span>
                   Clique numa caixa da página para achar o texto aqui. As correções do original e da tradução são
-                  salvas quando você sai do campo. As setas ← → trocam de página. Caixas tracejadas ficam no desenho
-                  na limpeza. {EXPLICACAO_LIMPEZA}
+                  salvas quando você sai do campo. As setas ← → trocam de página e a tecla L troca a versão da
+                  página. Caixas tracejadas ficam no desenho na limpeza. {EXPLICACAO_LIMPEZA}
                 </p>
               )}
             </>
@@ -714,9 +855,11 @@ function posicao(area: AreaNova, pagina: Pagina) {
   };
 }
 
+const NOME_VERSAO: Record<Versao, string> = { original: "", limpa: " (limpa)", traduzida: " (com a tradução)" };
+
 function QuadroPagina({
   src,
-  versaoLimpa,
+  versao,
   pagina,
   numero,
   total,
@@ -728,7 +871,7 @@ function QuadroPagina({
   aoDesenhar,
 }: {
   src: string;
-  versaoLimpa: boolean;
+  versao: Versao;
   pagina: Pagina;
   numero: number;
   total: number;
@@ -746,7 +889,7 @@ function QuadroPagina({
         src={src}
         width={pagina.largura}
         height={pagina.altura}
-        alt={`Página ${pagina.ordem} de ${total}${versaoLimpa ? " (limpa)" : ""}`}
+        alt={`Página ${pagina.ordem} de ${total}${NOME_VERSAO[versao]}`}
         draggable={false}
         className="block h-auto w-full"
       />
@@ -988,6 +1131,94 @@ function LimpandoAgora({ limpeza }: { limpeza: Limpeza }) {
         <BarraProgresso fracao={fracao} rotulo={etapa} />
       </div>
       <p className="mt-1.5 text-[0.75rem] text-cacau">A versão limpa aparece aqui quando cada página ficar pronta.</p>
+    </div>
+  );
+}
+
+/** Recado de página desatualizada, com um botão só que faz o necessário (limpar e/ou colocar a tradução). */
+function AvisoAtualizar({
+  ocupado,
+  limpezaMudou,
+  traducaoColocada,
+  erro,
+  aoAtualizar,
+}: {
+  /** Outra página está sendo atualizada agora. */
+  ocupado: boolean;
+  limpezaMudou: boolean;
+  traducaoColocada: boolean;
+  erro: string | null;
+  aoAtualizar: () => void;
+}) {
+  const oQueFaz =
+    limpezaMudou && traducaoColocada
+      ? "Eu limpo a página de novo e escrevo a tradução nos balões outra vez."
+      : limpezaMudou
+        ? "Eu limpo a página de novo."
+        : "Eu escrevo a tradução nos balões outra vez.";
+  return (
+    <div className="mt-4 rounded-2xl border border-estrela bg-baunilha/80 px-4 py-3">
+      <p className="text-sm font-medium text-espresso">
+        <span aria-hidden="true" className="text-rosa-escuro">
+          ⋆{" "}
+        </span>
+        {limpezaMudou ? "Esta página mudou depois da limpeza" : "A tradução desta página mudou"}
+      </p>
+      <p className="mt-0.5 text-[0.8rem] leading-relaxed text-cacau">
+        {limpezaMudou
+          ? "Os textos ou as escolhas de apagar e manter mudaram."
+          : "Uma tradução foi corrigida ou a página foi limpa de novo."}{" "}
+        {oQueFaz}
+      </p>
+      <Botao
+        variante="secundario"
+        tamanho="sm"
+        className="mt-2.5"
+        onClick={aoAtualizar}
+        disabled={ocupado}
+        title={ocupado ? "Espere terminar o que está rodando." : undefined}
+      >
+        <IconeRecomecar tamanho={16} />
+        Atualizar esta página
+      </Botao>
+      {erro && <AvisoErro>{erro}</AvisoErro>}
+    </div>
+  );
+}
+
+/** Andamento de "colocar a tradução": do capítulo inteiro ou só desta página (com a limpeza antes, se precisar). */
+function ColocandoAgora({ insercao, umaPagina = false }: { insercao: Insercao; umaPagina?: boolean }) {
+  const tarefa = insercao.tarefa;
+  const limpando = insercao.fase === "limpar";
+  const etapa = umaPagina
+    ? limpando
+      ? "Limpando esta página…"
+      : "Escrevendo a tradução nesta página…"
+    : tarefa?.etapa || "Começando a escrever a tradução…";
+  const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
+  return (
+    <div
+      className={
+        "rounded-2xl border px-4 py-3 " +
+        (limpando ? "border-azul-bebe bg-azul-bebe/45" : "border-peonia bg-rosa-bebe/70")
+      }
+    >
+      <p role="status" className="flex items-center gap-1.5 text-sm text-espresso">
+        {limpando ? (
+          <IconeBorracha tamanho={16} className="shrink-0 text-rosa-escuro" />
+        ) : (
+          <IconeEscrever tamanho={16} className="shrink-0 text-rosa-escuro" />
+        )}
+        {etapa}
+      </p>
+      <div className="mt-2">
+        <BarraProgresso fracao={fracao} rotulo={etapa} />
+      </div>
+      <p className="mt-1.5 text-[0.75rem] text-cacau">
+        {umaPagina
+          ? "Leva só alguns segundos. A imagem nova aparece sozinha."
+          : "A versão traduzida aparece aqui quando cada página ficar pronta."}
+      </p>
     </div>
   );
 }
@@ -1267,12 +1498,21 @@ function EscolhaApagarBloco({
           );
         })}
       </div>
-      {atual === "auto" && bloco.parece_desenho && (
+      {atual === "auto" && bloco.marca_dagua ? (
+        <p className="mt-2 rounded-xl bg-lavanda/60 px-3 py-2 text-[0.75rem] leading-relaxed text-espresso">
+          <span aria-hidden="true">✦ </span>
+          <strong className="font-medium">Parece marca d’água ou crédito do site</strong>, então fica no desenho como
+          está. Se quiser trocar pela tradução, escolha “Apagar do desenho”.
+        </p>
+      ) : (
+        atual === "auto" &&
+        bloco.parece_desenho && (
         <p className="mt-2 rounded-xl bg-lavanda/60 px-3 py-2 text-[0.75rem] leading-relaxed text-espresso">
           <span aria-hidden="true">✦ </span>
           <strong className="font-medium">Parece parte do desenho</strong>, então não vou apagar. Se for um texto de
           verdade, escolha “Apagar do desenho”.
         </p>
+        )
       )}
     </fieldset>
   );

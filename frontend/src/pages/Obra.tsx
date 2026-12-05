@@ -3,10 +3,12 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi } from "../api/cliente";
 import { chaves, useApagarCapitulo, useApagarObra, useObra, useRenomearObra } from "../api/consultas";
+import { erroDaInsercao, insercaoEmAndamento, insercaoTerminou, useInsercoes, type Insercao } from "../api/insercoes";
 import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
 import { erroDaLimpeza, limpezaEmAndamento, limpezaTerminou, useLimpezas, type Limpeza } from "../api/limpezas";
 import {
   erroDoProcessamento,
+  PASSOS_PROCESSAR,
   processamentoEmAndamento,
   processamentoTerminou,
   useProcessamentos,
@@ -23,12 +25,14 @@ import type { CapituloResumo, Tarefa } from "../api/tipos";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { Capa } from "../components/Capa";
+import { ColocarTraducao, type PedidoColocar } from "../components/ColocarTraducao";
 import { DialogoConfirmar } from "../components/DialogoConfirmar";
 import { DialogoTitulo } from "../components/DialogoTitulo";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import {
   IconeBalao,
   IconeBorracha,
+  IconeEscrever,
   IconeFechar,
   IconeGlossario,
   IconeLapis,
@@ -79,6 +83,8 @@ export function Obra() {
   const traducoes = useTraducoes();
   const [pedidoLimpeza, setPedidoLimpeza] = useState<PedidoLimpeza | null>(null);
   const limpezas = useLimpezas();
+  const [pedidoColocar, setPedidoColocar] = useState<PedidoColocar | null>(null);
+  const insercoes = useInsercoes();
   const [pedidoProcessar, setPedidoProcessar] = useState<PedidoProcessamento | null>(null);
   const processamentos = useProcessamentos();
   useTituloDaAba(obra.data?.titulo);
@@ -236,6 +242,7 @@ export function Obra() {
                 leitura={leituras[capitulo.id]}
                 traducao={traducoes[capitulo.id]}
                 limpeza={limpezas[capitulo.id]}
+                insercao={insercoes[capitulo.id]}
                 processamento={processamentos[capitulo.id]}
                 aoProcessar={() =>
                   setPedidoProcessar({
@@ -252,6 +259,9 @@ export function Obra() {
                 }
                 aoLimpar={(refazer) =>
                   setPedidoLimpeza({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
+                }
+                aoColocar={(refazer) =>
+                  setPedidoColocar({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
                 }
                 aoApagar={() => {
                   apagarCapitulo.reset();
@@ -321,6 +331,8 @@ export function Obra() {
 
       <LimparCapitulo pedido={pedidoLimpeza} obraId={id} aoFechar={() => setPedidoLimpeza(null)} />
 
+      <ColocarTraducao pedido={pedidoColocar} obraId={id} aoFechar={() => setPedidoColocar(null)} />
+
       <DialogoTitulo
         aberto={renomeando}
         aoFechar={() => setRenomeando(false)}
@@ -386,7 +398,14 @@ export function Obra() {
 }
 
 /** Qual tarefa está rodando agora neste capítulo (para "Ver andamento" e a linha de progresso). */
-type Rodando = { tipo: "processar" | "ler" | "traduzir" | "limpar"; etapa: number; tarefa: Tarefa | null } | null;
+type Rodando = {
+  tipo: "processar" | "ler" | "traduzir" | "limpar" | "colocar";
+  etapa: number;
+  tarefa: Tarefa | null;
+} | null;
+
+/** Etapa da trilha de uma inserção: a limpeza que vem antes (página avulsa) conta como "Limpeza". */
+const etapaDaInsercao = (insercao: Insercao) => (insercao.fase === "limpar" ? 2 : 3);
 
 function LinhaCapitulo({
   capitulo,
@@ -394,11 +413,13 @@ function LinhaCapitulo({
   leitura,
   traducao,
   limpeza,
+  insercao,
   processamento,
   aoProcessar,
   aoLerTexto,
   aoTraduzir,
   aoLimpar,
+  aoColocar,
   aoApagar,
 }: {
   capitulo: CapituloResumo;
@@ -406,11 +427,13 @@ function LinhaCapitulo({
   leitura: Leitura | undefined;
   traducao: Traducao | undefined;
   limpeza: Limpeza | undefined;
+  insercao: Insercao | undefined;
   processamento: Processamento | undefined;
   aoProcessar: () => void;
   aoLerTexto: (refazer: boolean) => void;
   aoTraduzir: (refazer: boolean) => void;
   aoLimpar: (refazer: boolean) => void;
+  aoColocar: (refazer: boolean) => void;
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
@@ -429,7 +452,9 @@ function LinhaCapitulo({
         ? { tipo: "traduzir", etapa: 1, tarefa: traducao.tarefa }
         : limpezaEmAndamento(limpeza)
           ? { tipo: "limpar", etapa: 2, tarefa: limpeza.tarefa }
-          : null;
+          : insercaoEmAndamento(insercao)
+            ? { tipo: "colocar", etapa: etapaDaInsercao(insercao), tarefa: insercao.tarefa }
+            : null;
 
   // Onde parou, se a última tarefa deu erro.
   const erroProcessamento =
@@ -444,14 +469,18 @@ function LinhaCapitulo({
           ? { etapa: 1, mensagem: erroDaTraducao(traducao) ?? "" }
           : limpeza && limpezaTerminou(limpeza) && erroDaLimpeza(limpeza)
             ? { etapa: 2, mensagem: erroDaLimpeza(limpeza) ?? "" }
-            : null;
+            : insercao && insercaoTerminou(insercao) && erroDaInsercao(insercao)
+              ? { etapa: etapaDaInsercao(insercao), mensagem: erroDaInsercao(insercao) ?? "" }
+              : null;
 
   function verAndamento() {
     if (!rodando) return;
     if (rodando.tipo === "processar") aoProcessar();
     else if (rodando.tipo === "ler") aoLerTexto(false);
     else if (rodando.tipo === "traduzir") aoTraduzir(false);
-    else aoLimpar(false);
+    else if (rodando.tipo === "limpar") aoLimpar(false);
+    // A atualização de uma página só (feita na revisão) não tem janela própria: abre a do capítulo.
+    else aoColocar(false);
   }
 
   // Etapas avulsas, no menu "⋯".
@@ -460,6 +489,8 @@ function LinhaCapitulo({
   const tudoTraduzido = traduzidos > 0 && traduzidos >= totalBlocos;
   const { paginas_limpas: limpas } = capitulo;
   const tudoLimpo = limpas > 0 && feito.limpeza;
+  const { paginas_prontas: prontas } = capitulo;
+  const tudoColocado = prontas > 0 && feito.baloes;
   const ocupado = rodando != null;
   const dicaOcupado = ocupado ? "Espere terminar o que está rodando." : undefined;
   const itensMenu: ItemMenu[] = [
@@ -493,6 +524,27 @@ function LinhaCapitulo({
             desabilitado: ocupado || capitulo.paginas_lidas === 0,
             dica: dicaOcupado ?? (capitulo.paginas_lidas === 0 ? "Depois de ler o texto." : "Apaga o texto original."),
           },
+          {
+            rotulo: tudoColocado
+              ? "Colocar a tradução de novo"
+              : prontas > 0
+                ? "Colocar a tradução no resto"
+                : "Colocar a tradução",
+            icone: <IconeEscrever tamanho={17} />,
+            aoEscolher: () => aoColocar(tudoColocado),
+            desabilitado: ocupado || totalBlocos === 0 || traduzidos === 0 || limpas === 0,
+            dica:
+              dicaOcupado ??
+              (totalBlocos === 0
+                ? "Depois de ler o texto."
+                : traduzidos === 0
+                  ? "Depois de traduzir."
+                  : limpas === 0
+                    ? "Depois de limpar as páginas."
+                    : tudoColocado
+                      ? "Escreve de novo em todas as páginas."
+                      : "Escreve a tradução nos balões."),
+          },
           { tipo: "separador" },
         ] satisfies ItemMenu[])
       : []),
@@ -512,8 +564,9 @@ function LinhaCapitulo({
         (destacado ? "border-peonia ring-3 ring-rosa-bebe" : "border-borda")
       }
     >
+      {/* O leitor abre sozinho na versão mais pronta (traduzida, limpa ou original). */}
       <Link
-        to={`/capitulos/${capitulo.id}${feito.limpeza ? "?versao=limpa" : ""}`}
+        to={`/capitulos/${capitulo.id}`}
         className="flex min-w-0 flex-1 items-center gap-4 rounded-miniatura"
         aria-label={`Ler capítulo ${numero}${capitulo.titulo ? `: ${capitulo.titulo}` : ""}`}
         aria-describedby={temPaginas ? idStatus : undefined}
@@ -603,16 +656,19 @@ function LinhaCapitulo({
   );
 }
 
-/** Já tem alguma etapa feita (texto lido em parte, alguma tradução ou página limpa)? */
-const algoFeito = (c: CapituloResumo) => c.paginas_lidas > 0 || c.blocos_traduzidos > 0 || c.paginas_limpas > 0;
+/** Já tem alguma etapa feita (texto lido em parte, alguma tradução, página limpa ou com a tradução)? */
+const algoFeito = (c: CapituloResumo) =>
+  c.paginas_lidas > 0 || c.blocos_traduzidos > 0 || c.paginas_limpas > 0 || c.paginas_prontas > 0;
 
 const ETAPAS_TRILHA = [
-  { nome: "Texto", cor: "bg-menta", pronto: "lido" },
-  { nome: "Tradução", cor: "bg-lavanda", pronto: "traduzida" },
-  { nome: "Limpeza", cor: "bg-azul-bebe", pronto: "feita" },
+  { nome: "Texto", completo: "Texto", cor: "bg-menta", pronto: "lido" },
+  { nome: "Tradução", completo: "Tradução", cor: "bg-lavanda", pronto: "traduzida" },
+  { nome: "Limpeza", completo: "Limpeza", cor: "bg-azul-bebe", pronto: "feita" },
+  // A última etapa fica no rosa principal: é quando o capítulo está pronto para ler.
+  { nome: "Balões", completo: "Tradução nos balões", cor: "bg-peonia", pronto: "colocada, capítulo pronto" },
 ] as const;
 
-/** Texto · Tradução · Limpeza: onde o capítulo está, em três etiquetas pequenas. */
+/** Texto · Tradução · Limpeza · Balões: onde o capítulo está, em quatro etiquetas pequenas. */
 function Trilha({
   capitulo,
   feito,
@@ -628,8 +684,9 @@ function Trilha({
     [capitulo.paginas_lidas, capitulo.total_paginas, "páginas"],
     [capitulo.blocos_traduzidos, capitulo.total_blocos, "textos"],
     [capitulo.paginas_limpas, capitulo.total_paginas, "páginas"],
+    [capitulo.paginas_prontas, capitulo.total_paginas, "páginas"],
   ];
-  const prontas = [feito.texto, feito.traducao, feito.limpeza];
+  const prontas = [feito.texto, feito.traducao, feito.limpeza, feito.baloes];
   const etiqueta = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium";
 
   return (
@@ -671,7 +728,7 @@ function Trilha({
                 ›
               </span>
             )}
-            <span className={`${etiqueta} ${classe}`} title={`${etapa.nome}: ${leitura}`}>
+            <span className={`${etiqueta} ${classe}`} title={`${etapa.completo}: ${leitura}`}>
               <span
                 aria-hidden="true"
                 className={
@@ -685,7 +742,7 @@ function Trilha({
                 <span className="tabular-nums">{detalhe}</span>
               </span>
               <span className="sr-only">
-                {etapa.nome}: {leitura}.
+                {etapa.completo}: {leitura}.
               </span>
             </span>
           </li>
@@ -695,14 +752,14 @@ function Trilha({
   );
 }
 
-/** Linha de progresso da tarefa que está rodando: "Passo 2 de 3 · Traduzindo…" e a barrinha. */
+/** Linha de progresso da tarefa que está rodando: "Passo 2 de 4 · Traduzindo…" e a barrinha. */
 function LinhaAndamento({ rodando }: { rodando: NonNullable<Rodando> }) {
   const tarefa = rodando.tarefa;
   const etapa = tarefa?.etapa || "Começando…";
   const baixando = /baixando|preparando/i.test(etapa);
   const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
   const texto =
-    rodando.tipo === "processar" && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos ?? 3} · ${etapa}` : etapa;
+    rodando.tipo === "processar" && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos ?? PASSOS_PROCESSAR.length} · ${etapa}` : etapa;
   return (
     <div className="mt-1.5 flex items-center gap-2">
       <span className="min-w-0 truncate text-xs text-cacau">{texto}</span>

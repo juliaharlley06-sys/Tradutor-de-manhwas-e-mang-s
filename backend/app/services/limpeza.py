@@ -13,6 +13,7 @@ from app.pipeline import limpeza as motor
 from app.pipeline.importacao import ErroImportacao
 from app.services import tarefas
 from app.services.capitulos import pasta_capitulo
+from app.services.leitura import marcar_insercao_desatualizada
 
 
 def _precisa_limpar(pagina: Pagina, refazer: bool) -> bool:
@@ -91,6 +92,7 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
                 pagina.arquivo_limpo = destino
                 pagina.limpeza_feita_em = datetime.now()
                 pagina.limpeza_desatualizada = False
+                marcar_insercao_desatualizada(pagina)
                 db.commit()
     finally:
         reconstrutor.descarregar()

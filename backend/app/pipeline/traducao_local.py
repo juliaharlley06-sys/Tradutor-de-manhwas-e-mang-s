@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 from app.core.config import MODELOS_DIR
 from app.pipeline.importacao import ErroImportacao
+from app.pipeline.marcas import e_marca_dagua
 
 REPOSITORIO = "OpenNMT/nllb-200-distilled-1.3B-ct2-int8"
 REVISAO = "70f572adafa4794890ce7826156a4209717855af"  # versão fixa, conferida
@@ -30,13 +31,6 @@ CODIGOS = {"ja": "jpn_Jpan", "ko": "kor_Hang", "zh": "zho_Hans", "en": "eng_Latn
 DESTINO = "por_Latn"
 LOTE = 8  # textos traduzidos juntos
 
-_SITE = re.compile(r"(https?://|www\.|\.(com|org|net|io|me|co|xyz|site|info|tv|to|cc)\b)", re.IGNORECASE)
-# Créditos de grupos de tradução e marcas d'água sem endereço.
-_CREDITOS = re.compile(
-    r"\b(visit our (web)?site|read (it )?(at|on)|join (us|our)|discord|patreon|ko-?fi|scanlation|"
-    r"translated by|raws?\b)",
-    re.IGNORECASE,
-)
 _LETRA = re.compile(r"[^\W\d_]")
 
 
@@ -52,7 +46,7 @@ def esta_baixado() -> bool:
 
 def deve_manter(texto: str) -> bool:
     """Textos que voltam iguais: endereços de site / marcas d'água e textos sem nenhuma letra."""
-    return bool(_SITE.search(texto) or _CREDITOS.search(texto)) or not _LETRA.search(texto)
+    return e_marca_dagua(texto) or not _LETRA.search(texto)
 
 
 def _esta_em_caixa_alta(texto: str) -> bool:

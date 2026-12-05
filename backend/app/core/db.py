@@ -32,6 +32,9 @@ def migrar() -> None:
             "arquivo_limpo": "VARCHAR(500)",
             "limpeza_feita_em": "DATETIME",
             "limpeza_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
+            "arquivo_traduzido": "VARCHAR(500)",
+            "insercao_feita_em": "DATETIME",
+            "insercao_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "blocos": {
             "traducao": "TEXT",

@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import biblioteca, limpeza, processamento, textos, traducao
+from app.api import biblioteca, insercao, limpeza, processamento, textos, traducao
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
 
@@ -19,6 +19,7 @@ app.include_router(biblioteca.router)
 app.include_router(textos.router)
 app.include_router(traducao.router)
 app.include_router(limpeza.router)
+app.include_router(insercao.router)
 app.include_router(processamento.router)
 
 

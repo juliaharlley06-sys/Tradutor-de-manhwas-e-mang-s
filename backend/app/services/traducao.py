@@ -17,6 +17,7 @@ from app.pipeline import traducao as motor
 from app.pipeline import traducao_local as local
 from app.pipeline.importacao import ErroImportacao
 from app.services import tarefas
+from app.services.leitura import marcar_insercao_desatualizada
 
 
 @dataclass
@@ -70,6 +71,8 @@ def _salvar_traducoes(capitulo_id: int, traducoes: dict[int, str]) -> int:
         for bloco in db.scalars(select(Bloco).where(Bloco.id.in_(traducoes))).all():
             if bloco.traducao_editada:
                 continue
+            if bloco.traducao != traducoes[bloco.id]:
+                marcar_insercao_desatualizada(bloco.pagina)
             bloco.traducao = traducoes[bloco.id]
             gravadas += 1
         db.commit()

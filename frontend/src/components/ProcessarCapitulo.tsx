@@ -1,6 +1,7 @@
-// Diálogo "Processar capítulo": o botão único que lê o texto, traduz e limpa as páginas, em sequência.
+// Diálogo "Processar capítulo": o botão único que lê o texto, traduz, limpa as páginas e coloca a
+// tradução nos balões, em sequência. (Exportar é um botão separado.)
 // Antes de começar: idioma (se a obra ainda não tem), quem traduz (só desta vez) e os downloads da
-// primeira vez. Durante: a linha de 3 passos com a barra do passo atual. No fim: o resumo de cada passo.
+// primeira vez. Durante: a linha de 4 passos com a barra do passo atual. No fim: o resumo de cada passo.
 // Se parar no meio, "Tentar de novo" continua de onde parou (o servidor pula o que já está pronto).
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -31,36 +32,39 @@ import { EscolhaIdioma } from "./Idioma";
 import { Mascote } from "./Mascote";
 import { SemChave } from "./TraduzirCapitulo";
 
-/** Nomes curtos dos 3 passos, para a linha "Ler → Traduzir → Limpar". */
-const NOMES_CURTOS = ["Ler", "Traduzir", "Limpar"] as const;
+/** Nomes curtos dos 4 passos, para a linha "Ler → Traduzir → Limpar → Escrever". */
+const NOMES_CURTOS = ["Ler", "Traduzir", "Limpar", "Escrever"] as const;
 
 /** Explicação de uma linha do que o "Processar" faz. */
 export const EXPLICACAO_PROCESSAR =
-  "Lê o texto, traduz e limpa as páginas, tudo em sequência. O que já estiver pronto é pulado.";
+  "Lê o texto, traduz, limpa as páginas e escreve a tradução nos balões, tudo em sequência. O que já estiver pronto é pulado.";
 
 /** O que já está pronto no capítulo. */
 export interface EstadoCapitulo {
   texto: boolean;
   traducao: boolean;
   limpeza: boolean;
+  /** A tradução está nos balões de todas as páginas (e em dia). */
+  baloes: boolean;
 }
 
 type Contagens = Pick<
   CapituloResumo,
-  "total_paginas" | "paginas_lidas" | "total_blocos" | "blocos_traduzidos" | "paginas_limpas"
+  "total_paginas" | "paginas_lidas" | "total_blocos" | "blocos_traduzidos" | "paginas_limpas" | "paginas_prontas"
 >;
 
-/** Lido, traduzido e limpo? (sem texto nenhum, não há o que traduzir: conta como pronto). */
+/** Lido, traduzido, limpo e com a tradução nos balões? (sem texto nenhum, não há o que traduzir: conta como pronto). */
 export function estadoDoCapitulo(c: Contagens): EstadoCapitulo {
   const texto = c.total_paginas > 0 && c.paginas_lidas >= c.total_paginas;
   return {
     texto,
     traducao: texto && c.blocos_traduzidos >= c.total_blocos,
     limpeza: c.total_paginas > 0 && c.paginas_limpas >= c.total_paginas,
+    baloes: c.total_paginas > 0 && c.paginas_prontas >= c.total_paginas,
   };
 }
 
-export const capituloPronto = (e: EstadoCapitulo) => e.texto && e.traducao && e.limpeza;
+export const capituloPronto = (e: EstadoCapitulo) => e.texto && e.traducao && e.limpeza && e.baloes;
 
 export interface PedidoProcessamento {
   capituloId: number;
@@ -198,7 +202,7 @@ function JanelaProcessar({
               Vou fazer tudo em sequência. O que já estiver pronto, eu pulo.
             </p>
             <div className="mt-4">
-              <Passos estados={feito ? estadosAntes(feito) : ["pendente", "pendente", "pendente"]} />
+              <Passos estados={feito ? estadosAntes(feito) : NOMES_CURTOS.map(() => "pendente")} />
             </div>
 
             {pedirIdioma && (
@@ -309,7 +313,7 @@ function JanelaProcessar({
                 </Link>
               )}
               <Link
-                to={`/capitulos/${capituloId}?versao=limpa`}
+                to={`/capitulos/${capituloId}?versao=traduzida`}
                 onClick={() => esquecerProcessamento(capituloId)}
                 className={classesBotao("primario")}
                 data-autofocus
@@ -418,12 +422,12 @@ function Recados({
   );
 }
 
-// ---------- A linha dos 3 passos ----------
+// ---------- A linha dos 4 passos ----------
 
 type EstadoPasso = "feito" | "atual" | "erro" | "pendente";
 
 function estadosAntes(feito: EstadoCapitulo): EstadoPasso[] {
-  return [feito.texto, feito.traducao, feito.limpeza].map((ok) => (ok ? "feito" : "pendente"));
+  return [feito.texto, feito.traducao, feito.limpeza, feito.baloes].map((ok) => (ok ? "feito" : "pendente"));
 }
 
 function estadosDurante(passo: number | null, parou: boolean): EstadoPasso[] {
@@ -443,7 +447,7 @@ const DESCRICAO_ESTADO: Record<EstadoPasso, string> = {
   pendente: "ainda não",
 };
 
-/** Ler → Traduzir → Limpar: o passo atual em destaque, os prontos com ✓. */
+/** Ler → Traduzir → Limpar → Escrever: o passo atual em destaque, os prontos com ✓. */
 function Passos({ estados }: { estados: EstadoPasso[] }) {
   return (
     <ol aria-label="Etapas" className="flex items-start justify-center">
@@ -459,7 +463,7 @@ function Passos({ estados }: { estados: EstadoPasso[] }) {
               <span
                 aria-hidden="true"
                 className={
-                  "mx-1 mt-3.5 h-0.5 w-6 rounded-full sm:w-10 " +
+                  "mx-1 mt-3.5 h-0.5 w-5 rounded-full sm:w-8 " +
                   (estado === "feito" || estado === "atual" || estado === "erro" ? "bg-peonia-forte" : "bg-borda")
                 }
               />
@@ -513,7 +517,7 @@ function Andamento({ processamento }: { processamento: Processamento | null }) {
       <Mascote humor="pensando" tamanho={76} pulando className="mt-4" />
       {passo && nomePasso && (
         <p className="mt-2 text-[0.8rem] text-cacau">
-          Passo {passo} de {tarefa?.total_passos ?? 3} · {nomePasso}
+          Passo {passo} de {tarefa?.total_passos ?? PASSOS_PROCESSAR.length} · {nomePasso}
         </p>
       )}
       <p role="status" aria-live="polite" className="mt-0.5 font-medium text-espresso">
@@ -551,7 +555,7 @@ function Concluido({ processamento }: { processamento: Processamento }) {
         </span>
       </p>
       <div className="mt-4">
-        <Passos estados={["feito", "feito", "feito"]} />
+        <Passos estados={NOMES_CURTOS.map(() => "feito")} />
       </div>
       {resultados.length > 0 ? (
         <ul className="mt-4 w-full space-y-1.5 rounded-2xl border border-borda bg-white px-4 py-3 text-left text-[0.9rem] leading-snug text-espresso">

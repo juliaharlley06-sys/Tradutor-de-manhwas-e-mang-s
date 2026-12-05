@@ -23,6 +23,7 @@ from PIL import Image
 
 from app.core.config import MODELOS_DIR
 from app.pipeline.importacao import ErroImportacao
+from app.pipeline.marcas import e_marca_dagua
 
 REPOSITORIO = "ogkalu/lama-manga-onnx-dynamic"
 REVISAO = "ee4ed4a8447b6730fc41d34f90876b6c48af925a"  # versão fixa, conferida (licença Apache 2.0)
@@ -87,9 +88,11 @@ def parece_desenho(texto: str, confianca: float, editado: bool) -> bool:
 
 
 def sera_apagado(apagar: bool | None, texto: str, confianca: float, editado: bool) -> bool:
+    """A escolha da usuária vale mais. No automático, ficam no desenho os pedaços do desenho lidos
+    por engano e as marcas d'água / créditos (que não são traduzidos)."""
     if apagar is not None:
         return apagar
-    return not parece_desenho(texto, confianca, editado)
+    return not parece_desenho(texto, confianca, editado) and not e_marca_dagua(texto)
 
 
 # ---------- Máscara ----------

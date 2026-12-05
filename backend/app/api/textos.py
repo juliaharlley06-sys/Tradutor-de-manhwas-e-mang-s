@@ -12,7 +12,13 @@ from app.models.tabelas import Bloco, Capitulo, Pagina
 from app.pipeline.importacao import ErroImportacao
 from app.pipeline.limpeza import sera_apagado
 from app.pipeline.ocr import leitor
-from app.services.leitura import ler_capitulo, marcar_limpeza_desatualizada, novo_bloco, renumerar_blocos
+from app.services.leitura import (
+    ler_capitulo,
+    marcar_insercao_desatualizada,
+    marcar_limpeza_desatualizada,
+    novo_bloco,
+    renumerar_blocos,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -109,6 +115,8 @@ def corrigir_bloco(bloco_id: int, dados: schemas.BlocoAtualizar, db: Session = D
     if bloco.x + bloco.largura > pagina.largura or bloco.y + bloco.altura > pagina.altura:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A área passa da borda da página.")
     if dados.traducao is not None:
+        if dados.traducao.strip() != (bloco.traducao or ""):
+            marcar_insercao_desatualizada(pagina)
         bloco.traducao = dados.traducao.strip()
         bloco.traducao_editada = True
     if any(getattr(dados, c) is not None for c in ("texto_original", "x", "y", "largura", "altura")):

@@ -14,6 +14,7 @@ from app.core.db import SessionLocal, get_db
 from app.models import schemas
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline.limpeza import parece_desenho, sera_apagado
+from app.pipeline.marcas import e_marca_dagua
 from app.pipeline import download_url
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
 from app.services import tarefas
@@ -56,6 +57,18 @@ def _estado_limpeza(pagina: Pagina) -> str:
     return "desatualizada" if pagina.limpeza_desatualizada else "feita"
 
 
+def _url_imagem_traduzida(pagina: Pagina) -> str | None:
+    if pagina.insercao_feita_em is None:
+        return None
+    return f"/api/paginas/{pagina.id}/imagem?versao=traduzida&v={int(pagina.insercao_feita_em.timestamp())}"
+
+
+def _estado_insercao(pagina: Pagina) -> str:
+    if pagina.insercao_feita_em is None:
+        return "nao_feita"
+    return "desatualizada" if pagina.insercao_desatualizada else "feita"
+
+
 def pagina_out(pagina: Pagina) -> schemas.PaginaOut:
     return schemas.PaginaOut(
         id=pagina.id,
@@ -66,6 +79,8 @@ def pagina_out(pagina: Pagina) -> schemas.PaginaOut:
         ocr_feito=pagina.ocr_feito_em is not None,
         imagem_limpa_url=_url_imagem_limpa(pagina),
         limpeza=_estado_limpeza(pagina),
+        imagem_traduzida_url=_url_imagem_traduzida(pagina),
+        insercao=_estado_insercao(pagina),
         blocos=[bloco_out(b) for b in pagina.blocos],
     )
 
@@ -87,6 +102,7 @@ def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
         traducao_editada=bloco.traducao_editada,
         apagar=bloco.apagar,
         parece_desenho=parece_desenho(bloco.texto_original, bloco.confianca, bloco.editado),
+        marca_dagua=e_marca_dagua(bloco.texto_original),
         sera_apagado=sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado),
     )
 
@@ -101,6 +117,7 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         total_blocos=sum(len(p.blocos) for p in capitulo.paginas),
         blocos_traduzidos=sum(1 for p in capitulo.paginas for b in p.blocos if b.traducao),
         paginas_limpas=sum(1 for p in capitulo.paginas if _estado_limpeza(p) == "feita"),
+        paginas_prontas=sum(1 for p in capitulo.paginas if _estado_insercao(p) == "feita"),
         capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
         criado_em=capitulo.criado_em,
     )
@@ -308,17 +325,28 @@ def apagar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
 
 @router.get("/paginas/{pagina_id}/imagem")
 def imagem_da_pagina(
-    pagina_id: int, versao: Literal["original", "limpa"] = "original", db: Session = Depends(get_db)
+    pagina_id: int,
+    versao: Literal["original", "limpa", "traduzida"] = "original",
+    db: Session = Depends(get_db),
 ):
-    """A imagem da página. `versao=limpa` devolve a imagem sem o texto original
-    (ou o próprio original, se a página não tinha nada para apagar)."""
+    """A imagem da página.
+
+    `versao=limpa`: sem o texto original (ou o próprio original, se não havia nada para apagar).
+    `versao=traduzida`: com a tradução nos balões (ou a limpa, se não havia tradução para colocar).
+    """
     pagina = db.get(Pagina, pagina_id)
     if pagina is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Página não encontrada.")
     if versao == "limpa" and pagina.limpeza_feita_em is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esta página ainda não foi limpa.")
-    usar_limpa = versao == "limpa" and pagina.arquivo_limpo
-    caminho = DATA_DIR / (pagina.arquivo_limpo if usar_limpa else pagina.arquivo)
+    if versao == "traduzida" and pagina.insercao_feita_em is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "A tradução ainda não foi colocada nesta página.")
+    arquivo = pagina.arquivo
+    if versao == "traduzida" and pagina.arquivo_traduzido:
+        arquivo = pagina.arquivo_traduzido
+    elif versao in ("limpa", "traduzida") and pagina.arquivo_limpo:
+        arquivo = pagina.arquivo_limpo
+    caminho = DATA_DIR / arquivo
     if not caminho.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "O arquivo da página sumiu do disco.")
     return FileResponse(

@@ -13,6 +13,7 @@ import type {
   Motor,
   ObraDetalhe,
   ObraResumo,
+  PedidoColocarTraducao,
   PedidoImportacaoUrl,
   PedidoLerTexto,
   PedidoLimpar,
@@ -278,7 +279,7 @@ export const traduzirCapitulo = (capituloId: number, pedido: PedidoTraduzir) =>
 export const limparCapitulo = (capituloId: number, pedido: PedidoLimpar) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/limpar`, "POST", pedido);
 
-/** Processa o capítulo: lê o texto, traduz e limpa, pulando o que já está feito. Responde na hora. */
+/** Processa o capítulo: lê o texto, traduz, limpa e coloca a tradução, pulando o que já está feito. Responde na hora. */
 export const processarCapitulo = (capituloId: number, pedido: PedidoProcessar) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/processar`, "POST", pedido);
 
@@ -288,6 +289,16 @@ export const limparPagina = (paginaId: number) =>
 
 /** Se o modelo de limpeza já foi baixado (na primeira vez são cerca de 200 MB). */
 export const buscarModeloLimpeza = () => requisitar<ModeloLimpeza>("/api/limpeza/modelo");
+
+// ---------- Colocar a tradução (escrever o texto traduzido nos balões) ----------
+
+/** Escreve a tradução nas páginas já limpas. Responde na hora com o id da tarefa. */
+export const colocarTraducaoNoCapitulo = (capituloId: number, pedido: PedidoColocarTraducao) =>
+  enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/colocar-traducao`, "POST", pedido);
+
+/** Escreve (de novo) a tradução só numa página. Responde na hora com o id da tarefa. */
+export const colocarTraducaoNaPagina = (paginaId: number) =>
+  requisitar<TarefaCriada>(`/api/paginas/${paginaId}/colocar-traducao`, { method: "POST" });
 
 // ---------- Glossário da obra ----------
 
@@ -308,7 +319,7 @@ export const MENSAGEM_DESLIGADO =
   "Parece que o app foi desligado. Feche esta aba e abra o Tradutor de novo pelo atalho “Abrir Tradutor”.";
 
 /** Texto amigável para mostrar na tela a partir de qualquer erro. */
-/** true quando o capítulo já tem outra tarefa rodando (ler, traduzir, limpar ou processar): 409. */
+/** true quando o capítulo já tem outra tarefa rodando (ler, traduzir, limpar, colocar ou processar): 409. */
 export function capituloOcupado(erro: unknown): boolean {
   return erro instanceof ErroApi && erro.status === 409;
 }

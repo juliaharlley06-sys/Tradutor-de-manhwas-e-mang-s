@@ -1,40 +1,47 @@
-// Troca entre a página original e a página limpa (sem o texto original).
-// Dois botões grudadinhos; o escolhido fica rosa.
+// Troca entre as versões da página: a original, a limpa (sem o texto original)
+// e a traduzida (com a tradução nos balões). Botões grudadinhos; o escolhido fica rosa.
 
-export type Versao = "original" | "limpa";
+export type Versao = "original" | "limpa" | "traduzida";
+
+/** Todas as versões, da menos para a mais pronta. */
+export const VERSOES: readonly Versao[] = ["original", "limpa", "traduzida"];
+
+const TEXTOS: Record<Versao, string> = {
+  original: "Original",
+  limpa: "Limpa",
+  traduzida: "Traduzida",
+};
 
 export function TrocaVersao({
   valor,
   aoTrocar,
   rotulo = "Ver a página",
-  desabilitarLimpa = false,
-  dicaLimpa,
+  mostrar = ["original", "limpa"],
+  desabilitadas = [],
+  dicas = {},
 }: {
   valor: Versao;
   aoTrocar: (versao: Versao) => void;
   rotulo?: string;
-  /** Página ainda sem versão limpa. */
-  desabilitarLimpa?: boolean;
-  /** Texto do title no botão "Limpa" (ex.: por que está desabilitado). */
-  dicaLimpa?: string;
+  /** Quais versões aparecem (na ordem de VERSOES). */
+  mostrar?: readonly Versao[];
+  /** Versões que aparecem, mas ainda não existem (ex.: página ainda não limpa). */
+  desabilitadas?: readonly Versao[];
+  /** Texto do title de cada botão (ex.: por que está desabilitado). */
+  dicas?: Partial<Record<Versao, string>>;
 }) {
-  const opcoes: { valor: Versao; texto: string }[] = [
-    { valor: "original", texto: "Original" },
-    { valor: "limpa", texto: "Limpa" },
-  ];
   return (
     <div role="group" aria-label={rotulo} className="inline-flex shrink-0 rounded-full border border-borda bg-white p-0.5">
-      {opcoes.map((opcao) => {
-        const ativo = valor === opcao.valor;
-        const desabilitado = opcao.valor === "limpa" && desabilitarLimpa;
+      {VERSOES.filter((v) => mostrar.includes(v)).map((opcao) => {
+        const ativo = valor === opcao;
         return (
           <button
-            key={opcao.valor}
+            key={opcao}
             type="button"
             aria-pressed={ativo}
-            disabled={desabilitado}
-            title={opcao.valor === "limpa" ? dicaLimpa : undefined}
-            onClick={() => aoTrocar(opcao.valor)}
+            disabled={desabilitadas.includes(opcao)}
+            title={dicas[opcao]}
+            onClick={() => aoTrocar(opcao)}
             className={
               "h-8 rounded-full px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-45 " +
               (ativo
@@ -42,7 +49,7 @@ export function TrocaVersao({
                 : "text-cacau hover:bg-rosa-bebe hover:text-espresso disabled:hover:bg-transparent")
             }
           >
-            {opcao.texto}
+            {TEXTOS[opcao]}
           </button>
         );
       })}

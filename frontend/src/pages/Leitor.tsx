@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErroApi } from "../api/cliente";
 import { useCapitulo } from "../api/consultas";
-import type { CapituloDetalhe } from "../api/tipos";
+import type { CapituloDetalhe, Pagina } from "../api/tipos";
 import { classesBotao } from "../components/Botao";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import { IconeAnterior, IconeBalao, IconeProximo, IconeVoltar } from "../components/Icones";
-import { TrocaVersao, type Versao } from "../components/TrocaVersao";
+import { TrocaVersao, VERSOES, type Versao } from "../components/TrocaVersao";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 import { formatarNumero } from "../utils/formatar";
 
@@ -18,11 +18,17 @@ export function Leitor() {
   const id = Number(useParams().id);
   const capitulo = useCapitulo(id);
   const dados = capitulo.data;
-  // "?versao=limpa" mostra as páginas sem o texto original (as que ainda não foram limpas ficam como no original).
+  // "?versao=limpa" mostra as páginas sem o texto original e "?versao=traduzida", com a tradução nos balões
+  // (cada página que ainda não tem essa versão aparece na mais pronta que tiver).
+  // Sem escolha no endereço, abre na versão mais pronta do capítulo.
   const [busca, setBusca] = useSearchParams();
-  const versao: Versao = busca.get("versao") === "limpa" ? "limpa" : "original";
-  const trocarVersao = (nova: Versao) =>
-    setBusca(nova === "limpa" ? { versao: "limpa" } : {}, { replace: true });
+  const pedida = busca.get("versao");
+  const versao: Versao = VERSOES.includes(pedida as Versao)
+    ? (pedida as Versao)
+    : dados
+      ? versaoMaisPronta(dados)
+      : "original";
+  const trocarVersao = (nova: Versao) => setBusca({ versao: nova }, { replace: true });
 
   useTituloDaAba(dados ? `${dados.obra_titulo} · Capítulo ${formatarNumero(dados.numero)}` : "Leitor");
 
@@ -71,6 +77,7 @@ function BarraSuperior({
   const pagina = usePaginaAtual(capitulo);
   const total = capitulo?.paginas.length ?? 0;
   const limpas = capitulo?.paginas.filter((p) => p.imagem_limpa_url).length ?? 0;
+  const traduzidas = capitulo?.paginas.filter((p) => p.imagem_traduzida_url).length ?? 0;
 
   return (
     <header className="sticky top-0 z-20 border-b border-borda/80 bg-leitor/95 backdrop-blur-sm">
@@ -96,17 +103,25 @@ function BarraSuperior({
           )}
         </div>
 
-        {/* Troca Original / Limpa, só quando o capítulo tem páginas limpas */}
+        {/* Troca Original / Limpa / Traduzida, só quando o capítulo tem páginas limpas */}
         {limpas > 0 && (
-          <span
-            title={
-              limpas < total
-                ? `${limpas} de ${total} páginas limpas. As outras aparecem como no original.`
-                : "Limpa: sem o texto original, com o desenho reconstruído."
-            }
-          >
-            <TrocaVersao valor={versao} aoTrocar={aoTrocarVersao} rotulo="Ver as páginas" />
-          </span>
+          <TrocaVersao
+            valor={versao}
+            aoTrocar={aoTrocarVersao}
+            rotulo="Ver as páginas"
+            mostrar={traduzidas > 0 ? VERSOES : ["original", "limpa"]}
+            dicas={{
+              original: "Original: como a página foi importada.",
+              limpa:
+                limpas < total
+                  ? `${limpas} de ${total} páginas limpas. As outras aparecem como no original.`
+                  : "Limpa: sem o texto original, com o desenho reconstruído.",
+              traduzida:
+                traduzidas < total
+                  ? `${traduzidas} de ${total} páginas com a tradução. As outras aparecem limpas ou como no original.`
+                  : "Traduzida: com a tradução nos balões.",
+            }}
+          />
         )}
 
         {capitulo && total > 0 && (
@@ -196,7 +211,7 @@ function Paginas({ capitulo, versao }: { capitulo: CapituloDetalhe; versao: Vers
           <img
             key={pagina.id}
             data-pagina={i + 1}
-            src={versao === "limpa" && pagina.imagem_limpa_url ? pagina.imagem_limpa_url : pagina.imagem_url}
+            src={imagemDaVersao(pagina, versao)}
             width={pagina.largura}
             height={pagina.altura}
             alt={`Página ${pagina.ordem} de ${capitulo.paginas.length}`}
@@ -212,6 +227,20 @@ function Paginas({ capitulo, versao }: { capitulo: CapituloDetalhe; versao: Vers
       <FimDoCapitulo capitulo={capitulo} />
     </>
   );
+}
+
+/** A versão mais pronta que alguma página do capítulo tem: traduzida > limpa > original. */
+function versaoMaisPronta(capitulo: CapituloDetalhe): Versao {
+  if (capitulo.paginas.some((p) => p.imagem_traduzida_url)) return "traduzida";
+  if (capitulo.paginas.some((p) => p.imagem_limpa_url)) return "limpa";
+  return "original";
+}
+
+/** A imagem da página na versão pedida; se ela ainda não existir, a mais pronta que houver antes dela. */
+function imagemDaVersao(pagina: Pagina, versao: Versao): string {
+  if (versao === "traduzida" && pagina.imagem_traduzida_url) return pagina.imagem_traduzida_url;
+  if (versao !== "original" && pagina.imagem_limpa_url) return pagina.imagem_limpa_url;
+  return pagina.imagem_url;
 }
 
 function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
