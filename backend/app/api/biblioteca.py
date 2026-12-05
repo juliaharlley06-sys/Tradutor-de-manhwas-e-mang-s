@@ -1,5 +1,6 @@
 """Rotas da biblioteca: obras, capítulos e páginas."""
 
+import json
 import shutil
 from typing import Literal
 
@@ -85,6 +86,19 @@ def pagina_out(pagina: Pagina) -> schemas.PaginaOut:
     )
 
 
+def alertas_visiveis(bloco: Bloco) -> list[dict]:
+    """Alertas "Conferir" que aparecem: nada se já conferido, sem tradução ou se fica no desenho."""
+    if bloco.conferido or not bloco.traducao:
+        return []
+    if not sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado):
+        return []
+    try:
+        alertas = json.loads(bloco.alertas_json or "[]")
+    except ValueError:
+        return []
+    return [a for a in alertas if isinstance(a, dict) and "tipo" in a and "mensagem" in a]
+
+
 def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
     return schemas.BlocoOut(
         id=bloco.id,
@@ -104,6 +118,8 @@ def bloco_out(bloco: Bloco) -> schemas.BlocoOut:
         parece_desenho=parece_desenho(bloco.texto_original, bloco.confianca, bloco.editado),
         marca_dagua=e_marca_dagua(bloco.texto_original),
         sera_apagado=sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado),
+        alertas=[schemas.AlertaOut(**a) for a in alertas_visiveis(bloco)],
+        conferido=bloco.conferido,
     )
 
 
@@ -118,6 +134,7 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         blocos_traduzidos=sum(1 for p in capitulo.paginas for b in p.blocos if b.traducao),
         paginas_limpas=sum(1 for p in capitulo.paginas if _estado_limpeza(p) == "feita"),
         paginas_prontas=sum(1 for p in capitulo.paginas if _estado_insercao(p) == "feita"),
+        textos_para_conferir=sum(1 for p in capitulo.paginas for b in p.blocos if alertas_visiveis(b)),
         capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
         criado_em=capitulo.criado_em,
     )

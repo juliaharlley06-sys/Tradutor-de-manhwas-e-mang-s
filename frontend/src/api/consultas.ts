@@ -141,6 +141,20 @@ function mudarBlocos(
   );
 }
 
+/**
+ * A página tinha a tradução nos balões: passa a mostrar na hora que a imagem precisa ser atualizada.
+ * Devolve true se a página estava em dia (e agora ficou desatualizada).
+ */
+function marcarInsercaoDesatualizada(cliente: QueryClient, capituloId: number, paginaId: number): boolean {
+  const capitulo = cliente.getQueryData<CapituloDetalhe>(chaves.capitulo(capituloId));
+  if (!capitulo?.paginas.some((p) => p.id === paginaId && p.insercao === "feita")) return false;
+  cliente.setQueryData<CapituloDetalhe>(chaves.capitulo(capituloId), {
+    ...capitulo,
+    paginas: capitulo.paginas.map((p) => (p.id === paginaId ? { ...p, insercao: "desatualizada" } : p)),
+  });
+  return true;
+}
+
 /** Recarrega o capítulo (a ordem dos textos pode ter mudado) e a contagem de textos na obra. */
 function recarregarDepoisDeMudar(cliente: QueryClient, capituloId: number) {
   cliente.invalidateQueries({ queryKey: chaves.capitulo(capituloId) });
@@ -153,10 +167,19 @@ export function useCorrigirBloco(capituloId: number) {
     mutationFn: ({ bloco, correcao }: { bloco: Bloco; correcao: CorrecaoBloco }) => corrigirBloco(bloco.id, correcao),
     onSuccess: (novo, { bloco, correcao }) => {
       mudarBlocos(cliente, capituloId, novo.pagina_id, (blocos) => blocos.map((b) => (b.id === novo.id ? novo : b)));
+      // A tradução mudou numa página que já tinha a tradução nos balões: a imagem ficou desatualizada
+      // (mostra o aviso "Atualizar esta página" na hora, sem esperar recarregar).
+      const imagemMudou =
+        novo.traducao !== bloco.traducao && marcarInsercaoDesatualizada(cliente, capituloId, novo.pagina_id);
       // Mudou o texto, a área ou o apagar/manter: a limpeza da página pode ter ficado desatualizada.
-      const soTraducao = Object.keys(correcao).every((campo) => campo === "traducao");
-      // Um texto passou a ter (ou deixou de ter) tradução: atualiza as contagens "X de Y traduzidos".
-      if (!soTraducao || Boolean(bloco.traducao) !== Boolean(novo.traducao)) recarregarDepoisDeMudar(cliente, capituloId);
+      const soTraducao = Object.keys(correcao).every((campo) => campo === "traducao" || campo === "conferido");
+      // Um texto passou a ter (ou deixou de ter) tradução ou aviso "Conferir": atualiza as contagens
+      // ("X de Y traduzidos", "N para conferir").
+      const mudouContagem =
+        Boolean(bloco.traducao) !== Boolean(novo.traducao) ||
+        (bloco.alertas?.length ?? 0) > 0 !== (novo.alertas?.length ?? 0) > 0;
+      // (Imagem desatualizada também muda a contagem de páginas prontas.)
+      if (!soTraducao || mudouContagem || imagemMudou) recarregarDepoisDeMudar(cliente, capituloId);
     },
   });
 }

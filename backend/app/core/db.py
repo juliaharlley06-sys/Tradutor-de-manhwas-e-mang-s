@@ -40,6 +40,8 @@ def migrar() -> None:
             "traducao": "TEXT",
             "traducao_editada": "BOOLEAN NOT NULL DEFAULT 0",
             "apagar": "BOOLEAN",
+            "alertas_json": "TEXT NOT NULL DEFAULT '[]'",
+            "conferido": "BOOLEAN NOT NULL DEFAULT 0",
         },
     }
     with engine.begin() as conexao:

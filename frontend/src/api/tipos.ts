@@ -28,12 +28,31 @@ export interface CapituloResumo {
   paginas_limpas: number;
   /** Páginas com a tradução colocada nos balões e em dia (as "desatualizadas" não contam). */
   paginas_prontas: number;
+  /** Traduções com o aviso "Conferir" que a usuária ainda não conferiu. */
+  textos_para_conferir: number;
   capa_url: string | null;
   criado_em: string;
 }
 
 export interface ObraDetalhe extends ObraResumo {
   capitulos: CapituloResumo[];
+}
+
+/**
+ * Por que vale conferir uma tradução:
+ * "ingles" = alguma palavra ficou em inglês; "sobra" = um pedaço ficou sem traduzir;
+ * "a_mais" = a tradução tem coisa que não está no original; "a_menos" = pulou um pedaço;
+ * "sentido" = traduzindo de volta, o sentido ficou diferente.
+ */
+export type TipoAlerta = "ingles" | "sobra" | "a_mais" | "a_menos" | "sentido";
+
+/** Um aviso "Conferir" de uma tradução. */
+export interface Alerta {
+  tipo: TipoAlerta;
+  /** Frase pronta, em português, para mostrar. */
+  mensagem: string;
+  /** Só no "ingles": as palavras que ficaram em inglês, como aparecem na tradução (ex.: ["REAPER"]). */
+  palavras: string[];
 }
 
 /**
@@ -67,6 +86,10 @@ export interface Bloco {
   marca_dagua: boolean;
   /** Decisão final: este texto vai ser apagado na limpeza? */
   sera_apagado: boolean;
+  /** Avisos "Conferir" da tradução. Vem vazio se já foi conferida, se não tem tradução ou se fica no desenho. */
+  alertas: Alerta[];
+  /** A usuária disse que a tradução "Está certa". */
+  conferido: boolean;
 }
 
 /** Limpeza de uma página: não feita, feita, ou feita mas os textos mudaram depois ("desatualizada"). */
@@ -133,6 +156,8 @@ export interface CorrecaoBloco {
   traducao?: string;
   /** Na limpeza: "sim" = apagar do desenho, "nao" = manter, "auto" = o app decide. */
   apagar?: EscolhaApagar;
+  /** true = "Está certo" (o aviso "Conferir" some); false = volta a mostrar o aviso. */
+  conferido?: boolean;
   x?: number;
   y?: number;
   largura?: number;
@@ -241,6 +266,8 @@ export interface PedidoTraduzir {
   refazer?: boolean;
   /** Tradutor desta vez; vazio = o padrão das Configurações. */
   motor?: Motor;
+  /** Só estes textos (ex.: depois de ensinar uma palavra no glossário), menos os corrigidos à mão. */
+  blocos?: number[];
 }
 
 // ---------- Glossário da obra ----------

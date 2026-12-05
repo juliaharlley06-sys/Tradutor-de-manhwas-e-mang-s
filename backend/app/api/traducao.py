@@ -114,7 +114,7 @@ def traduzir(capitulo_id: int, dados: schemas.Traduzir, db: Session = Depends(ge
     if qual_motor == "claude" and not configurada:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SEM_CHAVE)
     return iniciar_tarefa_do_capitulo(
-        lambda tid: traduzir_capitulo(tid, capitulo_id, dados.refazer, qual_motor), capitulo_id
+        lambda tid: traduzir_capitulo(tid, capitulo_id, dados.refazer, qual_motor, dados.blocos), capitulo_id
     )
 
 

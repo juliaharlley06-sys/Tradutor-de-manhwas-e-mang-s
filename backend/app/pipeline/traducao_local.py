@@ -30,6 +30,9 @@ TAMANHO_DOWNLOAD = "1,4 GB"
 CODIGOS = {"ja": "jpn_Jpan", "ko": "kor_Hang", "zh": "zho_Hans", "en": "eng_Latn"}
 DESTINO = "por_Latn"
 LOTE = 8  # textos traduzidos juntos
+OPCOES = 4  # opções geradas por texto; a conferência escolhe a melhor
+EMPATE = 0.05  # opções com nota até essa distância da melhor são desempatadas pela tradução de volta
+PESO_DA_VOLTA = 0.5  # quanto a semelhança da volta com o original pesa no desempate
 
 _LETRA = re.compile(r"[^\W\d_]")
 
@@ -49,7 +52,7 @@ def deve_manter(texto: str) -> bool:
     return e_marca_dagua(texto) or not _LETRA.search(texto)
 
 
-def _esta_em_caixa_alta(texto: str) -> bool:
+def esta_em_caixa_alta(texto: str) -> bool:
     letras = [c for c in texto if c.isalpha() and c.upper() != c.lower()]  # só letras com maiúscula
     return len(letras) >= 2 and all(c.isupper() for c in letras)
 
@@ -99,7 +102,7 @@ HONORIFICOS: dict[str, list[tuple[re.Pattern, str]]] = {
 def preparar_texto(texto: str, glossario: list[TermoTroca], idioma: str = "") -> tuple[str, bool]:
     """Devolve (texto pronto para o tradutor, se a resposta deve voltar em caixa alta)."""
     texto = " ".join(texto.split())
-    caixa_alta = _esta_em_caixa_alta(texto)
+    caixa_alta = esta_em_caixa_alta(texto)
     if caixa_alta:
         texto = _frase_normal(texto)
     texto = aplicar_glossario(texto, glossario)
@@ -137,14 +140,45 @@ _PALAVRAS_BR = {
     "bué": "muito", "casa de banho": "banheiro", "pequeno-almoço": "café da manhã",
     "a sério": "sério", "porquê": "por quê", "o que é que": "o que", "porque é que": "por que",
     "quem é que": "quem", "onde é que": "onde", "como é que": "como", "te metas": "se meta",
+    "toda a gente": "todo mundo", "de certeza": "com certeza", "frialdade": "frieza",
+    "registo": "registro", "registos": "registros", "receção": "recepção", "perceber": "entender",
+    "percebo": "entendo", "percebi": "entendi", "percebeu": "entendeu", "a gente toda": "todo mundo",
+    "percebe": "entende", "percebem": "entendem",
 }
+# Ortografia antiga de Portugal ("correcção", "objectivo", "óptimo"): (padrão, letra que fica).
+_ORTOGRAFIA_PT = [
+    # "acção", "direcção", "correcção" → "ação", "direção", "correção" (não "infecção", "ficção").
+    (re.compile(r"\b(a|rea|reda|transa|dire|corre|sele|prote|cole|inspe|obje|se)cç", re.IGNORECASE), "ç"),
+    # "correcto", "director", "objectivo", "exacto", "actual" → "correto", "diretor", "objetivo"…
+    (re.compile(r"\b(corre|dire|obje|exa|efe|a|prote|cole|sele|inspe)ct(?=\w)", re.IGNORECASE), "t"),
+    (re.compile(r"\b(ó)pt(?=im)", re.IGNORECASE), "t"),
+]
+# "ter a certeza" → "ter certeza"; "tenho de ir" → "tenho que ir"; "precisa de estar" → "precisa estar".
+_A_CERTEZA = re.compile(r"\b(tenho|tem|temos|têm|tinha|tinham|ter|tenha|terá|teria)\s+a\s+certeza\b", re.IGNORECASE)
+_DEPOIS_DO_DE = r"(?=(?:(?:me|te|se|nos|lhe)\s+)?\w*[aeiô]r\b)"  # verbo no infinitivo (com pronome)
+_TER_DE = re.compile(
+    r"\b(tenho|tem|temos|têm|tinha|tinham|ter|tenha|terá|teria|teremos|tive|teve)\s+de\s+" + _DEPOIS_DO_DE,
+    re.IGNORECASE,
+)
+_PRECISAR_DE = re.compile(
+    r"\b(preciso|precisa|precisamos|precisam|precisava|precisavam|precisar)\s+de\s+" + _DEPOIS_DO_DE,
+    re.IGNORECASE,
+)
+# "não tem que te preocupar" → "não tem que se preocupar" (com "você", o reflexivo é "se").
+_TE_REFLEXIVO = re.compile(
+    r"\b(tem que|precisa|pode|vai|deve|não)\s+te\s+(?=(preocupar|esquecer|lembrar|acalmar|sentar|levantar|"
+    r"mexer|meter|apressar|machucar|arrepender|preocupe|esqueça|lembre|acalme|mexa|meta|apresse)\b)",
+    re.IGNORECASE,
+)
+# Futuro do subjuntivo com "tu": "se olhares" → "se olhar".
+_SE_TU = re.compile(r"\b(se|quando|quem|enquanto)\s+(\w+?[aei]r)es\b", re.IGNORECASE)
 _PADRAO_BR = re.compile(
     r"(?<!\w)(" + "|".join(sorted(map(re.escape, _PALAVRAS_BR), key=len, reverse=True)) + r")(?!\w)",
     re.IGNORECASE,
 )
 _ESTAR_A = re.compile(
     r"\b(estou|está|estás|estamos|estão|estava|estavas|estávamos|estavam|esteja|fica|ficou|"
-    r"continua|continuo|anda|ando)\s+a\s+(\w+?)(ar|er|ir|or)\b",
+    r"continua|continuo|anda|ando)(\s+(?:só|sempre|ainda|já|apenas|mesmo|também))?\s+a\s+(\w+?)(ar|er|ir|or)\b",
     re.IGNORECASE,
 )
 _GERUNDIO = {"ar": "ando", "er": "endo", "ir": "indo", "or": "ondo"}
@@ -160,10 +194,12 @@ def _mesmo_formato(modelo: str, troca: str) -> str:
 
 
 def abrasileirar(texto: str) -> str:
-    # "estou a comer" → "estou comendo"
-    texto = _ESTAR_A.sub(
-        lambda m: f"{m.group(1)} {m.group(2)}{_GERUNDIO[m.group(3).lower()]}", texto
-    )
+    # "estou a comer" → "estou comendo"; "estava só a confortar" → "estava só confortando"
+    def gerundio(m: re.Match) -> str:
+        fim = _GERUNDIO[m.group(4).lower()]
+        return f"{m.group(1)}{m.group(2) or ''} {m.group(3)}{fim.upper() if m.group(4).isupper() else fim}"
+
+    texto = _ESTAR_A.sub(gerundio, texto)
     # "afasta-te" → "te afasta"; "Diz-me" → "Me diz"
     def inverter(m: re.Match) -> str:
         verbo, pronome = m.group(1), m.group(2)
@@ -173,6 +209,14 @@ def abrasileirar(texto: str) -> str:
 
     texto = _ENCLISE.sub(inverter, texto)
     texto = _PADRAO_BR.sub(lambda m: _mesmo_formato(m.group(1), _PALAVRAS_BR[m.group(1).lower()]), texto)
+    texto = _A_CERTEZA.sub(lambda m: f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'certeza')}", texto)
+    texto = _TER_DE.sub(lambda m: f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'que')} ", texto)
+    texto = _PRECISAR_DE.sub(lambda m: f"{m.group(1)} ", texto)
+    texto = _SE_TU.sub(lambda m: f"{m.group(1)} {m.group(2)}", texto)
+    texto = _TE_REFLEXIVO.sub(lambda m: f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'se')} ", texto)
+    for padrao, letra in _ORTOGRAFIA_PT:
+        # Tira a letra que sobra (o "c" de "acção", o "p" de "óptimo"), mantendo maiúsculas.
+        texto = padrao.sub(lambda m, l=letra: m.group(1) + (l.upper() if m.group(0).isupper() else l), texto)
     # espaço sobrando antes da pontuação ("A ." → "A.")
     return re.sub(r"\s+([.,!?…;:])", r"\1", texto).strip()
 
@@ -217,28 +261,80 @@ class TradutorLocal:
         self._tokenizador = None
         gc.collect()
 
-    def traduzir(self, textos: list[str], idioma: str) -> list[str]:
-        """Traduz textos já preparados (ver preparar_texto). Precisa de carregar() antes."""
-        origem = CODIGOS[idioma]
+    def _gerar(self, textos: list[str], origem: str, destino: str, opcoes: int) -> list[list[tuple[str, float]]]:
+        """Traduz e devolve, para cada texto, as `opcoes` melhores (texto, nota do modelo)."""
         tok = self._tokenizador
         fontes = [[origem, *tok.encode(t, add_special_tokens=False).tokens, "</s>"] for t in textos]
         resultados = self._modelo.translate_batch(
             fontes,
-            target_prefix=[[DESTINO]] * len(fontes),
-            beam_size=4,
+            target_prefix=[[destino]] * len(fontes),
+            beam_size=max(4, opcoes),
+            num_hypotheses=opcoes,
+            return_scores=True,
             max_batch_size=LOTE,
             max_decoding_length=256,
             repetition_penalty=1.1,
         )
         saida = []
-        for fonte, resultado in zip(textos, resultados, strict=True):
-            tokens = [t for t in resultado.hypotheses[0] if t != DESTINO]
-            ids = [i for i in (tok.token_to_id(t) for t in tokens) if i is not None]
-            traducao = tok.decode(ids, skip_special_tokens=True)
-            if not fonte.lstrip().startswith(("-", "–", "—")):
-                traducao = re.sub(r"^\s*[-–—]\s+", "", traducao)  # travessão inventado
-            saida.append(abrasileirar(traducao))
+        for resultado in resultados:
+            hipoteses = []
+            for tokens, nota in zip(resultado.hypotheses, resultado.scores, strict=True):
+                ids = [i for i in (tok.token_to_id(t) for t in tokens if t != destino) if i is not None]
+                hipoteses.append((tok.decode(ids, skip_special_tokens=True), nota))
+            saida.append(hipoteses)
         return saida
+
+    def traduzir(self, textos: list[str], idioma: str) -> list[str]:
+        """Traduz textos já preparados (ver preparar_texto). Precisa de carregar() antes.
+
+        O tradutor gera algumas opções por texto e fica a que tem menos problemas (coisa
+        inventada, nome trocado, sentido diferente…), segundo a conferência.
+        """
+        return [traducao for traducao, _volta in self.traduzir_e_conferir(textos, idioma)]
+
+    def traduzir_e_conferir(self, textos: list[str], idioma: str) -> list[tuple[str, str]]:
+        """Como `traduzir`, mas devolve também a tradução de volta da opção escolhida
+        (para o alerta de sentido).
+
+        1. o tradutor gera algumas opções por texto; cada uma ganha uma nota (a do próprio tradutor,
+           menos os problemas que a conferência acha: coisa inventada, nome trocado…);
+        2. as opções quase empatadas com a melhor são traduzidas de volta, e ganha a que volta mais
+           parecida com o original (desempata "O perdedor…" × "O vencedor…").
+        """
+        from app.pipeline import conferencia
+
+        finalistas: list[list[tuple[str, float]]] = []
+        for fonte, opcoes in zip(textos, self._gerar(textos, CODIGOS[idioma], DESTINO, OPCOES), strict=True):
+            notas: dict[str, float] = {}
+            for traducao, nota_do_modelo in opcoes:
+                if not fonte.lstrip().startswith(("-", "–", "—")):
+                    traducao = re.sub(r"^\s*[-–—]\s+", "", traducao)  # travessão inventado
+                traducao = conferencia.devolver_nomes(fonte, abrasileirar(traducao), idioma)
+                nota = conferencia.nota_da_opcao(fonte, traducao, nota_do_modelo, idioma)
+                if traducao and nota > notas.get(traducao, -1e9):
+                    notas[traducao] = nota
+            melhor = max(notas.values(), default=0.0)
+            finalistas.append(
+                sorted(((t, n) for t, n in notas.items() if n >= melhor - EMPATE), key=lambda x: -x[1])[:3]
+            )
+
+        todas = [traducao for opcoes in finalistas for traducao, _ in opcoes]
+        voltas = iter(self.traduzir_de_volta(todas, idioma))
+        saida = []
+        for fonte, opcoes in zip(textos, finalistas, strict=True):
+            avaliadas = [(t, n + PESO_DA_VOLTA * conferencia.semelhanca(fonte, v), v) for (t, n), v in zip(opcoes, voltas)]
+            if not avaliadas:
+                saida.append(("", ""))
+                continue
+            traducao, _nota, volta = max(avaliadas, key=lambda x: x[1])
+            saida.append((traducao, volta))
+        return saida
+
+    def traduzir_de_volta(self, traducoes: list[str], idioma: str) -> list[str]:
+        """Traduz do português de volta para o idioma original (para conferir o sentido)."""
+        if not traducoes:
+            return []
+        return [opcoes[0][0] for opcoes in self._gerar(traducoes, DESTINO, CODIGOS[idioma], 1)]
 
 
 tradutor_local = TradutorLocal()

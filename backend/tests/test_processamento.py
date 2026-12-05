@@ -33,7 +33,7 @@ class LeitorFalso:
     def ler_pagina(self, caminho, idioma):
         self.paginas_lidas += 1
         caixa = [[20, 20], [200, 20], [200, 50], [20, 50]]
-        return [BlocoDetectado(20, 20, 181, 31, "HELLO!", 0.97, False, [Linha("HELLO!", 0.97, caixa)])]
+        return [BlocoDetectado(20, 20, 181, 31, "HELLO, MY FRIEND!", 0.97, False, [Linha("HELLO, MY FRIEND!", 0.97, caixa)])]
 
 
 class TradutorFalso:
@@ -49,8 +49,9 @@ class TradutorFalso:
     def descarregar(self):
         pass
 
-    def traduzir(self, textos, idioma):
-        return ["Olá!" for _ in textos]
+    def traduzir_e_conferir(self, textos, idioma):
+        # (tradução, tradução de volta)
+        return [("Olá, meu amigo!", "Hello, my friend!") for _ in textos]
 
 
 class ReconstrutorFalso(TradutorFalso):
@@ -127,7 +128,7 @@ def test_processar_faz_tudo_numa_tarefa_so(falsos):
         pagina = detalhe["paginas"][0]
         assert pagina["insercao"] == "feita" and "versao=traduzida" in pagina["imagem_traduzida_url"]
         assert client.get(pagina["imagem_traduzida_url"]).headers["content-type"] == "image/png"
-        assert all(b["traducao"] == "OLÁ!" for p in detalhe["paginas"] for b in p["blocos"])
+        assert all(b["traducao"] == "OLÁ, MEU AMIGO!" for p in detalhe["paginas"] for b in p["blocos"])
         assert client.get(f"/api/obras/{obra['id']}").json()["idioma_original"] == "en"
 
         # De novo: nada para refazer, cada passo diz que já estava feito.
@@ -160,7 +161,7 @@ def test_erro_no_meio_para_e_continua_depois(falsos, monkeypatch):
 
         raise ErroImportacao("Sem internet.")
 
-    monkeypatch.setattr(TradutorFalso, "traduzir", quebrar)
+    monkeypatch.setattr(TradutorFalso, "traduzir_e_conferir", quebrar)
     with TestClient(app) as client:
         _obra, cap = _capitulo(client, "en")
         tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])

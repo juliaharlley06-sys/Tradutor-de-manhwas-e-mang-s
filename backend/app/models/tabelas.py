@@ -123,5 +123,9 @@ class Bloco(Base):
     traducao_editada: Mapped[bool] = mapped_column(Boolean, default=False)
     # Apagar este texto do desenho na limpeza? None = automático (não apaga o que parece desenho).
     apagar: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Sinais de tradução que vale conferir (lista JSON de {tipo, mensagem}; ver pipeline/conferencia.py).
+    alertas_json: Mapped[str] = mapped_column(Text, default="[]")
+    # True quando a usuária olhou os alertas e disse que a tradução está certa.
+    conferido: Mapped[bool] = mapped_column(Boolean, default=False)
 
     pagina: Mapped[Pagina] = relationship(back_populates="blocos")

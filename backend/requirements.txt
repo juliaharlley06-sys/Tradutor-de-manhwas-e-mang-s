@@ -14,3 +14,4 @@ ctranslate2
 tokenizers
 huggingface_hub
 opencv-python-headless
+wordfreq>=3.1

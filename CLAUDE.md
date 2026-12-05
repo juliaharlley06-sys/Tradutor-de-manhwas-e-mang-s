@@ -90,7 +90,8 @@ backend/
     api/          # rotas FastAPI
     core/         # configuração, banco de dados
     models/       # modelos SQLAlchemy e schemas Pydantic
-    pipeline/     # importacao, download_url, ocr, traducao (Claude), traducao_local, marcas,
+    pipeline/     # importacao, download_url, ocr, traducao (Claude), traducao_local, marcas, conferencia,
+                  # falas_curtas, correcao_ocr, dicionario,
                   # limpeza (inpainting), insercao (letreiramento); falta: exportacao
     assets/       # arquivos que vão junto com o app (ex.: fontes, com a licença ao lado)
     services/     # orquestração das etapas e fila de processamento
@@ -132,7 +133,14 @@ Frontend (dentro de `frontend/`):
   - marcas d'água e créditos (sites, "visit our website", discord…) mantidos iguais;
   - `abrasileirar()` troca formas de Portugal pelas do Brasil (tu → você, "estou a fazer" → "estou fazendo", ênclise → próclise, vocabulário). Só ficam palavras sem outro sentido: "metas", "falas" e "chamas" ficam de fora por serem substantivos.
 
+  Consertos extras (todos no serviço `_traduzir_lote_local`, na ordem):
+  - **falas curtas** (`pipeline/falas_curtas.py`): "Hey.", "B-but...", "Really?!" usam uma lista pronta (en/ja/ko), porque o modelo inventa nelas; sons e interjeições ficam iguais; gagueira, reticências iniciais e pontuação são mantidas. Não vale se o glossário mexe no texto;
+  - **erros de leitura** (`pipeline/correcao_ocr.py`, só inglês, com o dicionário `wordfreq` em `pipeline/dicionario.py`): palavras grudadas ("ANDI" → "AND I"), acento que o inglês não tem ("RÉAPER"), letras trocadas ("ENOLIGH" → "ENOUGH"). Só mexe em palavra rara quando o conserto dá palavras comuns; o texto guardado não muda;
+  - a gagueira sai antes de traduzir e volta depois ("B-BUT I" → "M-MAS EU");
+  - **escolha entre opções** (`traduzir_e_conferir`): o modelo gera 4 opções; cada uma ganha nota (a do modelo, menos coisa inventada, travessão inventado, nome trocado); as quase empatadas (até 0,05) são traduzidas de volta e ganha a que volta mais parecida com o original ("O perdedor" × "O vencedor"). Palavra que ficou em inglês **não** tira nota (o modelo a trocava por outra errada: "Reaper" → "Ceia"); vira só alerta.
+
   O tradutor padrão fica salvo em `data/configuracoes.json` (`motor_traducao`). Sem escolha salva, vale o Claude se houver chave, senão o gratuito. `POST /traduzir` aceita `motor` para uma vez só.
+- **Conferência das traduções** (`backend/app/pipeline/conferencia.py`): toda tradução (Claude ou gratuita) grava em `Bloco.alertas_json` os sinais de que vale conferir: `ingles` (palavra ficou em inglês, decidido comparando a frequência em inglês e em português; nomes, "Lady"/"Sir" e palavras do glossário não contam; traz `palavras` para o atalho do glossário), `sobra` (pedaço em japonês/coreano sem traduzir), `a_mais` (inventou), `a_menos` (pulou um pedaço) e `sentido` (só gratuito, só inglês, só frases de 4+ palavras: a tradução de volta ficou diferente do original). `BlocoOut.alertas` mostra os alertas só se o texto tem tradução, não foi conferido (`Bloco.conferido`, "Está certo" pelo PATCH) e será apagado; `CapituloResumo.textos_para_conferir` conta. Tradução nova que muda o texto zera `conferido`; corrigir à mão zera os alertas. `POST /traduzir` aceita `blocos` para traduzir de novo só alguns textos (usado depois de ensinar um termo no glossário).
 - **Limpeza** (`backend/app/pipeline/limpeza.py`, tarefa em `backend/app/services/limpeza.py`, rotas em `backend/app/api/limpeza.py`): para cada texto, a máscara vem das linhas do OCR (`linhas_json`), ou do retângulo do bloco, alargada em proporção à altura das letras. Depois:
   - **Fundo liso** (anel em volta com uma cor só, como o balão branco): preenche com um degradê de 2º grau ajustado ao anel, sem manchas.
   - **Fundo com desenho:** LaMa treinado em mangá/anime (`ogkalu/lama-manga-onnx-dynamic`, revisão fixa, Apache 2.0, 200 MB em `data/modelos/`, ONNX na CPU) só num recorte em volta do texto, com máscara mais larga, correção de tom pelo anel e máscara espelhada junto na borda da página (senão o modelo copia letras do espelho).

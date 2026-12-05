@@ -38,6 +38,7 @@ def _esperar(client, tarefa_id):
 
 
 def _bloco(pagina_id, ordem, texto, **extra):
+    extra.setdefault("confianca", 0.95)  # lido com segurança (senão parece desenho e fica na página)
     return Bloco(pagina_id=pagina_id, ordem=ordem, x=10, y=10 + ordem * 50, largura=100, altura=40,
                  texto_original=texto, **extra)
 
@@ -388,9 +389,9 @@ class TradutorLocalFalso:
     def descarregar(self):
         self.carregado = False
 
-    def traduzir(self, textos, idioma):
+    def traduzir_e_conferir(self, textos, idioma):
         self.recebidos.append((list(textos), idioma))
-        return [f"pt {t.lower()}" for t in textos]
+        return [(f"pt {t.lower()}", t) for t in textos]  # (tradução, tradução de volta)
 
 
 def test_escolher_tradutor_padrao(sem_credencial_no_computador):
@@ -424,7 +425,7 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
         assert claude_falso.pedidos == []
         assert falso.carregado is False  # liberou a memória no fim
 
-        [(textos, idioma)] = falso.recebidos
+        [(textos, idioma)] = falso.recebidos[:1]
         assert idioma == "en"
         # Caixa alta vira frase normal (e o nome do glossário fica igual).
         assert textos == ["Hello, Mina!", "I'm hungry."]
@@ -435,6 +436,28 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
         assert blocos[marca_id]["traducao"] == "VISIT OUR WEBSITE: EZMANGA.ORG"
         assert blocos[tchau]["traducao"] == "TCHAUZINHO"
         assert blocos[vazio]["traducao"] is None
+
+        # "HUNGRY" ficou em inglês na tradução: vira alerta "Conferir".
+        assert [a["tipo"] for a in blocos[fome]["alertas"]] == ["ingles"]
+        assert "HUNGRY" in blocos[fome]["alertas"][0]["mensagem"]
+        assert blocos[fome]["alertas"][0]["palavras"] == ["HUNGRY"]
+        assert blocos[marca_id]["alertas"] == [] and blocos[ola]["alertas"] == []
+        capitulo_api = f"/api/capitulos/{capitulo['capitulo_id']}"
+        resumo = client.get(f"/api/obras/{capitulo['obra_id']}").json()["capitulos"][0]
+        assert resumo["textos_para_conferir"] == 1
+        # "Está certo": o alerta some.
+        conferido = client.patch(f"/api/blocos/{fome}", json={"conferido": True}).json()
+        assert conferido["conferido"] is True and conferido["alertas"] == []
+        resumo = client.get(f"/api/obras/{capitulo['obra_id']}").json()["capitulos"][0]
+        assert resumo["textos_para_conferir"] == 0
+
+        # Ensinar no glossário e traduzir de novo só aquele texto: a tradução muda e volta a ser conferida.
+        client.post(f"/api/obras/{capitulo['obra_id']}/glossario", json={"original": "hungry", "traducao": "faminto"})
+        tarefa = _esperar(client, client.post(f"{capitulo_api}/traduzir", json={"blocos": [fome]}).json()["tarefa_id"])
+        assert tarefa["estado"] == "concluida", tarefa
+        assert falso.recebidos[-1][0] == ["I'm faminto."]
+        bloco = next(b for p in client.get(capitulo_api).json()["paginas"] for b in p["blocos"] if b["id"] == fome)
+        assert bloco["traducao"] == "PT I'M FAMINTO." and bloco["conferido"] is False and bloco["alertas"] == []
 
 
 def test_preparar_texto_para_o_tradutor_gratuito():

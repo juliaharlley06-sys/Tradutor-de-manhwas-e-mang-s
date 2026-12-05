@@ -1,8 +1,25 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as EventoPonteiro, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as EventoPonteiro,
+  type ReactNode,
+} from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ErroApi, mensagemDeErro } from "../api/cliente";
-import { useAdicionarBloco, useApagarBloco, useCapitulo, useCorrigirBloco, useObra } from "../api/consultas";
+import { capituloOcupado, ErroApi, mensagemDeErro } from "../api/cliente";
+import {
+  useAdicionarBloco,
+  useApagarBloco,
+  useCapitulo,
+  useCorrigirBloco,
+  useCorrigirTermo,
+  useCriarTermo,
+  useGlossario,
+  useObra,
+} from "../api/consultas";
 import {
   erroDaInsercao,
   esquecerInsercao,
@@ -15,8 +32,16 @@ import {
 import { leituraEmAndamento, useLeitura, type Leitura } from "../api/leituras";
 import { limpezaEmAndamento, useLimpeza, type Limpeza } from "../api/limpezas";
 import { processamentoEmAndamento, useProcessamento } from "../api/processamentos";
-import { traducaoEmAndamento, useTraducao, type Traducao } from "../api/traducoes";
-import type { AreaNova, Bloco, CapituloDetalhe, EscolhaApagar, Idioma, Pagina } from "../api/tipos";
+import {
+  erroDaTraducao,
+  esquecerTraducao,
+  iniciarTraducao,
+  traducaoEmAndamento,
+  traducaoTerminou,
+  useTraducao,
+  type Traducao,
+} from "../api/traducoes";
+import type { Alerta, AreaNova, Bloco, CapituloDetalhe, EscolhaApagar, Idioma, Pagina } from "../api/tipos";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { classesEntrada } from "../components/Campo";
@@ -29,12 +54,14 @@ import {
   IconeBorracha,
   IconeEscrever,
   IconeFechar,
+  IconeGlossario,
   IconeLivro,
   IconeLixeira,
   IconeProcessar,
   IconeProximo,
   IconeRecomecar,
   IconeTraduzir,
+  IconeVisto,
   IconeVoltar,
 } from "../components/Icones";
 import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
@@ -88,11 +115,39 @@ export function RevisarTextos() {
 
   useTituloDaAba(dados ? `Revisar textos · ${dados.obra_titulo} · Capítulo ${formatarNumero(dados.numero)}` : "Revisar textos");
 
+  // "Próximo para conferir": o texto que deve ser selecionado (mesmo se estiver em outra página).
+  const [alvo, setAlvo] = useState<AlvoTexto | null>(null);
+  // O texto selecionado agora na página (para saber de onde partir o "Próximo").
+  const selecionadoAgora = useRef<number | null>(null);
+  const paraConferir = dados ? textosParaConferir(dados) : [];
+
   function irPara(n: number) {
     if (n < 1 || n > total || n === numero) return;
+    setAlvo(null);
     setBusca({ pagina: String(n) }, { replace: true });
     window.scrollTo({ top: 0 });
   }
+
+  /** Vai para o próximo texto com aviso "Conferir", depois do selecionado (volta ao começo no fim). */
+  function proximoParaConferir() {
+    if (paraConferir.length === 0) return;
+    const atual = pagina?.blocos.find((b) => b.id === selecionadoAgora.current);
+    const ordemAtual = atual?.ordem ?? 0;
+    const proximo =
+      paraConferir.find((x) => x.numero > numero || (x.numero === numero && x.bloco.ordem > ordemAtual)) ??
+      paraConferir[0];
+    setAlvo({ blocoId: proximo.bloco.id, vez: Date.now() });
+    if (proximo.numero !== numero) setBusca({ pagina: String(proximo.numero) }, { replace: true });
+  }
+
+  // Veio da página da obra pelo "N para conferir" (?conferir): já abre no primeiro.
+  const pediuConferir = busca.has("conferir");
+  useEffect(() => {
+    if (!pediuConferir || !dados) return;
+    const primeiro = textosParaConferir(dados)[0];
+    if (primeiro) setAlvo({ blocoId: primeiro.bloco.id, vez: Date.now() });
+    setBusca({ pagina: String(primeiro?.numero ?? numero) }, { replace: true });
+  }, [pediuConferir, dados]); // só uma vez, quando os dados chegam
 
   // Deixa a próxima página já baixada, para a troca ser rápida.
   const proxima = dados?.paginas[numero];
@@ -119,6 +174,8 @@ export function RevisarTextos() {
           dados &&
           setPedidoProcessar({ capituloId: dados.id, numero: dados.numero, feito: estadoDoCapitulo(dados) })
         }
+        paraConferir={paraConferir.length}
+        aoConferir={proximoParaConferir}
       />
 
       <main>
@@ -163,6 +220,14 @@ export function RevisarTextos() {
             aoTrocarVersao={setVersao}
             podeLer={obra.data != null}
             aoLerTexto={() => setPedidoLeitura({ capituloId: dados.id, numero: dados.numero, refazer: false })}
+            alvo={alvo}
+            aoMudarSelecao={(blocoId) => {
+              selecionadoAgora.current = blocoId;
+            }}
+            paraConferir={paraConferir}
+            aoProximoConferir={proximoParaConferir}
+            // Depois de traduzir de novo: escreve a tradução nova nas páginas que mudaram.
+            aoAtualizarImagens={() => setPedidoColocar({ capituloId: dados.id, numero: dados.numero, refazer: false })}
           />
         )}
       </main>
@@ -246,6 +311,8 @@ function BarraRevisao({
   aoColocar,
   processando,
   aoProcessar,
+  paraConferir,
+  aoConferir,
 }: {
   capitulo?: CapituloDetalhe;
   numero: number;
@@ -260,12 +327,15 @@ function BarraRevisao({
   aoColocar: (refazer: boolean) => void;
   processando: boolean;
   aoProcessar: () => void;
+  /** Quantos textos do capítulo têm o aviso "Conferir". */
+  paraConferir: number;
+  aoConferir: () => void;
 }) {
   // "Processar" é a ação principal enquanto faltar alguma etapa (ou enquanto roda).
   const mostrarProcessar = capitulo != null && !lendo && (processando || !capituloPronto(estadoDoCapitulo(capitulo)));
   return (
     <header className="sticky top-0 z-30 h-barra border-b border-borda/80 bg-leitor/95 backdrop-blur-sm">
-      <nav aria-label="Revisão" className="mx-auto flex h-full max-w-[90rem] items-center gap-1.5 px-2 sm:gap-3 sm:px-4">
+      <nav aria-label="Revisão" className="mx-auto flex h-full max-w-[90rem] items-center gap-0.5 px-2 sm:gap-3 sm:px-4">
         <Link
           to={capitulo ? `/obras/${capitulo.obra_id}` : "/"}
           aria-label={capitulo ? `Voltar para ${capitulo.obra_titulo}` : "Voltar"}
@@ -302,6 +372,20 @@ function BarraRevisao({
               <IconeProximo tamanho={20} />
             </BotaoIcone>
           </div>
+        )}
+
+        {/* "N para conferir": leva ao próximo texto com aviso, mesmo em outra página */}
+        {paraConferir > 0 && (
+          <button
+            type="button"
+            onClick={aoConferir}
+            title="Ir para o próximo texto para conferir (tecla C)"
+            aria-label={`${plural(paraConferir, "texto", "textos")} para conferir. Ir para o próximo`}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-peonia-forte/70 bg-rosa-bebe pr-1.5 pl-1.5 text-sm font-medium text-espresso transition-colors hover:bg-peonia lg:pr-3"
+          >
+            <ContadorConferir quantidade={paraConferir} />
+            <span className="sr-only lg:not-sr-only">para conferir</span>
+          </button>
         )}
 
         {mostrarProcessar && (
@@ -454,6 +538,126 @@ function mostrar(elemento: Element | null, onde: ScrollLogicalPosition = "center
   elemento.scrollIntoView({ block: onde, behavior: "smooth" });
 }
 
+/** Rola só o painel dos textos (no computador ele tem a própria rolagem) até o item, se ele não estiver visível. */
+function rolarPainelAte(item: HTMLElement) {
+  const painel = item.closest("aside");
+  if (!painel || painel.scrollHeight <= painel.clientHeight) return;
+  const r = item.getBoundingClientRect();
+  const p = painel.getBoundingClientRect();
+  if (r.top >= p.top && r.bottom <= p.bottom) return;
+  painel.scrollTo({ top: painel.scrollTop + r.top - p.top - 16, behavior: "smooth" });
+}
+
+/** Mostra um texto na página (a caixa) e no painel (o item), sem uma rolagem atrapalhar a outra. */
+function mostrarTexto(blocoId: number) {
+  const item = document.getElementById(`item-${blocoId}`);
+  if (telaLarga()) {
+    if (item) rolarPainelAte(item);
+    mostrar(document.getElementById(`caixa-${blocoId}`));
+  } else {
+    // Em tela estreita, o painel fica embaixo da página: vai direto para o texto.
+    item?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+}
+
+// ---------- Aviso "Conferir" ----------
+
+/** Um pedido para selecionar um texto ("vez" muda a cada pedido, mesmo para o mesmo texto). */
+interface AlvoTexto {
+  blocoId: number;
+  vez: number;
+}
+
+interface TextoParaConferir {
+  /** Número da página no capítulo (começa em 1). */
+  numero: number;
+  bloco: Bloco;
+}
+
+const temAlerta = (bloco: Bloco) => (bloco.alertas?.length ?? 0) > 0;
+
+/** Textos com aviso "Conferir", na ordem de leitura do capítulo (página por página). */
+function textosParaConferir(capitulo: CapituloDetalhe): TextoParaConferir[] {
+  return capitulo.paginas.flatMap((p, i) =>
+    [...p.blocos]
+      .sort((a, b) => a.ordem - b.ordem)
+      .filter(temAlerta)
+      .map((bloco) => ({ numero: i + 1, bloco })),
+  );
+}
+
+/** Tira os acentos (o leitor às vezes lê "RÉAPER" em vez de "REAPER"). */
+const semAcentos = (texto: string) => texto.normalize("NFD").replace(/\p{Diacritic}/gu, "");
+
+const escaparRegex = (texto: string) => texto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * O texto tem a palavra (ou expressão, ex.: "Grim Reaper") inteira? Sem diferenciar maiúsculas
+ * nem acentos: "Reaper" acha "RÉAPER!", mas não "Reapers".
+ */
+function contemPalavra(texto: string, palavra: string): boolean {
+  const partes = semAcentos(palavra).trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return false;
+  const padrao = partes.map(escaparRegex).join("\\s+");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${padrao}(?![\\p{L}\\p{N}])`, "iu").test(semAcentos(texto));
+}
+
+/**
+ * Sugestão para o glossário: "REAPER" → "Reaper" (a troca não diferencia maiúsculas), e sem o acento
+ * que o leitor às vezes inventa ("RÉAPER" → "Reaper"); a palavra é em inglês.
+ */
+function palavraParaGlossario(palavra: string): string {
+  const limpa = semAcentos(palavra).trim();
+  if (limpa.length > 1 && limpa === limpa.toUpperCase() && limpa !== limpa.toLowerCase()) {
+    return limpa.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_, espaco: string, letra: string) => espaco + letra.toUpperCase());
+  }
+  return limpa;
+}
+
+/** Bolinha com a quantidade de textos para conferir. */
+function ContadorConferir({ quantidade }: { quantidade: number }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-white bg-rosa-escuro px-1.5 text-xs font-bold text-white tabular-nums shadow-suave"
+    >
+      {quantidade}
+    </span>
+  );
+}
+
+/** Resumo no topo do painel: quantos textos para conferir e o botão "Próximo para conferir". */
+function ResumoConferir({ total, naPagina, aoProximo }: { total: number; naPagina: number; aoProximo: () => void }) {
+  return (
+    <div className="mt-4 rounded-2xl border border-peonia-forte/70 bg-rosa-bebe/70 px-4 py-3">
+      <div className="flex items-center gap-2.5">
+        <ContadorConferir quantidade={total} />
+        <p className="min-w-0 flex-1 leading-tight">
+          <span className="block text-sm font-medium text-espresso">
+            {total === 1 ? "texto para conferir" : "textos para conferir"}
+          </span>
+          <span className="block text-[0.75rem] text-cacau">
+            {naPagina > 0 ? `${naPagina} nesta página` : "nenhum nesta página"}
+          </span>
+        </p>
+        <Botao
+          variante="secundario"
+          tamanho="sm"
+          onClick={aoProximo}
+          title="Ir para o próximo (tecla C)"
+          aria-label="Próximo texto para conferir"
+        >
+          Próximo
+          <IconeProximo tamanho={16} />
+        </Botao>
+      </div>
+      <p className="mt-2 text-[0.75rem] leading-relaxed text-cacau">
+        São traduções que podem ter ficado estranhas. Leia, corrija se precisar ou clique em “Está certo”.
+      </p>
+    </div>
+  );
+}
+
 const ehCampoDeTexto = (alvo: EventTarget | null) =>
   alvo instanceof HTMLElement && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
 
@@ -472,6 +676,11 @@ function RevisaoDaPagina({
   aoTrocarVersao,
   podeLer,
   aoLerTexto,
+  alvo,
+  aoMudarSelecao,
+  paraConferir,
+  aoProximoConferir,
+  aoAtualizarImagens,
 }: {
   capitulo: CapituloDetalhe;
   pagina: Pagina;
@@ -488,6 +697,14 @@ function RevisaoDaPagina({
   aoTrocarVersao: (versao: Versao) => void;
   podeLer: boolean;
   aoLerTexto: () => void;
+  /** Texto para selecionar e mostrar ao abrir (vindo do "Próximo para conferir"). */
+  alvo: AlvoTexto | null;
+  aoMudarSelecao: (blocoId: number | null) => void;
+  /** Todos os textos do capítulo com aviso "Conferir", na ordem de leitura. */
+  paraConferir: TextoParaConferir[];
+  aoProximoConferir: () => void;
+  /** Abre o "Colocar a tradução" nas páginas que mudaram. */
+  aoAtualizarImagens: () => void;
 }) {
   const [selecionado, setSelecionado] = useState<number | null>(null);
   const [desenhando, setDesenhando] = useState(false);
@@ -549,6 +766,21 @@ function RevisaoDaPagina({
     if (atualizou) aoTrocarVersao(atualizacao?.fase === "colocar" ? "traduzida" : "limpa");
   }, [atualizou]); // só quando termina
 
+  // Conta para a tela de cima qual texto está selecionado (de onde parte o "Próximo para conferir").
+  useEffect(() => {
+    aoMudarSelecao(selecionado);
+  }, [selecionado, aoMudarSelecao]);
+
+  // "Próximo para conferir": seleciona o texto pedido e mostra ele na página e no painel.
+  useEffect(() => {
+    if (!alvo || !pagina.blocos.some((b) => b.id === alvo.blocoId)) return;
+    setSelecionado(alvo.blocoId);
+    requestAnimationFrame(() => mostrarTexto(alvo.blocoId));
+  }, [alvo?.vez]); // só quando muda o pedido
+
+  const conferirNaPagina = paraConferir.filter((x) => x.bloco.pagina_id === pagina.id).length;
+  const algumConferido = capitulo.paginas.some((p) => p.blocos.some((b) => b.conferido));
+
   // Teclado: Esc cancela o desenho; ← → trocam de página (fora dos campos de texto).
   useEffect(() => {
     function aoTeclar(evento: KeyboardEvent) {
@@ -558,10 +790,15 @@ function RevisaoDaPagina({
         return;
       }
       const tecla = evento.key.toLowerCase();
-      if (evento.key !== "ArrowLeft" && evento.key !== "ArrowRight" && tecla !== "l") return;
+      if (evento.key !== "ArrowLeft" && evento.key !== "ArrowRight" && tecla !== "l" && tecla !== "c") return;
       if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
       if (desenhando || ehCampoDeTexto(evento.target) || document.querySelector("dialog[open]")) return;
       evento.preventDefault();
+      // C vai para o próximo texto para conferir.
+      if (tecla === "c") {
+        aoProximoConferir();
+        return;
+      }
       // L passa para a próxima versão que a página tem (original → limpa → traduzida → original).
       if (tecla === "l") {
         if (disponiveis.length > 1) {
@@ -573,7 +810,7 @@ function RevisaoDaPagina({
     }
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
-  }, [desenhando, irPara, numero, disponiveis, versaoNaTela, aoTrocarVersao]);
+  }, [desenhando, irPara, numero, disponiveis, versaoNaTela, aoTrocarVersao, aoProximoConferir]);
 
   /** Clique numa caixa da página: seleciona e mostra o texto no painel. */
   function selecionarPelaCaixa(bloco: Bloco) {
@@ -717,6 +954,20 @@ function RevisaoDaPagina({
             )}
           </div>
 
+          {paraConferir.length > 0 ? (
+            <ResumoConferir total={paraConferir.length} naPagina={conferirNaPagina} aoProximo={aoProximoConferir} />
+          ) : (
+            algumConferido &&
+            !traducao && (
+              <p className="mt-3 text-[0.8rem] text-cacau">
+                <span aria-hidden="true" className="text-rosa-escuro">
+                  ✦{" "}
+                </span>
+                Todas as traduções do capítulo foram conferidas ♡
+              </p>
+            )
+          )}
+
           {!pagina.ocr_feito ? (
             leitura ? (
               <LendoAgora leitura={leitura} />
@@ -813,8 +1064,9 @@ function RevisaoDaPagina({
                     <ItemBloco
                       key={bloco.id}
                       bloco={bloco}
-                      capituloId={capitulo.id}
+                      capitulo={capitulo}
                       idioma={idioma}
+                      aoAtualizarImagens={aoAtualizarImagens}
                       selecionado={bloco.id === selecionado}
                       pedirDigitacao={bloco.id === digitarEm}
                       aoSelecionar={(sempreRolar) => selecionarPeloPainel(bloco, sempreRolar)}
@@ -830,8 +1082,9 @@ function RevisaoDaPagina({
                     ♡{" "}
                   </span>
                   Clique numa caixa da página para achar o texto aqui. As correções do original e da tradução são
-                  salvas quando você sai do campo. As setas ← → trocam de página e a tecla L troca a versão da
-                  página. Caixas tracejadas ficam no desenho na limpeza. {EXPLICACAO_LIMPEZA}
+                  salvas quando você sai do campo. As setas ← → trocam de página, a tecla L troca a versão da
+                  página e a tecla C vai para o próximo texto para conferir. Caixas tracejadas ficam no desenho
+                  na limpeza. {EXPLICACAO_LIMPEZA}
                 </p>
               )}
             </>
@@ -933,6 +1186,7 @@ function CaixaBloco({
 }) {
   const resumo = bloco.texto_original.trim();
   const traducao = bloco.traducao?.trim();
+  const conferir = temAlerta(bloco);
   return (
     <button
       type="button"
@@ -940,8 +1194,17 @@ function CaixaBloco({
       onClick={aoClicar}
       tabIndex={inativo ? -1 : undefined}
       aria-pressed={selecionado}
-      aria-label={`Texto ${bloco.ordem}: ${resumo ? resumo.slice(0, 80) : "sem texto"}${bloco.sera_apagado ? "" : " (fica no desenho)"}`}
-      title={(resumo || "Sem texto") + (traducao ? `\n→ ${traducao}` : "") + (bloco.sera_apagado ? "" : "\n(fica no desenho)")}
+      aria-label={
+        `Texto ${bloco.ordem}: ${resumo ? resumo.slice(0, 80) : "sem texto"}` +
+        (bloco.sera_apagado ? "" : " (fica no desenho)") +
+        (conferir ? " (conferir a tradução)" : "")
+      }
+      title={
+        (resumo || "Sem texto") +
+        (traducao ? `\n→ ${traducao}` : "") +
+        (bloco.sera_apagado ? "" : "\n(fica no desenho)") +
+        (conferir ? "\n(conferir a tradução)" : "")
+      }
       className={
         "absolute rounded-[3px] border-rosa-escuro shadow-caixa transition-[background-color,border-width] duration-150 " +
         "scroll-my-24 focus-visible:outline-offset-1 " +
@@ -956,16 +1219,22 @@ function CaixaBloco({
       }
       style={posicao(bloco, pagina)}
     >
-      <span
-        aria-hidden="true"
-        className={
-          // Selinho acima do canto da caixa, para não cobrir as letras.
-          "absolute bottom-full -left-[3px] mb-[3px] flex min-w-[1.375rem] items-center justify-center rounded-full border-2 border-white px-1 " +
-          "text-[0.7rem] leading-[1.1rem] font-bold text-white " +
-          (selecionado ? "bg-rosa-escuro-forte" : "bg-rosa-escuro")
-        }
-      >
-        {bloco.ordem}
+      {/* Selinhos acima do canto da caixa, para não cobrir as letras: o número e, se for o caso, o "conferir". */}
+      <span aria-hidden="true" className="absolute bottom-full -left-[3px] mb-[3px] flex items-center gap-0.5">
+        <span
+          className={
+            "flex min-w-[1.375rem] items-center justify-center rounded-full border-2 border-white px-1 " +
+            "text-[0.7rem] leading-[1.1rem] font-bold text-white " +
+            (selecionado ? "bg-rosa-escuro-forte" : "bg-rosa-escuro")
+          }
+        >
+          {bloco.ordem}
+        </span>
+        {conferir && (
+          <span className="flex size-[1.375rem] items-center justify-center rounded-full border-2 border-white bg-estrela text-[0.75rem] leading-none font-bold text-espresso">
+            !
+          </span>
+        )}
       </span>
     </button>
   );
@@ -1227,22 +1496,30 @@ function ColocandoAgora({ insercao, umaPagina = false }: { insercao: Insercao; u
 
 function ItemBloco({
   bloco,
-  capituloId,
+  capitulo,
   idioma,
+  aoAtualizarImagens,
   selecionado,
   pedirDigitacao,
   aoSelecionar,
   aoApagado,
 }: {
   bloco: Bloco;
-  capituloId: number;
+  capitulo: CapituloDetalhe;
   idioma: Idioma | null;
+  aoAtualizarImagens: () => void;
   selecionado: boolean;
   pedirDigitacao: boolean;
   aoSelecionar: (sempreRolar: boolean) => void;
   aoApagado: () => void;
 }) {
+  const capituloId = capitulo.id;
   const corrigir = useCorrigirBloco(capituloId);
+  const conferir = useCorrigirBloco(capituloId);
+  // "Está certo" acabou de ser clicado: mostra o "Desfazer" por alguns segundos.
+  const [conferiuAgora, setConferiuAgora] = useState(false);
+  // Palavra do "Ensinar no glossário" (null = fechado).
+  const [ensinando, setEnsinando] = useState<string | null>(null);
   const corrigirTraducao = useCorrigirBloco(capituloId);
   const corrigirApagar = useCorrigirBloco(capituloId);
   const apagar = useApagarBloco(capituloId);
@@ -1279,6 +1556,16 @@ function ItemBloco({
     return () => clearTimeout(relogio);
   }, [salvo]);
 
+  useEffect(() => {
+    if (!conferiuAgora) return;
+    const relogio = setTimeout(() => setConferiuAgora(false), 8000);
+    return () => clearTimeout(relogio);
+  }, [conferiuAgora]);
+
+  function marcarConferido(conferido: boolean) {
+    conferir.mutate({ bloco, correcao: { conferido } }, { onSuccess: () => setConferiuAgora(conferido) });
+  }
+
   function salvar() {
     setFocado(false);
     if (rascunho.trim() === bloco.texto_original.trim()) return;
@@ -1299,13 +1586,21 @@ function ItemBloco({
   const semTraducao = bloco.traducao == null;
   const salvando = corrigir.isPending || corrigirTraducao.isPending || corrigirApagar.isPending;
   const etiqueta = "rounded-full px-2 py-0.5 text-[0.7rem] font-medium text-espresso";
+  const alertas = bloco.alertas ?? [];
+  const paraConferir = alertas.length > 0;
+  // Palavras que ficaram em inglês (para ensinar no glossário), sem repetir.
+  const palavrasEmIngles = [...new Set(alertas.filter((a) => a.tipo === "ingles").flatMap((a) => a.palavras))];
 
   return (
     <li
       id={`item-${bloco.id}`}
       className={
         "scroll-my-4 rounded-2xl border bg-white p-3 transition-[border-color,box-shadow] duration-150 " +
-        (selecionado ? "border-rosa-escuro shadow-suave ring-3 ring-rosa-bebe" : "border-borda hover:border-peonia")
+        (selecionado
+          ? "border-rosa-escuro shadow-suave ring-3 ring-rosa-bebe"
+          : paraConferir
+            ? "border-peonia-forte hover:border-rosa-escuro/60"
+            : "border-borda hover:border-peonia")
       }
     >
       <div className="flex items-center gap-2">
@@ -1322,12 +1617,30 @@ function ItemBloco({
         >
           {bloco.ordem}
         </button>
+        {paraConferir && (
+          // Adesivo "Conferir": o mesmo "!" amarelo que aparece na caixa da página.
+          <span
+            className="inline-flex items-center gap-1 rounded-full border-2 border-white bg-estrela py-0.5 pr-2.5 pl-2 text-[0.75rem] font-bold text-espresso shadow-suave"
+            title="Vale conferir a tradução deste texto. Os motivos estão logo abaixo da tradução."
+          >
+            <span aria-hidden="true">!</span>
+            Conferir
+          </span>
+        )}
         {duvida && (
-          <span className={`${etiqueta} bg-estrela/70`} title="O leitor ficou em dúvida neste texto. Confira se está certo.">
-            confira
+          <span
+            className={`${etiqueta} border border-estrela bg-baunilha`}
+            title="O leitor ficou em dúvida neste texto. Confira se o original está certo."
+          >
+            confira o original
           </span>
         )}
         {bloco.editado && <span className={`${etiqueta} bg-menta`}>✓ original corrigido</span>}
+        {bloco.conferido && !paraConferir && (
+          <span className={`${etiqueta} bg-menta`} title="Você disse que esta tradução está certa.">
+            ✓ conferida
+          </span>
+        )}
         <span className="flex-1" />
         <span aria-live="polite" className="text-xs text-rosa-escuro">
           {salvando ? <span className="text-cacau">Salvando…</span> : salvo ? "salvo ♡" : ""}
@@ -1412,6 +1725,44 @@ function ItemBloco({
         </p>
       )}
 
+      {paraConferir && (
+        <AvisoConferir
+          alertas={alertas}
+          ocupado={conferir.isPending}
+          erro={conferir.isError ? mensagemDeErro(conferir.error) : null}
+          aoEstaCerto={() => marcarConferido(true)}
+          aoEnsinar={palavrasEmIngles.length > 0 && ensinando === null ? () => setEnsinando(palavrasEmIngles[0]) : null}
+        />
+      )}
+      {!paraConferir && conferiuAgora && (
+        <p role="status" className="mt-2 flex animate-aparecer flex-wrap items-center gap-x-2 text-[0.8rem] text-cacau">
+          <span>
+            <span aria-hidden="true" className="text-rosa-escuro">
+              ✓{" "}
+            </span>
+            Marquei como certa ♡
+          </span>
+          <button
+            type="button"
+            onClick={() => marcarConferido(false)}
+            disabled={conferir.isPending}
+            className="rounded-full px-1.5 font-medium text-rosa-escuro underline underline-offset-2 hover:text-rosa-escuro-forte disabled:opacity-55"
+          >
+            Desfazer
+          </button>
+        </p>
+      )}
+      {ensinando !== null && (
+        <EnsinarGlossario
+          capitulo={capitulo}
+          bloco={bloco}
+          palavras={palavrasEmIngles.length > 0 ? palavrasEmIngles : [ensinando]}
+          palavraInicial={ensinando}
+          aoFechar={() => setEnsinando(null)}
+          aoAtualizarImagens={aoAtualizarImagens}
+        />
+      )}
+
       <EscolhaApagarBloco
         bloco={bloco}
         ocupado={corrigirApagar.isPending}
@@ -1438,6 +1789,345 @@ function ItemBloco({
         />
       )}
     </li>
+  );
+}
+
+/** Os motivos para conferir a tradução, com "Está certo" e (se ficou palavra em inglês) "Ensinar no glossário". */
+function AvisoConferir({
+  alertas,
+  ocupado,
+  erro,
+  aoEstaCerto,
+  aoEnsinar,
+}: {
+  alertas: Alerta[];
+  ocupado: boolean;
+  erro: string | null;
+  aoEstaCerto: () => void;
+  /** null = sem palavra para ensinar (ou o formulário já está aberto). */
+  aoEnsinar: (() => void) | null;
+}) {
+  const idTitulo = useId();
+  return (
+    <div
+      role="group"
+      aria-labelledby={idTitulo}
+      className="mt-2.5 animate-aparecer rounded-xl border border-peonia-forte/70 bg-rosa-bebe/60 px-3 py-2.5"
+    >
+      <p id={idTitulo} className="text-[0.8rem] font-semibold text-rosa-escuro-forte">
+        <span aria-hidden="true">✦ </span>
+        Vale conferir esta tradução
+      </p>
+      <ul className="mt-1 grid gap-1 text-[0.8rem] leading-relaxed text-espresso">
+        {alertas.map((alerta, i) => (
+          <li key={i} className="flex gap-1.5">
+            <span aria-hidden="true" className="text-rosa-escuro">
+              •
+            </span>
+            <span>{alerta.mensagem}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <Botao variante="secundario" tamanho="sm" onClick={aoEstaCerto} disabled={ocupado}>
+          <IconeVisto tamanho={16} />
+          {ocupado ? "Salvando…" : "Está certo"}
+        </Botao>
+        {aoEnsinar && (
+          <Botao variante="fantasma" tamanho="sm" onClick={aoEnsinar}>
+            <IconeGlossario tamanho={16} />
+            Ensinar no glossário
+          </Botao>
+        )}
+      </div>
+      <p className="mt-1.5 text-[0.75rem] text-cacau">Se estiver errada, é só corrigir no campo da tradução.</p>
+      {erro && (
+        <p role="alert" className="mt-1.5 text-[0.8rem] text-rosa-escuro">
+          Não salvou: {erro}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Ensinar no glossário": a palavra que ficou em inglês e a tradução dela. Ao salvar, guarda no glossário
+ * da obra e traduz de novo só os balões do capítulo que têm essa palavra.
+ */
+function EnsinarGlossario({
+  capitulo,
+  bloco,
+  palavras,
+  palavraInicial,
+  aoFechar,
+  aoAtualizarImagens,
+}: {
+  capitulo: CapituloDetalhe;
+  bloco: Bloco;
+  palavras: string[];
+  palavraInicial: string;
+  aoFechar: () => void;
+  aoAtualizarImagens: () => void;
+}) {
+  const obraId = capitulo.obra_id;
+  const cliente = useQueryClient();
+  const glossario = useGlossario(obraId);
+  const criarTermo = useCriarTermo(obraId);
+  const corrigirTermo = useCorrigirTermo(obraId);
+  const traducaoDoCapitulo = useTraducao(capitulo.id);
+  const [original, setOriginal] = useState(() => palavraParaGlossario(palavraInicial));
+  const [traducao, setTraducao] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  // Depois de salvar no glossário: o que foi ensinado e quais textos vão ser traduzidos de novo.
+  const [ensinado, setEnsinado] = useState<{ original: string; traducao: string; blocos: number[] } | null>(null);
+  const [pediuTraducao, setPediuTraducao] = useState(false);
+  const [erroTraducao, setErroTraducao] = useState<string | null>(null);
+  const idPalavra = useId();
+  const idTraducao = useId();
+  const idFrase = useId();
+
+  const palavra = original.trim();
+  const novaTraducao = traducao.trim();
+  // Os balões deste capítulo com a palavra no original (e sempre este), menos os corrigidos à mão.
+  const alvos = capitulo.paginas.flatMap((p) =>
+    p.blocos.filter(
+      (b) =>
+        !b.traducao_editada &&
+        b.texto_original.trim() !== "" &&
+        (b.id === bloco.id || (palavra !== "" && contemPalavra(b.texto_original, palavra))),
+    ),
+  );
+  const existente = glossario.data?.find((t) => t.original.trim().toLowerCase() === palavra.toLowerCase());
+  const outraTraducaoRodando = traducaoEmAndamento(traducaoDoCapitulo) && !pediuTraducao;
+  const salvando = criarTermo.isPending || corrigirTermo.isPending;
+
+  // Andamento da tradução que este formulário pediu.
+  const execucao = pediuTraducao ? traducaoDoCapitulo : null;
+  const traduzindo = traducaoEmAndamento(execucao) || (pediuTraducao && execucao == null);
+  const terminou = execucao != null && traducaoTerminou(execucao);
+  const erroExecucao = terminou ? erroDaTraducao(execucao) : null;
+  const pronto = terminou && !erroExecucao;
+  // Páginas desses balões em que a imagem com a tradução ficou para trás.
+  const paginasDesatualizadas = ensinado
+    ? capitulo.paginas.filter((p) => p.insercao === "desatualizada" && p.blocos.some((b) => ensinado.blocos.includes(b.id)))
+        .length
+    : 0;
+
+  function traduzirDeNovo(blocos: number[]) {
+    setErroTraducao(null);
+    setPediuTraducao(true);
+    esquecerTraducao(capitulo.id); // tira da memória uma tradução antiga que já terminou
+    iniciarTraducao(cliente, { capituloId: capitulo.id, obraId, blocos }).catch((e) => {
+      setPediuTraducao(false);
+      setErroTraducao(
+        capituloOcupado(e)
+          ? "Já estou mexendo neste capítulo agora. Espere terminar e clique em “Tentar de novo”."
+          : mensagemDeErro(e),
+      );
+    });
+  }
+
+  async function ensinar(evento: FormEvent) {
+    evento.preventDefault();
+    if (!palavra || !novaTraducao) {
+      setErro("Escreva a palavra e a tradução dela.");
+      return;
+    }
+    setErro(null);
+    try {
+      if (existente) {
+        if (existente.traducao.trim() !== novaTraducao) {
+          await corrigirTermo.mutateAsync({ termo: existente, correcao: { traducao: novaTraducao } });
+        }
+      } else {
+        await criarTermo.mutateAsync({ original: palavra, traducao: novaTraducao });
+      }
+    } catch (e) {
+      setErro(mensagemDeErro(e));
+      return;
+    }
+    const blocos = alvos.map((b) => b.id);
+    setEnsinado({ original: palavra, traducao: novaTraducao, blocos });
+    traduzirDeNovo(blocos);
+  }
+
+  const caixa = "mt-2.5 animate-aparecer rounded-xl border border-borda bg-creme px-3 py-3";
+  const titulo = (
+    <p className="flex items-center gap-1.5 text-sm font-medium text-espresso">
+      <IconeGlossario tamanho={16} className="shrink-0 text-rosa-escuro" />
+      Ensinar no glossário
+    </p>
+  );
+
+  // Depois de salvar: andamento, resultado ou erro da tradução.
+  if (ensinado) {
+    const resumo = `“${ensinado.original}” → “${ensinado.traducao}”`;
+    const quantos = plural(ensinado.blocos.length, "balão", "balões");
+    return (
+      <div className={caixa}>
+        {titulo}
+        {traduzindo ? (
+          <div className="mt-2">
+            <p role="status" className="text-[0.8rem] text-espresso">
+              Guardei {resumo} no glossário. Traduzindo de novo {quantos}…
+            </p>
+            <div className="mt-2">
+              <BarraProgresso
+                fracao={execucao?.tarefa?.total ? execucao.tarefa.feito / execucao.tarefa.total : null}
+                rotulo={`Traduzindo de novo ${quantos}`}
+              />
+            </div>
+          </div>
+        ) : pronto ? (
+          <div className="mt-2">
+            <p role="status" className="text-[0.8rem] leading-relaxed text-espresso">
+              <span aria-hidden="true" className="text-rosa-escuro">
+                ✦{" "}
+              </span>
+              Pronto! Ensinei {resumo} e traduzi de novo {quantos} ♡
+            </p>
+            {paginasDesatualizadas > 0 && (
+              <div className="mt-2 rounded-xl border border-estrela bg-baunilha/80 px-3 py-2">
+                <p className="text-[0.8rem] leading-relaxed text-espresso">
+                  <span aria-hidden="true" className="text-rosa-escuro">
+                    ⋆{" "}
+                  </span>
+                  A imagem com a tradução{" "}
+                  {paginasDesatualizadas === 1 ? "de 1 página ficou" : `de ${paginasDesatualizadas} páginas ficou`}{" "}
+                  com o texto antigo. Atualize para escrever a tradução nova nos balões.
+                </p>
+                <Botao variante="secundario" tamanho="sm" className="mt-2" onClick={aoAtualizarImagens}>
+                  <IconeEscrever tamanho={16} />
+                  Atualizar as imagens
+                </Botao>
+              </div>
+            )}
+            <Botao variante="fantasma" tamanho="sm" className="mt-2" onClick={aoFechar}>
+              Fechar
+            </Botao>
+          </div>
+        ) : (
+          <div className="mt-2">
+            <p className="text-[0.8rem] leading-relaxed text-espresso">
+              Guardei {resumo} no glossário, mas não consegui traduzir os balões de novo.
+            </p>
+            <AvisoErro>{erroTraducao ?? (execucao ? erroDaTraducao(execucao) : null) ?? "Tente de novo."}</AvisoErro>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <Botao variante="secundario" tamanho="sm" onClick={() => traduzirDeNovo(ensinado.blocos)}>
+                <IconeRecomecar tamanho={16} />
+                Tentar de novo
+              </Botao>
+              <Botao variante="fantasma" tamanho="sm" onClick={aoFechar}>
+                Fechar
+              </Botao>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={ensinar}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          aoFechar();
+        }
+      }}
+      className={caixa}
+      aria-describedby={idFrase}
+    >
+      {titulo}
+
+      {palavras.length > 1 && (
+        <div role="group" aria-label="Qual palavra ensinar" className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-[0.75rem] text-cacau">Palavras em inglês:</span>
+          {palavras.map((p) => {
+            const escolhida = palavraParaGlossario(p).toLowerCase() === palavra.toLowerCase();
+            return (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={escolhida}
+                onClick={() => setOriginal(palavraParaGlossario(p))}
+                className={
+                  "rounded-full border px-2.5 py-0.5 text-[0.75rem] transition-colors " +
+                  (escolhida
+                    ? "border-rosa-escuro bg-rosa-bebe font-medium text-espresso"
+                    : "border-borda bg-white text-cacau hover:border-peonia hover:text-espresso")
+                }
+              >
+                {p}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
+        <div>
+          <label htmlFor={idPalavra} className="block text-[0.75rem] font-medium text-cacau">
+            Palavra
+          </label>
+          <input
+            id={idPalavra}
+            value={original}
+            onChange={(e) => setOriginal(e.target.value)}
+            spellCheck={false}
+            className={`${classesEntrada} mt-1 h-9 px-3 py-1 text-sm`}
+          />
+        </div>
+        <span aria-hidden="true" className="pb-2 text-rosa-escuro">
+          →
+        </span>
+        <div>
+          <label htmlFor={idTraducao} className="block text-[0.75rem] font-medium text-cacau">
+            Tradução
+          </label>
+          <input
+            id={idTraducao}
+            lang="pt-BR"
+            value={traducao}
+            onChange={(e) => setTraducao(e.target.value)}
+            placeholder="ex.: Ceifador"
+            autoFocus
+            className={`${classesEntrada} mt-1 h-9 px-3 py-1 text-sm`}
+          />
+        </div>
+      </div>
+
+      <p id={idFrase} className="mt-2 text-[0.8rem] leading-relaxed text-cacau">
+        {existente && existente.traducao.trim() !== novaTraducao && (
+          <>
+            “{existente.original}” já está no glossário como “{existente.traducao}”; vou trocar pela tradução nova.{" "}
+          </>
+        )}
+        Vou trocar “{palavra || "…"}” por “{novaTraducao || "…"}” em todos os balões deste capítulo e traduzir esses
+        balões de novo ({plural(alvos.length, "balão", "balões")}).
+      </p>
+
+      {outraTraducaoRodando && (
+        <p className="mt-1.5 text-[0.8rem] text-rosa-escuro">Espere a tradução que está rodando terminar.</p>
+      )}
+      {erro && <AvisoErro>{erro}</AvisoErro>}
+
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <Botao
+          type="submit"
+          variante="primario"
+          tamanho="sm"
+          disabled={salvando || outraTraducaoRodando || !palavra || !novaTraducao}
+        >
+          <IconeTraduzir tamanho={16} />
+          {salvando ? "Guardando…" : "Ensinar e traduzir de novo"}
+        </Botao>
+        <Botao variante="fantasma" tamanho="sm" onClick={aoFechar}>
+          Cancelar
+        </Botao>
+      </div>
+    </form>
   );
 }
 

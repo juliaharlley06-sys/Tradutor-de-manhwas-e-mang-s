@@ -119,6 +119,10 @@ def corrigir_bloco(bloco_id: int, dados: schemas.BlocoAtualizar, db: Session = D
             marcar_insercao_desatualizada(pagina)
         bloco.traducao = dados.traducao.strip()
         bloco.traducao_editada = True
+        # Quem corrigiu à mão já conferiu: os alertas da tradução automática não valem mais.
+        bloco.alertas_json = "[]"
+    if dados.conferido is not None:
+        bloco.conferido = dados.conferido
     if any(getattr(dados, c) is not None for c in ("texto_original", "x", "y", "largura", "altura")):
         bloco.editado = True
     geometria = any(getattr(dados, c) is not None for c in ("x", "y", "largura", "altura"))

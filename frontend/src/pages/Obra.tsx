@@ -607,6 +607,23 @@ function LinhaCapitulo({
 
       {/* Ação principal (Processar / Continuar / Ver andamento), Revisar e o menu das etapas avulsas */}
       <div className="flex items-center justify-end gap-1.5 sm:flex-nowrap">
+        {/* Traduções com aviso "Conferir": leva direto ao primeiro texto na revisão */}
+        {capitulo.textos_para_conferir > 0 && !rodando && (
+          <Link
+            to={`${linkRevisar}?conferir`}
+            title="Algumas traduções podem ter ficado estranhas. Clique para conferir na revisão."
+            aria-label={`Capítulo ${numero}: ${plural(capitulo.textos_para_conferir, "texto", "textos")} para conferir`}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-peonia-forte/60 bg-rosa-bebe py-0.5 pr-2.5 pl-1 text-xs font-medium text-espresso transition-colors hover:bg-peonia"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rosa-escuro px-1 text-[0.7rem] font-bold text-white tabular-nums"
+            >
+              {capitulo.textos_para_conferir}
+            </span>
+            para conferir
+          </Link>
+        )}
         {capitulo.paginas_lidas > 0 && !rodando && (
           <Link
             to={linkRevisar}

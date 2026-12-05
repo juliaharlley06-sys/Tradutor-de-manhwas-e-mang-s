@@ -41,12 +41,21 @@ class CapituloResumo(BaseModel):
     blocos_traduzidos: int  # quantos desses textos já têm tradução
     paginas_limpas: int  # páginas com a limpeza feita (e em dia)
     paginas_prontas: int  # páginas com a tradução colocada (e em dia)
+    textos_para_conferir: int  # traduções com alerta "Conferir" ainda não conferidas
     capa_url: str | None
     criado_em: datetime
 
 
 class ObraDetalhe(ObraResumo):
     capitulos: list[CapituloResumo]
+
+
+class AlertaOut(BaseModel):
+    # "ingles" (palavra ficou em inglês), "sobra" (pedaço sem traduzir), "a_mais" (coisa inventada),
+    # "a_menos" (pulou um pedaço), "sentido" (a tradução de volta ficou diferente do original).
+    tipo: str
+    mensagem: str
+    palavras: list[str] = []  # no "ingles": as palavras que ficaram em inglês (para o glossário)
 
 
 class BlocoOut(BaseModel):
@@ -67,6 +76,9 @@ class BlocoOut(BaseModel):
     parece_desenho: bool  # o app acha que é um pedaço do desenho lido por engano
     marca_dagua: bool  # endereço de site / créditos: no automático, fica no desenho
     sera_apagado: bool  # decisão final usada na limpeza
+    # Sinais de que vale conferir a tradução (vazio se conferido ou se o texto fica no desenho).
+    alertas: list[AlertaOut]
+    conferido: bool  # a usuária disse que a tradução está certa
 
 
 class BlocoAtualizar(BaseModel):
@@ -78,6 +90,8 @@ class BlocoAtualizar(BaseModel):
     altura: int | None = Field(default=None, gt=0)
     # "sim" = apagar do desenho, "nao" = manter no desenho, "auto" = o app decide.
     apagar: Literal["sim", "nao", "auto"] | None = None
+    # True = "Está certo" (some o alerta "Conferir"); False = volta a mostrar os alertas.
+    conferido: bool | None = None
 
 
 class AreaNova(BaseModel):
@@ -173,6 +187,9 @@ class Traduzir(BaseModel):
     refazer: bool = False
     # Tradutor desta vez; vazio = o escolhido nas Configurações.
     motor: Motor | None = None
+    # Só estes textos (ex.: depois de ensinar um termo no glossário); traduz de novo mesmo os já
+    # traduzidos, menos os corrigidos à mão.
+    blocos: list[int] | None = Field(default=None, max_length=5000)
 
 
 class ConfiguracaoIA(BaseModel):
