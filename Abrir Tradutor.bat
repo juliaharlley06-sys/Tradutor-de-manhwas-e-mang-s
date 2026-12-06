@@ -23,7 +23,7 @@ call npm install --no-audit --no-fund --loglevel=error || (popd & goto erro)
 popd
 
 echo Ligando o backend...
-start "Tradutor - Backend (nao feche)" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --port 8000"
+start "Tradutor - Backend (nao feche)" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
 
 echo Ligando a interface...
 start "Tradutor - Interface (nao feche)" /min cmd /k "cd /d "%~dp0frontend" && npm run dev -- --port 5173 --strictPort"
