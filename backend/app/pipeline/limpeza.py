@@ -34,7 +34,8 @@ TAMANHO_DOWNLOAD = "200 MB"
 MAIOR_LADO_LAMA = 1024  # recortes maiores são reduzidos antes do LaMa (memória e tempo)
 # Versão das regras de "o que apagar". Ao subir, as páginas limpas com regras antigas são revistas
 # quando o app abre (services/manutencao.py). 2 = marcas d'água e créditos passaram a ser apagados.
-REGRA_LIMPEZA = 2
+# 3 = "VISIT OUR WEBSITE" lido com erro ("VISIT QUR/GUR WEBSITE") também conta como marca d'água.
+REGRA_LIMPEZA = 3
 TOLERANCIA_FUNDO_LISO = 18
 FOLGA_MARCA_DAGUA = 0.6  # marcas d'água têm contorno e brilho: máscara bem mais larga
 # Painel de anúncio: linhas "lisas" (variação de cor até isso) seguidas que separam os quadros, e

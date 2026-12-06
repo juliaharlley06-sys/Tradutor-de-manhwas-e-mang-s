@@ -64,7 +64,9 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
                     sem_traducao += 1
             if textos and (pagina.limpeza_feita_em is None or pagina.limpeza_desatualizada):
                 por_limpar += 1
-            paginas.append((pagina.id, pagina.ordem, pagina.arquivo_limpo or pagina.arquivo, textos, outras_areas))
+            paginas.append(
+                (pagina.id, pagina.ordem, pagina.arquivo_limpo or pagina.arquivo, pagina.arquivo, textos, outras_areas)
+            )
 
     if por_limpar:
         raise ErroImportacao(
@@ -75,13 +77,13 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
             tarefa_id, estado="concluida", etapa="A tradução já está em todas as páginas.", capitulo_id=capitulo_id
         )
         return
-    if sem_traducao and not any(textos for _, _, _, textos, _ in paginas):
+    if sem_traducao and not any(textos for *_, textos, _ in paginas):
         raise ErroImportacao("Traduza o capítulo antes de colocar a tradução.")
 
     pasta = pasta_capitulo(obra_id, capitulo_id) / "traduzidas"
     pasta.mkdir(parents=True, exist_ok=True)
     colocados = apertados = 0
-    for posicao, (pagina_id, ordem, arquivo_base, textos, outras_areas) in enumerate(paginas, start=1):
+    for posicao, (pagina_id, ordem, arquivo_base, arquivo_original, textos, outras_areas) in enumerate(paginas, start=1):
         tarefas.atualizar(
             tarefa_id,
             etapa=f"Escrevendo a tradução na página {posicao} de {len(paginas)}…",
@@ -90,7 +92,10 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
         )
         destino = None
         if textos:
-            resultado = motor.colocar_na_pagina(DATA_DIR / arquivo_base, textos, outras_areas)
+            # Com a página original, cada texto sai no estilo dele (cor, contorno, itálico).
+            resultado = motor.colocar_na_pagina(
+                DATA_DIR / arquivo_base, textos, outras_areas, original=DATA_DIR / arquivo_original
+            )
             caminho = pasta / f"{ordem:04d}.png"
             resultado.imagem.save(caminho, format="PNG")
             destino = caminho.relative_to(DATA_DIR).as_posix()

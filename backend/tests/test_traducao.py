@@ -589,6 +589,7 @@ def test_paginas_limpas_com_regra_antiga_sao_revistas_ao_abrir(capitulo):
     from datetime import datetime
 
     from app.models.tabelas import Pagina
+    from app.pipeline.limpeza import REGRA_LIMPEZA
     from app.services.manutencao import rever_paginas_limpas_com_regra_antiga
 
     ola = capitulo["blocos"][0]
@@ -609,4 +610,4 @@ def test_paginas_limpas_com_regra_antiga_sao_revistas_ao_abrir(capitulo):
     with SessionLocal() as db:
         assert db.get(Pagina, pagina_id).limpeza_desatualizada
         assert not db.get(Pagina, outra_id).limpeza_desatualizada
-        assert db.get(Pagina, outra_id).regra_limpeza == 2
+        assert db.get(Pagina, outra_id).regra_limpeza == REGRA_LIMPEZA

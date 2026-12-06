@@ -67,6 +67,34 @@ def rever_traducoes_antigas() -> list[int]:
     return sorted(refazer, key=lambda i: i)
 
 
+# Sobe quando o jeito de escrever a tradução na página melhora (pipeline/insercao.py): as páginas
+# já prontas são escritas de novo. 1 = estilo do original (cor, degradê, contorno, itálico, grossa).
+REGRA_INSERCAO = 1
+
+
+def rever_insercao_antiga() -> list[int]:
+    """Páginas com a tradução escrita por uma versão anterior ficam "desatualizadas" (uma vez por
+    `REGRA_INSERCAO`). Devolve os capítulos a pôr na fila, só para escrever a tradução de novo."""
+    from app.services import configuracoes, tarefas
+    from app.services.leitura import marcar_insercao_desatualizada
+
+    if configuracoes.versao_feita("insercao") >= REGRA_INSERCAO:
+        return []
+    refazer: set[int] = set()
+    with SessionLocal() as db:
+        paginas = db.scalars(
+            select(Pagina).where(Pagina.arquivo_traduzido.is_not(None), Pagina.propaganda.is_(False))
+        ).all()
+        for pagina in paginas:
+            if tarefas.capitulo_ocupado(pagina.capitulo_id):
+                return []  # tenta de novo na próxima vez que o app abrir
+            marcar_insercao_desatualizada(pagina)
+            refazer.add(pagina.capitulo_id)
+        db.commit()
+    configuracoes.marcar_versao_feita("insercao", REGRA_INSERCAO)
+    return sorted(refazer)
+
+
 def tirar_termos_automaticos_ruins() -> list[int]:
     """Termos que o glossário aprendeu sozinho com uma regra antiga e que a regra atual recusa
     (expressões com palavras funcionais, como "Kind Of Timing" → "Tipo de Temporização"): saem do
@@ -104,16 +132,17 @@ def tirar_termos_automaticos_ruins() -> list[int]:
 
 def ajustes_em_segundo_plano() -> None:
     """Ao abrir o app, sem atrasar a abertura: acha as páginas de propaganda repetidas, revê as
-    traduções antigas (o que mudou entra na fila para colocar a tradução de novo) e continua a fila."""
+    traduções antigas e as páginas escritas com regras antigas (o que mudou entra na fila para
+    colocar a tradução de novo) e continua a fila."""
     from app.services import fila, propaganda
 
     try:
         if os.environ.get("TRADUTOR_SEM_AJUSTES"):  # nos testes (eles chamam cada ajuste direto)
             return
         propaganda.rever_todas_as_obras()
-        refazer = tirar_termos_automaticos_ruins() + rever_traducoes_antigas()
+        refazer = set(tirar_termos_automaticos_ruins() + rever_traducoes_antigas() + rever_insercao_antiga())
         if refazer:
-            fila.adicionar(refazer)
+            fila.adicionar(sorted(refazer))
     except Exception:  # noqa: BLE001  (um ajuste que falhou não pode impedir a fila de continuar)
         logging.getLogger(__name__).exception("Falha nos ajustes ao abrir o app")
     finally:

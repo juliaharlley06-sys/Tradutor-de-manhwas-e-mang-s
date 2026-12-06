@@ -32,8 +32,9 @@ _CREDITOS = re.compile(
     r"cleaners?|redrawers?|editors?|raw\s*providers?|quality\s*checkers?|credits)\W*$"
     # Recrutamento do grupo: "WE ARE HIRING".
     r"|^\W*(?:we\s*are|we'?re)\s*(?:hiring|recruiting)\W*$"
-    # Com erros comuns de leitura: "VIST OUR", "ISIT DUR", "OUR WESSITS", "OUR WERSITE".
-    r"|\b[vw]?i?s[il]?t\s+[od0]ur\b|\bour\s+we[a-z]{1,2}it",
+    # Com erros comuns de leitura: "VIST OUR", "ISIT DUR", "VISIT QUR", "VISIT GUR", "OUR WESSITS",
+    # "OUR WERSITE", "VISIT XXX WEBSITE".
+    r"|\b[vw]?i?s[il]?t\s+[od0qgc]ur\b|\bour\s+we[a-z]{1,2}it|\bvisit\s+\w{2,4}\s+we[a-z]{1,2}ite\b",
     re.IGNORECASE | re.MULTILINE,
 )
 # Anúncio do grupo (painel inteiro de propaganda, não uma marquinha no canto de um quadro da história).
