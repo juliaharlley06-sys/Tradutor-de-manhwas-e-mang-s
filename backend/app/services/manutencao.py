@@ -16,18 +16,22 @@ from app.services.leitura import marcar_limpeza_desatualizada
 
 # Sobe quando as regras de português do Brasil (traducao_local.abrasileirar) ou o corte do que o
 # tradutor inventou (conferencia.sem_o_inventado) melhoram: as traduções antigas são revistas.
-REGRA_PORTUGUES = 2
+# 3 = muito mais regras + o que ainda soar de Portugal (traducao_local.restos_de_portugal) é
+# traduzido de novo, escolhendo a opção mais brasileira.
+# 4 = regras achadas lendo traduções reais ("acabámos", "até ao", "é suposto", "te escolher a você").
+REGRA_PORTUGUES = 4
 
 
 def rever_traducoes_antigas() -> list[int]:
     """Aplica as regras novas de português do Brasil e o corte do inventado nas traduções já feitas
-    (nunca nas corrigidas à mão). As páginas que mudaram ficam com a tradução "desatualizada".
-    Devolve os capítulos já processados que precisam colocar a tradução de novo."""
+    (nunca nas corrigidas à mão). O que ainda soar como português de Portugal fica sem tradução,
+    para ser traduzido de novo pela fila (o tradutor escolhe a opção mais brasileira). As páginas
+    que mudaram ficam com a tradução "desatualizada". Devolve os capítulos a pôr na fila."""
     import json
 
     from app.pipeline import conferencia
     from app.pipeline.correcao_ocr import corrigir_texto_lido
-    from app.pipeline.traducao_local import abrasileirar
+    from app.pipeline.traducao_local import abrasileirar, restos_de_portugal
     from app.services import configuracoes, tarefas
     from app.services.leitura import marcar_insercao_desatualizada
 
@@ -56,7 +60,12 @@ def rever_traducoes_antigas() -> list[int]:
                             nova = cortada
                             alertas = [a for a in alertas if a.get("tipo") != "a_mais"]
                             bloco.alertas_json = json.dumps(alertas, ensure_ascii=False)
-                    if nova != bloco.traducao:
+                    if restos_de_portugal(nova):
+                        bloco.traducao = None  # traduzida de novo pela fila
+                        bloco.alertas_json = "[]"
+                        mudou = True
+                        refazer.add(capitulo.id)
+                    elif nova != bloco.traducao:
                         bloco.traducao = nova
                         mudou = True
                 if mudou and pagina.insercao_feita_em is not None:
