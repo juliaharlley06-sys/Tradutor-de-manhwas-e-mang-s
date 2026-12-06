@@ -7,6 +7,7 @@ import { DialogoTitulo } from "../components/DialogoTitulo";
 import { EstadoComMascote, EstadoErro } from "../components/Estados";
 import { IconeMais } from "../components/Icones";
 import { Layout, TituloSecao } from "../components/Layout";
+import { MochiRecado } from "../components/MochiRecado";
 import { plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
@@ -44,50 +45,59 @@ export function Biblioteca() {
         )}
       </div>
 
-      <div className="mt-8">
-        {obras.isPending && (
-          <>
-            <p role="status" className="sr-only">
-              Carregando sua biblioteca…
-            </p>
+      {/* Com obras (ou carregando), o Mochi fica ao lado da estante; no celular, acima dela.
+          Na estante vazia e no erro ele já aparece no cartão do meio. */}
+      <div className={vazia || obras.isError ? "mt-8" : "mt-6 lg:mt-8 lg:flex lg:items-start lg:gap-8"}>
+        {!vazia && !obras.isError && (
+          <aside aria-label="Recado do Mochi" className="mb-6 lg:sticky lg:top-6 lg:order-2 lg:mb-0 lg:w-56 lg:shrink-0">
+            <MochiRecado />
+          </aside>
+        )}
+        <div className="min-w-0 lg:flex-1">
+          {obras.isPending && (
+            <>
+              <p role="status" className="sr-only">
+                Carregando sua biblioteca…
+              </p>
+              <Grade>
+                {Array.from({ length: 5 }, (_, i) => (
+                  <li key={i}>
+                    <CartaoObraEsqueleto />
+                  </li>
+                ))}
+              </Grade>
+            </>
+          )}
+
+          {obras.isError && <EstadoErro erro={obras.error} aoTentarDeNovo={() => obras.refetch()} />}
+
+          {vazia && (
+            <div className="pt-4">
+              <EstadoComMascote
+                titulo="Sua estante ainda está vazia"
+                etiqueta="bem-vinda ♡"
+                acao={
+                  <Botao variante="primario" onClick={abrirCriacao}>
+                    <IconeMais tamanho={18} />
+                    Criar primeira obra
+                  </Botao>
+                }
+              >
+                <p>Crie uma obra para começar. Depois é só importar os capítulos dela ♡</p>
+              </EstadoComMascote>
+            </div>
+          )}
+
+          {lista.length > 0 && (
             <Grade>
-              {Array.from({ length: 5 }, (_, i) => (
-                <li key={i}>
-                  <CartaoObraEsqueleto />
+              {lista.map((obra) => (
+                <li key={obra.id} className="flex">
+                  <CartaoObra obra={obra} />
                 </li>
               ))}
             </Grade>
-          </>
-        )}
-
-        {obras.isError && <EstadoErro erro={obras.error} aoTentarDeNovo={() => obras.refetch()} />}
-
-        {vazia && (
-          <div className="pt-4">
-            <EstadoComMascote
-              titulo="Sua estante ainda está vazia"
-              etiqueta="bem-vinda ♡"
-              acao={
-                <Botao variante="primario" onClick={abrirCriacao}>
-                  <IconeMais tamanho={18} />
-                  Criar primeira obra
-                </Botao>
-              }
-            >
-              <p>Crie uma obra para começar. Depois é só importar os capítulos dela ♡</p>
-            </EstadoComMascote>
-          </div>
-        )}
-
-        {lista.length > 0 && (
-          <Grade>
-            {lista.map((obra) => (
-              <li key={obra.id} className="flex">
-                <CartaoObra obra={obra} />
-              </li>
-            ))}
-          </Grade>
-        )}
+          )}
+        </div>
       </div>
 
       <DialogoTitulo
@@ -113,6 +123,6 @@ export function Biblioteca() {
 
 function Grade({ children }: { children: ReactNode }) {
   return (
-    <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6 lg:grid-cols-4 xl:grid-cols-5">{children}</ul>
+    <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6 xl:grid-cols-4">{children}</ul>
   );
 }

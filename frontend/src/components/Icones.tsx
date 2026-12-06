@@ -240,3 +240,20 @@ export const IconeFila = (p: PropsIcone) => (
     <circle cx="5.2" cy="17.5" r="1" fill="currentColor" />
   </Icone>
 );
+
+/** Relógio: o tempo estimado. */
+export const IconeRelogio = (p: PropsIcone) => (
+  <Icone {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </Icone>
+);
+
+/** Moldura com montanha e sol: uma imagem (trocar a capa). */
+export const IconeImagem = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="m4.5 17.5 4.8-4.6a1.6 1.6 0 0 1 2.2 0l1.6 1.5 2.2-2.1a1.6 1.6 0 0 1 2.2 0l2.9 2.8" />
+  </Icone>
+);

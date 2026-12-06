@@ -7,24 +7,27 @@ interface PropsCapa {
   className?: string;
   /** Tamanho do ícone do marcador de lugar. */
   tamanhoIcone?: number;
+  /** Que parte da imagem fica à vista quando ela não tem o formato da moldura (padrão: o topo). */
+  enquadramento?: "topo" | "centro";
 }
 
 /**
  * Capa de obra ou miniatura de capítulo. Sem imagem (ou se ela falhar),
  * mostra um marcador fofo: rosa bebê com poá miudinho e um livrinho.
  */
-export function Capa({ url, alt, className = "", tamanhoIcone = 34 }: PropsCapa) {
-  const [falhou, setFalhou] = useState(false);
+export function Capa({ url, alt, className = "", tamanhoIcone = 34, enquadramento = "topo" }: PropsCapa) {
+  // Guarda qual endereço falhou: quando a capa muda (endereço novo), tenta mostrar de novo.
+  const [falhou, setFalhou] = useState<string | null>(null);
 
-  if (url && !falhou) {
+  if (url && falhou !== url) {
     return (
       <img
         src={url}
         alt={alt}
         loading="lazy"
         decoding="async"
-        onError={() => setFalhou(true)}
-        className={`object-cover object-top ${className}`}
+        onError={() => setFalhou(url)}
+        className={`object-cover ${enquadramento === "centro" ? "object-center" : "object-top"} ${className}`}
       />
     );
   }

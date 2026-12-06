@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { capituloOcupado, ErroApi, mensagemDeErro } from "../api/cliente";
-import { useConfiguracaoIA, useModeloLimpeza } from "../api/consultas";
+import { useConfiguracaoIA, useModeloLimpeza, useObra } from "../api/consultas";
 import {
   erroDoProcessamento,
   esquecerProcessamento,
@@ -20,14 +20,14 @@ import {
 } from "../api/processamentos";
 import { faltaChave } from "../api/traducoes";
 import type { CapituloResumo, Idioma, Motor, Tarefa } from "../api/tipos";
-import { formatarNumero } from "../utils/formatar";
+import { duracaoAmigavel, formatarNumero, horaPrevista, textoFalta } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
 import { CapituloOcupado } from "./CapituloOcupado";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
 import { EscolhaMotor, nomeDoMotor } from "./EscolhaMotor";
 import { Carregando } from "./Estados";
-import { IconeBaixar, IconeLivro, IconeProcessar, IconeRecomecar, IconeVisto } from "./Icones";
+import { IconeBaixar, IconeLivro, IconeProcessar, IconeRecomecar, IconeRelogio, IconeVisto } from "./Icones";
 import { EscolhaIdioma } from "./Idioma";
 import { Mascote } from "./Mascote";
 import { RecadoConfereSozinho, SemChave } from "./TraduzirCapitulo";
@@ -105,6 +105,9 @@ function JanelaProcessar({
   const configuracao = useConfiguracaoIA();
   const modelo = useModeloLimpeza();
   const processamento = useProcessamento(capituloId);
+  // Tempo estimado do capítulo: a lista da obra é relida a cada página pronta, então ele vai diminuindo.
+  const obra = useObra(obraId);
+  const segundos = obra.data?.capitulos.find((c) => c.id === capituloId)?.segundos_estimados ?? null;
 
   // Se o capítulo já está sendo processado, a janela só mostra o andamento.
   const [jaProcessando] = useState(() => processamentoEmAndamento(processamento));
@@ -198,6 +201,17 @@ function JanelaProcessar({
             <p className="text-[0.95rem] leading-relaxed text-cacau">
               Vou fazer tudo em sequência. O que já estiver pronto, eu pulo.
             </p>
+            {segundos != null && segundos > 0 && (
+              <p className="mt-2 flex items-start gap-1.5 text-[0.9rem] leading-snug text-espresso">
+                <IconeRelogio tamanho={16} className="mt-0.5 shrink-0 text-rosa-escuro" />
+                <span>
+                  Deve levar <strong className="font-medium">{duracaoAmigavel(segundos)}</strong>
+                  {downloadsNecessarios(feito, motor, config ?? null, modelo.data ?? null).length > 0
+                    ? ", fora os downloads da primeira vez."
+                    : ` (fica pronto ${horaPrevista(segundos)}).`}
+                </span>
+              </p>
+            )}
             <div className="mt-4">
               <Passos estados={feito ? estadosAntes(feito) : NOMES_CURTOS.map(() => "pendente")} />
             </div>
@@ -313,7 +327,7 @@ function JanelaProcessar({
           </>
         ) : (
           <>
-            <Andamento processamento={atual} />
+            <Andamento processamento={atual} segundos={segundos} />
             <RodapeDialogo>
               <Botao variante="secundario" onClick={fechar}>
                 Fechar
@@ -491,7 +505,30 @@ function Passos({ estados }: { estados: EstadoPasso[] }) {
 
 // ---------- Andamento, fim e erro ----------
 
-function Andamento({ processamento }: { processamento: Processamento | null }) {
+/** "Faltam uns 3 min · pronto por volta das 15h20", numa etiqueta discreta. */
+export function TempoQueFalta({ segundos, className = "" }: { segundos: number | null | undefined; className?: string }) {
+  if (segundos == null) return null;
+  const falta = textoFalta(segundos);
+  return (
+    <p
+      className={`inline-flex flex-wrap items-center justify-center gap-x-1.5 rounded-2xl bg-baunilha px-3 py-1 text-[0.8rem] text-espresso ${className}`}
+      title="Estimativa medida neste computador: fica mais certa a cada capítulo"
+    >
+      <IconeRelogio tamanho={14} className="shrink-0 text-rosa-escuro" />
+      {segundos > 0 ? (
+        <>
+          <span>{`${falta.charAt(0).toUpperCase()}${falta.slice(1)}`}</span>
+          <span aria-hidden="true">·</span>
+          <span className="whitespace-nowrap">pronto {horaPrevista(segundos)}</span>
+        </>
+      ) : (
+        "Quase pronto ♡"
+      )}
+    </p>
+  );
+}
+
+function Andamento({ processamento, segundos }: { processamento: Processamento | null; segundos: number | null }) {
   const tarefa = processamento?.tarefa;
   const passo = tarefa?.passo ?? null;
   const etapa = tarefa?.etapa || "Começando…";
@@ -514,6 +551,7 @@ function Andamento({ processamento }: { processamento: Processamento | null }) {
       <div className="mt-3 w-full max-w-sm">
         <BarraProgresso fracao={fracao} rotulo={etapa} />
       </div>
+      {!baixando && <TempoQueFalta segundos={segundos} className="mt-3" />}
       {baixando ? (
         <p className="mt-4 rounded-2xl bg-baunilha px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
           <span aria-hidden="true">⋆ </span>
@@ -533,7 +571,7 @@ function Andamento({ processamento }: { processamento: Processamento | null }) {
  * O andamento de um "Processar capítulo" em poucas linhas (sem o mascote): a linha dos 4 passos,
  * "Passo 2 de 4 · Traduzir", o que está fazendo agora e a barrinha. Usado na página da Fila.
  */
-export function ProgressoProcessamento({ tarefa }: { tarefa: Tarefa | null }) {
+export function ProgressoProcessamento({ tarefa, segundos }: { tarefa: Tarefa | null; segundos?: number | null }) {
   const passo = tarefa?.passo ?? null;
   const etapa = tarefa?.etapa || "Começando…";
   const baixando = /baixando|preparando/i.test(etapa);
@@ -553,6 +591,7 @@ export function ProgressoProcessamento({ tarefa }: { tarefa: Tarefa | null }) {
       <div className="mt-3 w-full max-w-sm">
         <BarraProgresso fracao={fracao} rotulo={etapa} />
       </div>
+      {!baixando && <TempoQueFalta segundos={segundos} className="mt-3" />}
       {baixando && (
         <p className="mt-3 text-[0.8rem] leading-relaxed text-cacau">
           Na primeira vez, eu baixo e preparo o que preciso. Pode levar alguns minutos. <strong className="font-medium text-espresso">É normal ♡</strong>

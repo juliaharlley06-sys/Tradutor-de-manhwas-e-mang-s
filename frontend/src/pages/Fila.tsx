@@ -9,11 +9,11 @@ import type { ItemDaFila, ResultadoDaFila } from "../api/tipos";
 import { classesBotao, Botao } from "../components/Botao";
 import { AvisoErro } from "../components/Dialogo";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
-import { IconeFechar, IconeProximo, IconeVisto } from "../components/Icones";
+import { IconeFechar, IconeProximo, IconeRelogio, IconeVisto } from "../components/Icones";
 import { Layout, TituloSecao } from "../components/Layout";
 import { Mascote } from "../components/Mascote";
 import { ProgressoProcessamento } from "../components/ProcessarCapitulo";
-import { nomeDoCapitulo } from "../utils/formatar";
+import { duracaoAmigavel, horaPrevista, nomeDoCapitulo } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
 export function Fila() {
@@ -33,6 +33,7 @@ export function Fila() {
           Os capítulos são processados um de cada vez, na ordem em que entraram. Se fechar o app, a fila continua quando
           você abrir de novo ♡
         </p>
+        {itens.length > 0 && <PrevisaoDaFila segundos={fila.data?.segundos_total ?? 0} quantos={itens.length} />}
       </div>
 
       <div className="mt-8 max-w-3xl">
@@ -85,6 +86,34 @@ export function Fila() {
   );
 }
 
+// ---------- Previsão de quando tudo fica pronto ----------
+
+/** "Tudo pronto em uns 35 min, por volta das 15h20", num adesivo creme. */
+function PrevisaoDaFila({ segundos, quantos }: { segundos: number; quantos: number }) {
+  return (
+    <p
+      className="mt-4 inline-flex max-w-full items-start gap-2.5 rounded-2xl border-2 border-white bg-baunilha px-4 py-2.5 text-espresso shadow-suave"
+      title="Estimativa medida neste computador: fica mais certa a cada capítulo processado"
+    >
+      <IconeRelogio tamanho={20} className="mt-0.5 shrink-0 text-rosa-escuro" />
+      <span className="leading-snug">
+        {segundos > 0 ? (
+          <>
+            {quantos === 1 ? "Pronto" : "Tudo pronto"} em{" "}
+            <strong className="font-semibold">{duracaoAmigavel(segundos)}</strong>,{" "}
+            <span className="whitespace-nowrap">{horaPrevista(segundos)}</span>
+          </>
+        ) : (
+          "Quase tudo pronto ♡"
+        )}
+        <span className="block text-[0.78rem] text-cacau">
+          É uma estimativa: ela fica mais certa a cada capítulo.
+        </span>
+      </span>
+    </p>
+  );
+}
+
 // ---------- Fazendo agora ----------
 
 function FazendoAgora({ item }: { item: ItemDaFila }) {
@@ -110,7 +139,7 @@ function FazendoAgora({ item }: { item: ItemDaFila }) {
             </div>
             <Link
               to={`/capitulos/${item.capitulo_id}`}
-              className={`${classesBotao("secundario", "sm")} hidden sm:inline-flex`}
+              className={`${classesBotao("secundario", "sm")} max-sm:hidden`}
             >
               Abrir capítulo
             </Link>
@@ -118,7 +147,7 @@ function FazendoAgora({ item }: { item: ItemDaFila }) {
           <div aria-hidden="true" className="renda absolute inset-x-0 -bottom-px rotate-180" />
         </div>
         <div className="px-5 pt-5 pb-5 sm:px-6">
-          <ProgressoProcessamento tarefa={tarefa.data ?? null} />
+          <ProgressoProcessamento tarefa={tarefa.data ?? null} segundos={item.segundos_estimados} />
           <Link
             to={`/capitulos/${item.capitulo_id}`}
             className={`${classesBotao("secundario", "sm")} mt-4 w-full sm:hidden`}
@@ -166,7 +195,22 @@ function Esperando({ itens }: { itens: ItemDaFila[] }) {
                 <span className="sr-only">{i + 1}º da fila: </span>
                 <span className="block truncate text-sm text-cacau">{item.obra_titulo}</span>
                 <span className="block truncate font-medium text-espresso">{nome}</span>
+                {item.segundos_estimados > 0 && (
+                  <span className="mt-0.5 flex items-center gap-1 text-xs text-cacau sm:hidden">
+                    <IconeRelogio tamanho={13} className="text-rosa-escuro/80" />
+                    {duracaoAmigavel(item.segundos_estimados)}
+                  </span>
+                )}
               </Link>
+              {item.segundos_estimados > 0 && (
+                <span
+                  className="hidden shrink-0 items-center gap-1 text-xs whitespace-nowrap text-cacau sm:inline-flex"
+                  title="Quanto este capítulo deve levar quando chegar a vez dele"
+                >
+                  <IconeRelogio tamanho={14} className="text-rosa-escuro/80" />
+                  {duracaoAmigavel(item.segundos_estimados)}
+                </span>
+              )}
               <Botao
                 variante="fantasma"
                 tamanho="sm"

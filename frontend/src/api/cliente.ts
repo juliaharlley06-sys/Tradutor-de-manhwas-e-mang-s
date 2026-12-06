@@ -115,6 +115,17 @@ export const renomearObra = (id: number, titulo: string) => atualizarObra(id, { 
 
 export const definirIdiomaObra = (id: number, idioma: Idioma) => atualizarObra(id, { idioma_original: idioma });
 
+/** Troca a capa da obra por uma imagem do computador (PNG, JPEG, WEBP, GIF ou BMP, até 25 MB). 422 = não é imagem. */
+export function trocarCapaObra(id: number, arquivo: File) {
+  const formulario = new FormData();
+  formulario.append("arquivo", arquivo, arquivo.name);
+  return requisitar<ObraResumo>(`/api/obras/${id}/capa`, { method: "POST", body: formulario });
+}
+
+/** Tira a capa escolhida: volta a ser a automática (a do 1º capítulo). */
+export const voltarCapaAutomatica = (id: number) =>
+  requisitar<ObraResumo>(`/api/obras/${id}/capa`, { method: "DELETE" });
+
 export const apagarObra = (id: number) =>
   requisitar<void>(`/api/obras/${id}`, { method: "DELETE" });
 

@@ -35,6 +35,7 @@ import type { CapituloResumo, Tarefa } from "../api/tipos";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { Capa } from "../components/Capa";
+import { CapaDaObra } from "../components/CapaDaObra";
 import { ColocarTraducao, type PedidoColocar } from "../components/ColocarTraducao";
 import { AvisoErro } from "../components/Dialogo";
 import { DialogoConfirmar } from "../components/DialogoConfirmar";
@@ -57,6 +58,7 @@ import {
   IconeOrdem,
   IconeProcessar,
   IconeRecomecar,
+  IconeRelogio,
   IconeTraduzir,
   IconeVoltar,
 } from "../components/Icones";
@@ -75,7 +77,7 @@ import {
   type PedidoProcessamento,
 } from "../components/ProcessarCapitulo";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
-import { formatarNumero, plural } from "../utils/formatar";
+import { duracaoAmigavel, formatarNumero, plural, textoFalta } from "../utils/formatar";
 import { useOrdemCapitulos } from "../utils/useOrdemCapitulos";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
@@ -93,6 +95,7 @@ export function Obra() {
   const apagarCapitulo = useApagarCapitulo(id);
 
   const [renomeando, setRenomeando] = useState(false);
+  const [erroCapa, setErroCapa] = useState<string | null>(null);
   const [confirmarApagarObra, setConfirmarApagarObra] = useState(false);
   const [capituloParaApagar, setCapituloParaApagar] = useState<CapituloResumo | null>(null);
   const [capituloParaEditar, setCapituloParaEditar] = useState<CapituloResumo | null>(null);
@@ -175,6 +178,7 @@ export function Obra() {
       !limpezaEmAndamento(limpezas[c.id]) &&
       !insercaoEmAndamento(insercoes[c.id]),
   );
+  const segundosFaltam = faltam.reduce((soma, c) => soma + c.segundos_estimados, 0);
   const processarTodos = () => {
     setEnfileirados(null);
     processarFaltam.mutate(
@@ -191,8 +195,8 @@ export function Obra() {
     const item = itensFila.find((i) => i.capitulo_id === capituloId);
     if (!item) return undefined;
     return item.estado === "processando"
-      ? { estado: "processando", tarefa: tarefaFila.data ?? null }
-      : { estado: "esperando", tarefa: null };
+      ? { estado: "processando", tarefa: tarefaFila.data ?? null, segundos: item.segundos_estimados }
+      : { estado: "esperando", tarefa: null, segundos: item.segundos_estimados };
   };
   const importado = capitulos.find((c) => c.id === importadoId);
   // A API manda do 1º ao último.
@@ -208,35 +212,38 @@ export function Obra() {
         Biblioteca
       </Link>
 
-      {/* Cabeçalho da obra */}
+      {/* Cabeçalho da obra: capa, título e ações */}
       <div className="mt-4 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex items-start gap-1">
-            <h1 className="font-titulo text-[2.3rem] leading-[1.1] font-semibold break-words text-espresso italic sm:text-[2.8rem]">
-              {dados.titulo}
-            </h1>
-            <BotaoIcone
-              aria-label="Renomear obra"
-              title="Renomear obra"
-              className="mt-1.5"
-              onClick={() => {
-                renomear.reset();
-                setRenomeando(true);
-              }}
-            >
-              <IconeLapis tamanho={18} />
-            </BotaoIcone>
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-cacau">
-            <span>{plural(capitulos.length, "capítulo", "capítulos")}</span>
-            {dados.idioma_original && (
-              <>
-                <span aria-hidden="true" className="text-peonia-forte">
-                  ·
-                </span>
-                <SeletorIdioma obraId={id} idioma={dados.idioma_original} />
-              </>
-            )}
+        <div className="flex min-w-0 items-end gap-4 sm:gap-6">
+          <CapaDaObra obra={dados} aoErro={setErroCapa} />
+          <div className="min-w-0 pb-1">
+            <div className="flex items-start gap-1">
+              <h1 className="font-titulo text-[1.9rem] leading-[1.1] font-semibold break-words text-espresso italic sm:text-[2.8rem]">
+                {dados.titulo}
+              </h1>
+              <BotaoIcone
+                aria-label="Renomear obra"
+                title="Renomear obra"
+                className="mt-1.5"
+                onClick={() => {
+                  renomear.reset();
+                  setRenomeando(true);
+                }}
+              >
+                <IconeLapis tamanho={18} />
+              </BotaoIcone>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-cacau">
+              <span>{plural(capitulos.length, "capítulo", "capítulos")}</span>
+              {dados.idioma_original && (
+                <>
+                  <span aria-hidden="true" className="text-peonia-forte">
+                    ·
+                  </span>
+                  <SeletorIdioma obraId={id} idioma={dados.idioma_original} />
+                </>
+              )}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap gap-2 lg:shrink-0 lg:flex-nowrap">
@@ -279,6 +286,12 @@ export function Obra() {
           </Botao>
         </div>
       </div>
+
+      {erroCapa && (
+        <div className="max-w-xl">
+          <AvisoErro>{erroCapa}</AvisoErro>
+        </div>
+      )}
 
       {/* Convite para escolher o idioma (precisa dele para ler os textos) */}
       {!dados.idioma_original && <ConviteIdioma obraId={id} />}
@@ -334,7 +347,10 @@ export function Obra() {
               tamanho="sm"
               onClick={processarTodos}
               disabled={processarFaltam.isPending}
-              title="Eles entram na fila e são processados um de cada vez, com o tradutor escolhido nas Configurações."
+              title={
+                "Eles entram na fila e são processados um de cada vez, com o tradutor escolhido nas Configurações." +
+                (segundosFaltam > 0 ? ` Tudo deve levar ${duracaoAmigavel(segundosFaltam)}.` : "")
+              }
             >
               <IconeFila tamanho={17} />
               {processarFaltam.isPending
@@ -342,6 +358,13 @@ export function Obra() {
                 : faltam.length === 1
                   ? "Processar o que falta"
                   : `Processar os ${faltam.length} que faltam`}
+              {!processarFaltam.isPending && segundosFaltam > 0 && (
+                <span className="font-normal text-cacau">
+                  <span aria-hidden="true">· </span>
+                  <span className="sr-only">, deve levar </span>
+                  {duracaoAmigavel(segundosFaltam)}
+                </span>
+              )}
             </Botao>
           )}
         </div>
@@ -570,7 +593,12 @@ export function Obra() {
 }
 
 /** O capítulo está na fila de processamento: sendo processado agora ou esperando a vez. */
-type NaFila = { estado: "processando" | "esperando"; tarefa: Tarefa | null };
+type NaFila = {
+  estado: "processando" | "esperando";
+  tarefa: Tarefa | null;
+  /** Tempo que falta para o capítulo ficar pronto, como a fila calculou (atualizado a cada 3 s). */
+  segundos: number;
+};
 
 /** Qual tarefa está rodando agora neste capítulo (para "Ver andamento" e a linha de progresso). */
 type Rodando = {
@@ -617,6 +645,7 @@ function LinhaCapitulo({
 }) {
   const numero = formatarNumero(capitulo.numero);
   const idStatus = useId();
+  const idTempo = useId();
   const temPaginas = capitulo.total_paginas > 0;
   const feito = estadoDoCapitulo(capitulo);
   const pronto = capituloPronto(feito);
@@ -762,7 +791,8 @@ function LinhaCapitulo({
         aria-label={`Ler capítulo ${numero}${capitulo.titulo ? `: ${capitulo.titulo}` : ""}`}
         aria-describedby={temPaginas ? idStatus : undefined}
       >
-        <div className="h-[4.5rem] w-[3.25rem] shrink-0 overflow-hidden rounded-miniatura border border-borda bg-rosa-bebe">
+        {/* Formato 3:4, o mesmo da capa automática do capítulo (recorte com o rosto de um personagem) */}
+        <div className="aspect-[3/4] h-[4.5rem] shrink-0 overflow-hidden rounded-miniatura border border-borda bg-rosa-bebe">
           <Capa url={capitulo.capa_url} alt="" className="size-full" tamanhoIcone={16} />
         </div>
         <div className="min-w-0 flex-1">
@@ -777,7 +807,10 @@ function LinhaCapitulo({
             <div id={idStatus} className="mt-1.5">
               <Trilha capitulo={capitulo} feito={feito} rodando={rodando} parou={parou} />
               {rodando ? (
-                <LinhaAndamento rodando={rodando} />
+                <LinhaAndamento
+                  rodando={rodando}
+                  segundos={rodando.tipo === "fila" && naFila ? naFila.segundos : capitulo.segundos_estimados}
+                />
               ) : (
                 parou && (
                   <p className="mt-1 line-clamp-2 text-xs leading-snug text-rosa-escuro">
@@ -829,20 +862,33 @@ function LinhaCapitulo({
               Ver andamento
             </Botao>
           ) : !pronto ? (
-            <Botao
-              variante="primario"
-              tamanho="sm"
-              onClick={aoProcessar}
-              aria-label={
-                parou
-                  ? `Tentar de novo o capítulo ${numero}, continuando de onde parou`
-                  : `${algoFeito(capitulo) ? "Continuar a processar" : "Processar"} o capítulo ${numero}`
-              }
-              title={EXPLICACAO_PROCESSAR}
-            >
-              {parou ? <IconeRecomecar tamanho={17} /> : <IconeProcessar tamanho={17} />}
-              {parou ? "Tentar de novo" : algoFeito(capitulo) ? "Continuar" : "Processar"}
-            </Botao>
+            <>
+              {capitulo.segundos_estimados > 0 && (
+                <span
+                  id={idTempo}
+                  className="mr-1 inline-flex items-center gap-1 text-xs whitespace-nowrap text-cacau"
+                  title="Tempo estimado para processar, medido neste computador"
+                >
+                  <IconeRelogio tamanho={14} className="shrink-0 text-rosa-escuro/80" />
+                  deve levar {duracaoAmigavel(capitulo.segundos_estimados)}
+                </span>
+              )}
+              <Botao
+                variante="primario"
+                tamanho="sm"
+                onClick={aoProcessar}
+                aria-describedby={capitulo.segundos_estimados > 0 ? idTempo : undefined}
+                aria-label={
+                  parou
+                    ? `Tentar de novo o capítulo ${numero}, continuando de onde parou`
+                    : `${algoFeito(capitulo) ? "Continuar a processar" : "Processar"} o capítulo ${numero}`
+                }
+                title={EXPLICACAO_PROCESSAR}
+              >
+                {parou ? <IconeRecomecar tamanho={17} /> : <IconeProcessar tamanho={17} />}
+                {parou ? "Tentar de novo" : algoFeito(capitulo) ? "Continuar" : "Processar"}
+              </Botao>
+            </>
           ) : null)}
         <Menu
           rotulo={`Mais ações do capítulo ${numero}`}
@@ -953,16 +999,24 @@ function Trilha({
 }
 
 /** Linha de progresso da tarefa que está rodando: "Passo 2 de 4 · Traduzindo…" e a barrinha. */
-function LinhaAndamento({ rodando }: { rodando: NonNullable<Rodando> }) {
+function LinhaAndamento({ rodando, segundos }: { rodando: NonNullable<Rodando>; segundos: number }) {
   const tarefa = rodando.tarefa;
   const etapa = tarefa?.etapa || "Começando…";
   const baixando = /baixando|preparando/i.test(etapa);
   const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
   const texto =
     (rodando.tipo === "processar" || rodando.tipo === "fila") && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos ?? PASSOS_PROCESSAR.length} · ${etapa}` : etapa;
+  // O tempo que falta vale para o "Processar capítulo" inteiro (não para uma etapa avulsa).
+  const comTempo = rodando.tipo === "processar" || rodando.tipo === "fila";
   return (
     <div className="mt-1.5 flex items-center gap-2">
       <span className="min-w-0 truncate text-xs text-cacau">{texto}</span>
+      {comTempo && (
+        <span className="hidden shrink-0 items-center gap-1 text-xs whitespace-nowrap text-cacau sm:inline-flex">
+          <IconeRelogio tamanho={13} className="text-rosa-escuro/80" />
+          {textoFalta(segundos)}
+        </span>
+      )}
       <span className="w-20 shrink-0 sm:w-28">
         <BarraProgresso fracao={fracao} rotulo={texto} />
       </span>

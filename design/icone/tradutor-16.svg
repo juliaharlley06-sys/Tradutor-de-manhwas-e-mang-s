@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Versão para 16 px (desenhada em 32 e reduzida pela metade): sem boquinha e com olhos maiores. -->
+  <g stroke="#3e2723" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 8c8.2 0 13.6 5.4 13.6 12.4 0 6.2-5.4 10-13.6 10S2.4 26.6 2.4 20.4C2.4 13.4 7.8 8 16 8Z" fill="#fdf7dd" stroke-width="2.4"/>
+    <path d="M16 8C13.4 4.2 8.8 3.4 8.6 6.6 8.4 9.4 12.4 9.8 16 8Z" fill="#f4a6bd" stroke-width="1.7"/>
+    <path d="M16 8c2.6-3.8 7.2-4.6 7.4-1.4.2 2.8-3.8 3.2-7.4 1.4Z" fill="#f4a6bd" stroke-width="1.7"/>
+  </g>
+  <ellipse cx="8" cy="23" rx="2.4" ry="1.6" fill="#f4a6bd"/>
+  <ellipse cx="24" cy="23" rx="2.4" ry="1.6" fill="#f4a6bd"/>
+  <rect x="10" y="17" width="3.2" height="4.2" rx="1.6" fill="#3e2723"/>
+  <rect x="18.8" y="17" width="3.2" height="4.2" rx="1.6" fill="#3e2723"/>
+</svg>

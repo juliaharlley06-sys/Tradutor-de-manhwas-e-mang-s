@@ -14,6 +14,7 @@ export function CartaoObra({ obra }: { obra: ObraResumo }) {
         <Capa
           url={obra.capa_url}
           alt={`Capa de ${obra.titulo}`}
+          enquadramento={obra.capa_personalizada ? "centro" : "topo"}
           className="size-full transition-transform duration-300 group-hover:scale-[1.03]"
         />
       </div>

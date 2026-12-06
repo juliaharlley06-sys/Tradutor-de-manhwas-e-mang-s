@@ -26,6 +26,8 @@ import {
   salvarChaveIA,
   testarConexaoIA,
   tirarDaFila,
+  trocarCapaObra,
+  voltarCapaAutomatica,
 } from "./cliente";
 import type {
   ConfiguracaoIA,
@@ -34,6 +36,7 @@ import type {
   Fila,
   Idioma,
   ObraDetalhe,
+  ObraResumo,
   Termo,
   TermoNovo,
 } from "./tipos";
@@ -57,12 +60,87 @@ export function useModeloLimpeza() {
   return useQuery({ queryKey: chaves.modeloLimpeza, queryFn: buscarModeloLimpeza });
 }
 
+/** A capa automática do capítulo já ficou pronta? (Antes dela, a capa é a 1ª página.) */
+export function capaDoCapituloPronta(capitulo: { id: number; capa_url: string | null }): boolean {
+  return capitulo.capa_url?.startsWith(`/api/capitulos/${capitulo.id}/capa`) ?? false;
+}
+
+/** Capa da obra ainda provisória: nem escolhida pela usuária nem a automática de um capítulo. */
+const capaDaObraProvisoria = (obra: ObraResumo) =>
+  !obra.capa_personalizada && obra.capa_url != null && !/\/api\/capitulos\/\d+\/capa/.test(obra.capa_url);
+
+const INTERVALO_CAPAS = 6_000;
+/** Por quanto tempo esperar as capas automáticas (algumas páginas não têm rosto nenhum: ficam com a 1ª página). */
+const ESPERA_MAXIMA_CAPAS = 3 * 60_000;
+
+/**
+ * As capas automáticas dos capítulos são feitas em segundo plano: enquanto houver capa provisória,
+ * consulta de novo de vez em quando, por no máximo 3 minutos depois que a lista de provisórias mudou.
+ */
+function useEsperarCapas<T>(provisorias: (dados: T) => string) {
+  const marca = useRef<{ chave: string; desde: number } | null>(null);
+  return (dados: T | undefined): number | false => {
+    if (!dados) return false;
+    const chave = provisorias(dados);
+    if (!chave) return false;
+    const agora = Date.now();
+    if (marca.current?.chave !== chave) marca.current = { chave, desde: agora };
+    return agora - marca.current.desde < ESPERA_MAXIMA_CAPAS ? INTERVALO_CAPAS : false;
+  };
+}
+
 export function useObras() {
-  return useQuery({ queryKey: chaves.obras, queryFn: listarObras });
+  const esperarCapas = useEsperarCapas<ObraResumo[]>((obras) =>
+    obras.filter(capaDaObraProvisoria).map((o) => o.id).join(","),
+  );
+  return useQuery({
+    queryKey: chaves.obras,
+    queryFn: listarObras,
+    refetchInterval: (consulta) => esperarCapas(consulta.state.data),
+  });
 }
 
 export function useObra(id: number, ativo = true) {
-  return useQuery({ queryKey: chaves.obra(id), queryFn: () => buscarObra(id), enabled: ativo });
+  const esperarCapas = useEsperarCapas<ObraDetalhe>((obra) =>
+    obra.capitulos
+      .filter((c) => c.total_paginas > 0 && !capaDoCapituloPronta(c))
+      .map((c) => c.id)
+      .join(","),
+  );
+  return useQuery({
+    queryKey: chaves.obra(id),
+    queryFn: () => buscarObra(id),
+    enabled: ativo,
+    refetchInterval: (consulta) => esperarCapas(consulta.state.data),
+  });
+}
+
+/** Depois de trocar a capa: mostra a nova na hora e atualiza a biblioteca e os glossários. */
+function useAoMudarCapa(obraId: number) {
+  const cliente = useQueryClient();
+  return (obra: ObraResumo) => {
+    cliente.setQueryData<ObraDetalhe>(chaves.obra(obraId), (antiga) =>
+      antiga ? { ...antiga, capa_url: obra.capa_url, capa_personalizada: obra.capa_personalizada } : antiga,
+    );
+    cliente.setQueryData<ObraResumo[]>(chaves.obras, (obras) =>
+      obras?.map((o) => (o.id === obraId ? { ...o, ...obra } : o)),
+    );
+    cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
+    cliente.invalidateQueries({ queryKey: chaves.obras });
+    cliente.invalidateQueries({ queryKey: chaves.glossarios });
+  };
+}
+
+/** Troca a capa da obra por uma imagem do computador. */
+export function useTrocarCapa(obraId: number) {
+  const aoMudar = useAoMudarCapa(obraId);
+  return useMutation({ mutationFn: (arquivo: File) => trocarCapaObra(obraId, arquivo), onSuccess: aoMudar });
+}
+
+/** Volta à capa automática (a do 1º capítulo). */
+export function useVoltarCapaAutomatica(obraId: number) {
+  const aoMudar = useAoMudarCapa(obraId);
+  return useMutation({ mutationFn: () => voltarCapaAutomatica(obraId), onSuccess: aoMudar });
 }
 
 export function useCapitulo(id: number) {

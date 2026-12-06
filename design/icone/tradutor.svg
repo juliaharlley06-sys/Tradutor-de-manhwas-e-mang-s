@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!--
+    Ícone do "Tradutor de Manhwas e Mangás": o Mochi, mascote do app (bolinho macio de laço rosa
+    lendo um livrinho), no traço espresso das referências (design/referencias/).
+    Versão grande (48 px ou mais). Para 16, 24 e 32 px existe tradutor-pequeno.svg, mais simples.
+  -->
+  <g transform="translate(-21.6 -18.8) scale(2.49)" stroke="#3e2723" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Corpinho -->
+    <path d="M60 24c27 0 42 20 42 46 0 23-17 36-42 36S18 93 18 70c0-26 15-46 42-46Z" fill="#fdf7dd" stroke-width="4.2"/>
+    <!-- Laço -->
+    <path d="M60 25c-7-10-19-12-20.5-3.5C38.5 30 49 31 60 25Z" fill="#f4a6bd" stroke-width="3.4"/>
+    <path d="M60 25c7-10 19-12 20.5-3.5C81.5 30 71 31 60 25Z" fill="#f4a6bd" stroke-width="3.4"/>
+    <circle cx="60" cy="25" r="4.2" fill="#f4a6bd" stroke-width="3.2"/>
+    <!-- Bochechas -->
+    <ellipse cx="36.5" cy="72" rx="7" ry="4.2" fill="#f4a6bd" stroke="none" opacity="0.85"/>
+    <ellipse cx="83.5" cy="72" rx="7" ry="4.2" fill="#f4a6bd" stroke="none" opacity="0.85"/>
+    <!-- Olhinhos com brilho e boquinha -->
+    <ellipse cx="46" cy="61" rx="3.9" ry="4.8" fill="#3e2723" stroke="none"/>
+    <ellipse cx="74" cy="61" rx="3.9" ry="4.8" fill="#3e2723" stroke="none"/>
+    <circle cx="47.4" cy="59.3" r="1.3" fill="#ffffff" stroke="none"/>
+    <circle cx="75.4" cy="59.3" r="1.3" fill="#ffffff" stroke="none"/>
+    <path d="M54.5 70.5q5.5 5.5 11 0" fill="none" stroke-width="3.2"/>
+    <!-- Livrinho aberto nas mãos -->
+    <path d="M60 87c-7.5-4.2-16-5.2-24.5-3.2v16.5c8.5-2 17-1 24.5 3.2Z" fill="#ffffff" stroke-width="3.2"/>
+    <path d="M60 87c7.5-4.2 16-5.2 24.5-3.2v16.5c-8.5-2-17-1-24.5 3.2Z" fill="#ffffff" stroke-width="3.2"/>
+    <path d="M42.5 90.5c4-.8 8-.5 11.5.9M66 91.4c3.5-1.4 7.5-1.7 11.5-.9" fill="none" stroke-width="2" opacity="0.45"/>
+    <circle cx="35" cy="94" r="5.4" fill="#fdf7dd" stroke-width="3.2"/>
+    <circle cx="85" cy="94" r="5.4" fill="#fdf7dd" stroke-width="3.2"/>
+  </g>
+  <!-- Estrelinha amarela -->
+  <path d="M214 14l6.3 13.4 14.6 1.7-10.8 9.9 2.9 14.4-13-7.3-13 7.3 2.9-14.4-10.8-9.9 14.6-1.7Z"
+        fill="#f6e7a1" stroke="#3e2723" stroke-width="5" stroke-linejoin="round"/>
+</svg>

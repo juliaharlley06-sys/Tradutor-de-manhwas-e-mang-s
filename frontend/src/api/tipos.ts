@@ -10,7 +10,10 @@ export interface ObraResumo {
   idioma_original: Idioma | null;
   criado_em: string;
   total_capitulos: number;
+  /** A capa escolhida pela usuária ou, sem ela, a automática do 1º capítulo. Muda quando a capa muda. */
   capa_url: string | null;
+  /** true = a usuária escolheu a capa (dá para voltar à automática). */
+  capa_personalizada: boolean;
 }
 
 export interface CapituloResumo {
@@ -28,6 +31,15 @@ export interface CapituloResumo {
   paginas_limpas: number;
   /** Páginas com a tradução colocada nos balões e em dia (as "desatualizadas" não contam). */
   paginas_prontas: number;
+  /**
+   * Quanto falta (em segundos) para o capítulo ficar pronto pelo "Processar capítulo"; 0 = pronto.
+   * Medido neste computador: fica mais certo a cada capítulo processado.
+   */
+  segundos_estimados: number;
+  /**
+   * A capa automática do capítulo (recorte 3:4 com o rosto de um personagem, feita em segundo plano);
+   * enquanto ela não fica pronta, a primeira página.
+   */
   capa_url: string | null;
   criado_em: string;
 }
@@ -255,6 +267,8 @@ export interface ItemDaFila {
   estado: "processando" | "esperando";
   /** Só no que está sendo processado: acompanhe por GET /api/tarefas/{id}. */
   tarefa_id: string | null;
+  /** Quanto falta (em segundos) para este capítulo ficar pronto. */
+  segundos_estimados: number;
 }
 
 /** Um capítulo que a fila terminou há pouco (deu certo ou parou com erro). */
@@ -273,6 +287,8 @@ export interface ResultadoDaFila {
 export interface Fila {
   itens: ItemDaFila[];
   recentes: ResultadoDaFila[];
+  /** Tempo estimado (em segundos) para a fila toda terminar. */
+  segundos_total: number;
 }
 
 /** Resposta 202 de POST /api/fila. */
