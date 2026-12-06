@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
-import { IconeEngrenagem, IconeGlossario } from "./Icones";
+import { useFila } from "../api/consultas";
+import { IconeEngrenagem, IconeFila, IconeGlossario } from "./Icones";
 
 /** Visual dos links do menu do cabeçalho (só o ícone no celular; ícone e nome no computador). */
 const classesLinkMenu = ({ isActive }: { isActive: boolean }) =>
@@ -35,6 +36,7 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
             </span>
           </Link>
           <nav aria-label="Menu" className="ml-auto flex shrink-0 items-center gap-0.5 pl-3 sm:gap-1">
+            <LinkFila />
             <NavLink to="/glossarios" title="Glossários" className={classesLinkMenu}>
               <IconeGlossario tamanho={19} />
               <span className="sr-only sm:not-sr-only">Glossários</span>
@@ -50,6 +52,31 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
         {children}
       </main>
     </div>
+  );
+}
+
+/** "Fila" no menu, com o número de capítulos na fila (o ícone brilha enquanto processa). */
+function LinkFila() {
+  const fila = useFila();
+  const itens = fila.data?.itens ?? [];
+  const total = itens.length;
+  const processando = itens.some((item) => item.estado === "processando");
+  return (
+    <NavLink to="/fila" title="Fila de processamento" className={classesLinkMenu}>
+      <IconeFila tamanho={19} className={processando ? "motion-safe:animate-brilho" : undefined} />
+      <span className="sr-only sm:not-sr-only">Fila</span>
+      {total > 0 && (
+        <>
+          <span
+            aria-hidden="true"
+            className="-ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rosa-escuro px-1.5 text-[0.7rem] font-bold text-white tabular-nums sm:ml-0"
+          >
+            {total}
+          </span>
+          <span className="sr-only">({total === 1 ? "1 capítulo" : `${total} capítulos`})</span>
+        </>
+      )}
+    </NavLink>
   );
 }
 

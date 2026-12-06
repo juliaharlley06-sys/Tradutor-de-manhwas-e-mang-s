@@ -2,7 +2,16 @@ import { useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi } from "../api/cliente";
-import { chaves, useApagarCapitulo, useApagarObra, useGlossario, useObra, useRenomearObra } from "../api/consultas";
+import {
+  chaves,
+  useApagarCapitulo,
+  useApagarObra,
+  useFila,
+  useGlossario,
+  useObra,
+  useRenomearObra,
+  useTarefa,
+} from "../api/consultas";
 import { erroDaInsercao, insercaoEmAndamento, insercaoTerminou, useInsercoes, type Insercao } from "../api/insercoes";
 import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
 import { erroDaLimpeza, limpezaEmAndamento, limpezaTerminou, useLimpezas, type Limpeza } from "../api/limpezas";
@@ -34,6 +43,7 @@ import {
   IconeBorracha,
   IconeEscrever,
   IconeFechar,
+  IconeFila,
   IconeGlossario,
   IconeLapis,
   IconeLixeira,
@@ -90,6 +100,11 @@ export function Obra() {
   const insercoes = useInsercoes();
   const [pedidoProcessar, setPedidoProcessar] = useState<PedidoProcessamento | null>(null);
   const processamentos = useProcessamentos();
+  // Capítulos desta obra na fila de processamento (e o andamento do que está sendo feito agora).
+  const fila = useFila();
+  const itensFila = (fila.data?.itens ?? []).filter((item) => item.obra_id === id);
+  const processandoNaFila = itensFila.find((item) => item.estado === "processando");
+  const tarefaFila = useTarefa(processandoNaFila?.tarefa_id ?? null);
   useTituloDaAba(obra.data?.titulo);
 
   const atualizar = () => {
@@ -133,6 +148,13 @@ export function Obra() {
 
   const dados = obra.data;
   const capitulos = dados.capitulos;
+  const naFilaDoCapitulo = (capituloId: number): NaFila | undefined => {
+    const item = itensFila.find((i) => i.capitulo_id === capituloId);
+    if (!item) return undefined;
+    return item.estado === "processando"
+      ? { estado: "processando", tarefa: tarefaFila.data ?? null }
+      : { estado: "esperando", tarefa: null };
+  };
   const importado = capitulos.find((c) => c.id === importadoId);
 
   return (
@@ -261,6 +283,7 @@ export function Obra() {
                 limpeza={limpezas[capitulo.id]}
                 insercao={insercoes[capitulo.id]}
                 processamento={processamentos[capitulo.id]}
+                naFila={naFilaDoCapitulo(capitulo.id)}
                 aoProcessar={() =>
                   setPedidoProcessar({
                     capituloId: capitulo.id,
@@ -414,9 +437,13 @@ export function Obra() {
   );
 }
 
+/** O capítulo está na fila de processamento: sendo processado agora ou esperando a vez. */
+type NaFila = { estado: "processando" | "esperando"; tarefa: Tarefa | null };
+
 /** Qual tarefa está rodando agora neste capítulo (para "Ver andamento" e a linha de progresso). */
 type Rodando = {
-  tipo: "processar" | "ler" | "traduzir" | "limpar" | "colocar";
+  /** "fila" = o "Processar capítulo" feito pela fila (o andamento fica na página da Fila). */
+  tipo: "processar" | "fila" | "ler" | "traduzir" | "limpar" | "colocar";
   etapa: number;
   tarefa: Tarefa | null;
 } | null;
@@ -432,6 +459,7 @@ function LinhaCapitulo({
   limpeza,
   insercao,
   processamento,
+  naFila,
   aoProcessar,
   aoLerTexto,
   aoTraduzir,
@@ -446,6 +474,7 @@ function LinhaCapitulo({
   limpeza: Limpeza | undefined;
   insercao: Insercao | undefined;
   processamento: Processamento | undefined;
+  naFila: NaFila | undefined;
   aoProcessar: () => void;
   aoLerTexto: (refazer: boolean) => void;
   aoTraduzir: (refazer: boolean) => void;
@@ -463,7 +492,9 @@ function LinhaCapitulo({
   // O que está rodando agora (só uma tarefa por capítulo de cada vez).
   const rodando: Rodando = processamentoEmAndamento(processamento)
     ? { tipo: "processar", etapa: (processamento.tarefa?.passo ?? 1) - 1, tarefa: processamento.tarefa }
-    : leituraEmAndamento(leitura)
+    : naFila?.estado === "processando"
+      ? { tipo: "fila", etapa: (naFila.tarefa?.passo ?? 1) - 1, tarefa: naFila.tarefa }
+      : leituraEmAndamento(leitura)
       ? { tipo: "ler", etapa: 0, tarefa: leitura.tarefa }
       : traducaoEmAndamento(traducao)
         ? { tipo: "traduzir", etapa: 1, tarefa: traducao.tarefa }
@@ -652,7 +683,26 @@ function LinhaCapitulo({
           </Link>
         )}
         {temPaginas &&
-          (rodando ? (
+          (rodando?.tipo === "fila" ? (
+            <Link
+              to="/fila"
+              className={classesBotao("secundario", "sm")}
+              aria-label={`Capítulo ${numero}: sendo processado na fila. Ver a fila`}
+            >
+              <IconeFila tamanho={17} className="motion-safe:animate-brilho" />
+              Ver na fila
+            </Link>
+          ) : !rodando && naFila?.estado === "esperando" ? (
+            <Link
+              to="/fila"
+              title="Esperando a vez na fila de processamento"
+              aria-label={`Capítulo ${numero}: esperando na fila. Ver a fila`}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-white bg-lavanda px-2.5 text-xs font-medium text-espresso shadow-suave transition-colors hover:bg-rosa-bebe"
+            >
+              <IconeFila tamanho={14} />
+              na fila
+            </Link>
+          ) : rodando ? (
             <Botao
               variante="secundario"
               tamanho="sm"
@@ -793,7 +843,7 @@ function LinhaAndamento({ rodando }: { rodando: NonNullable<Rodando> }) {
   const baixando = /baixando|preparando/i.test(etapa);
   const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
   const texto =
-    rodando.tipo === "processar" && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos ?? PASSOS_PROCESSAR.length} · ${etapa}` : etapa;
+    (rodando.tipo === "processar" || rodando.tipo === "fila") && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos ?? PASSOS_PROCESSAR.length} · ${etapa}` : etapa;
   return (
     <div className="mt-1.5 flex items-center gap-2">
       <span className="min-w-0 truncate text-xs text-cacau">{texto}</span>

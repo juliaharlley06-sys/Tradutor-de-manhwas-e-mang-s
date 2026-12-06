@@ -58,6 +58,9 @@ class Capitulo(Base):
     numero: Mapped[float] = mapped_column(Float)
     titulo: Mapped[str | None] = mapped_column(String(300), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # Posição na fila de processamento (None = fora da fila). Fica no banco: a fila continua
+    # depois que o app é fechado e aberto de novo.
+    fila_ordem: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     obra: Mapped[Obra] = relationship(back_populates="capitulos")
     paginas: Mapped[list["Pagina"]] = relationship(

@@ -238,3 +238,50 @@ class GlossarioDaObra(BaseModel):
     obra: ObraResumo
     termos: list[TermoOut]
     aprendidos_sozinho: int  # termos com origem "ia" ou "auto" (não escritos à mão)
+
+
+# ---------- Vários capítulos de uma vez + fila de processamento ----------
+
+class PlanejarLote(BaseModel):
+    nomes: list[str]  # nome de cada subpasta (ou CBZ/ZIP/PDF) da pasta escolhida
+
+
+class CapituloDoLoteOut(BaseModel):
+    nome: str
+    numero: float
+    numero_adivinhado: bool  # o nome não tinha número: vem depois do maior
+    repetido: bool  # esse número já existe na obra (ou repete no lote): vai ser pulado
+
+
+class AdicionarNaFila(BaseModel):
+    capitulo_ids: list[int]
+
+
+class AdicionadosNaFila(BaseModel):
+    adicionados: int
+
+
+class ItemDaFila(BaseModel):
+    capitulo_id: int
+    obra_id: int
+    obra_titulo: str
+    numero: float
+    titulo: str | None
+    estado: str  # processando | esperando
+    tarefa_id: str | None  # do capítulo em processamento (acompanhe por GET /api/tarefas/{id})
+
+
+class ResultadoDaFila(BaseModel):
+    capitulo_id: int
+    obra_id: int
+    obra_titulo: str
+    numero: float
+    titulo: str | None
+    estado: str  # concluida | erro
+    mensagem: str
+    tarefa_id: str | None
+
+
+class FilaOut(BaseModel):
+    itens: list[ItemDaFila]  # o que está sendo processado primeiro, depois a ordem da fila
+    recentes: list[ResultadoDaFila]  # últimos capítulos terminados, o mais novo primeiro

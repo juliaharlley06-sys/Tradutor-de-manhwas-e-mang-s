@@ -230,3 +230,13 @@ export const IconeMaisAcoes = (p: PropsIcone) => (
     <circle cx="18.5" cy="12" r="1.1" fill="currentColor" />
   </Icone>
 );
+
+/** Lista com um "play" no primeiro item: a fila de processamento (um capítulo depois do outro). */
+export const IconeFila = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M10.5 6.5H20M10.5 12H20M10.5 17.5H20" />
+    <path d="M4 4.5v4l3.2-2-3.2-2Z" />
+    <circle cx="5.2" cy="12" r="1" fill="currentColor" />
+    <circle cx="5.2" cy="17.5" r="1" fill="currentColor" />
+  </Icone>
+);

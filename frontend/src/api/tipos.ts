@@ -307,3 +307,51 @@ export interface TermoNovo {
 
 /** Correção de um termo: só o que for enviado muda (e ele passa a ser "usuaria"). */
 export type CorrecaoTermo = Partial<TermoNovo>;
+
+// ---------- Vários capítulos de uma vez e fila de processamento ----------
+
+/** Um capítulo do lote, como o servidor planejou (POST /api/obras/{id}/capitulos/planejar-lote). */
+export interface CapituloDoLote {
+  /** Nome da subpasta (ou do arquivo CBZ/ZIP/PDF). */
+  nome: string;
+  numero: number;
+  /** O nome não tinha número: ele vira o próximo depois do maior. */
+  numero_adivinhado: boolean;
+  /** A obra já tem esse número (ou ele se repete no lote): vai ser pulado. */
+  repetido: boolean;
+}
+
+/** Um capítulo na fila: sendo processado agora ou esperando a vez. */
+export interface ItemDaFila {
+  capitulo_id: number;
+  obra_id: number;
+  obra_titulo: string;
+  numero: number;
+  titulo: string | null;
+  estado: "processando" | "esperando";
+  /** Só no que está sendo processado: acompanhe por GET /api/tarefas/{id}. */
+  tarefa_id: string | null;
+}
+
+/** Um capítulo que a fila terminou há pouco (deu certo ou parou com erro). */
+export interface ResultadoDaFila {
+  capitulo_id: number;
+  obra_id: number;
+  obra_titulo: string;
+  numero: number;
+  titulo: string | null;
+  estado: "concluida" | "erro";
+  mensagem: string;
+  tarefa_id: string | null;
+}
+
+/** A fila (GET /api/fila): o que está sendo processado vem primeiro; os recentes, do mais novo ao mais antigo. */
+export interface Fila {
+  itens: ItemDaFila[];
+  recentes: ResultadoDaFila[];
+}
+
+/** Resposta 202 de POST /api/fila. */
+export interface AdicionadosNaFila {
+  adicionados: number;
+}

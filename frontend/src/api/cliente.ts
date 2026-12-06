@@ -1,13 +1,16 @@
 // Cliente da API do backend (rotas em /api, encaminhadas pelo Vite).
 import type {
+  AdicionadosNaFila,
   AreaNova,
   ArquivoParaEnviar,
   Bloco,
   CapituloDetalhe,
+  CapituloDoLote,
   CapituloResumo,
   ConfiguracaoIA,
   CorrecaoBloco,
   CorrecaoTermo,
+  Fila,
   GlossarioDaObra,
   Idioma,
   ModeloLimpeza,
@@ -186,6 +189,27 @@ export function importarCapitulo(
     xhr.send(formulario);
   });
 }
+
+// ---------- Vários capítulos de uma vez ----------
+
+/** Lê o número de cada capítulo pelo nome da subpasta (ou arquivo), em ordem. Os repetidos vêm marcados. */
+export const planejarLote = (obraId: number, nomes: string[]) =>
+  enviarJson<CapituloDoLote[]>(`/api/obras/${obraId}/capitulos/planejar-lote`, "POST", { nomes });
+
+// ---------- Fila de processamento ----------
+
+export const buscarFila = () => requisitar<Fila>("/api/fila");
+
+/**
+ * Põe capítulos na fila do "Processar capítulo" (um de cada vez, na ordem em que entraram).
+ * 422 = a obra não tem idioma ou falta a chave do Claude (a mensagem explica).
+ */
+export const adicionarNaFila = (capituloIds: number[]) =>
+  enviarJson<AdicionadosNaFila>("/api/fila", "POST", { capitulo_ids: capituloIds });
+
+/** Tira da fila um capítulo que ainda está esperando (409 se já está sendo processado). */
+export const tirarDaFila = (capituloId: number) =>
+  requisitar<void>(`/api/fila/${capituloId}`, { method: "DELETE" });
 
 // ---------- Importação por link ----------
 

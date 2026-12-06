@@ -68,33 +68,37 @@ def capitulo_ocupado(capitulo_id: int) -> bool:
         return capitulo_id in _capitulos_ocupados
 
 
-def iniciar(trabalho: Callable[[str], None], capitulo_id: int | None = None) -> str:
-    """Roda `trabalho(tarefa_id)` numa thread e devolve o id da tarefa.
-
-    Com `capitulo_id`, reserva o capítulo enquanto a tarefa roda: outra tarefa no mesmo capítulo
-    levanta CapituloOcupado. Erros do tipo ErroImportacao viram mensagem amigável; outros viram
-    uma mensagem genérica.
-    """
+def criar(capitulo_id: int | None = None) -> str:
+    """Cria a tarefa (sem rodar). Com `capitulo_id`, reserva o capítulo: se outra tarefa já está
+    mexendo nele, levanta CapituloOcupado. Depois, rode com `executar` (que libera o capítulo)."""
     tarefa_id = uuid.uuid4().hex
     with _trava:
         if capitulo_id is not None:
             if capitulo_id in _capitulos_ocupados:
                 raise CapituloOcupado
             _capitulos_ocupados.add(capitulo_id)
-        _tarefas[tarefa_id] = Tarefa(id=tarefa_id)
+        _tarefas[tarefa_id] = Tarefa(id=tarefa_id, capitulo_id=capitulo_id)
+    return tarefa_id
 
-    def executar() -> None:
-        try:
-            trabalho(tarefa_id)
-        except ErroImportacao as erro:
-            atualizar(tarefa_id, estado="erro", erro=str(erro))
-        except Exception:  # noqa: BLE001
-            atualizar(tarefa_id, estado="erro", erro="Aconteceu um erro inesperado. Tente de novo.")
-            raise
-        finally:
-            if capitulo_id is not None:
-                with _trava:
-                    _capitulos_ocupados.discard(capitulo_id)
 
-    threading.Thread(target=executar, daemon=True).start()
+def executar(tarefa_id: str, trabalho: Callable[[str], None], capitulo_id: int | None = None) -> None:
+    """Roda `trabalho(tarefa_id)` aqui mesmo. Erros do tipo ErroImportacao viram mensagem amigável;
+    outros viram uma mensagem genérica (e seguem adiante)."""
+    try:
+        trabalho(tarefa_id)
+    except ErroImportacao as erro:
+        atualizar(tarefa_id, estado="erro", erro=str(erro))
+    except Exception:  # noqa: BLE001
+        atualizar(tarefa_id, estado="erro", erro="Aconteceu um erro inesperado. Tente de novo.")
+        raise
+    finally:
+        if capitulo_id is not None:
+            with _trava:
+                _capitulos_ocupados.discard(capitulo_id)
+
+
+def iniciar(trabalho: Callable[[str], None], capitulo_id: int | None = None) -> str:
+    """Roda `trabalho(tarefa_id)` numa thread e devolve o id da tarefa (ver `criar` e `executar`)."""
+    tarefa_id = criar(capitulo_id)
+    threading.Thread(target=executar, args=(tarefa_id, trabalho, capitulo_id), daemon=True).start()
     return tarefa_id

@@ -28,6 +28,7 @@ def migrar() -> None:
     colunas_novas = {
         "obras": {"idioma_original": "VARCHAR(5)"},
         "termos": {"criado_em": "DATETIME"},
+        "capitulos": {"fila_ordem": "INTEGER"},
         "paginas": {
             "ocr_feito_em": "DATETIME",
             "arquivo_limpo": "VARCHAR(500)",

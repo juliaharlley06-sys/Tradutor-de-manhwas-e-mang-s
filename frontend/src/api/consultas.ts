@@ -1,4 +1,5 @@
 // Ganchos do TanStack Query: buscam e guardam em memória os dados da API.
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   adicionarBloco,
@@ -8,8 +9,10 @@ import {
   apagarTermo,
   buscarCapitulo,
   buscarConfiguracaoIA,
+  buscarFila,
   buscarModeloLimpeza,
   buscarObra,
+  buscarTarefa,
   corrigirBloco,
   corrigirTermo,
   criarObra,
@@ -23,6 +26,7 @@ import {
   renomearObra,
   salvarChaveIA,
   testarConexaoIA,
+  tirarDaFila,
 } from "./cliente";
 import type {
   AreaNova,
@@ -31,6 +35,7 @@ import type {
   ConfiguracaoIA,
   CorrecaoBloco,
   CorrecaoTermo,
+  Fila,
   Idioma,
   ObraDetalhe,
   Termo,
@@ -46,6 +51,9 @@ export const chaves = {
   /** Os glossários de todas as obras (página "Glossários"). */
   glossarios: ["glossarios"] as const,
   modeloLimpeza: ["modelo-limpeza"] as const,
+  /** A fila de processamento (capítulos um depois do outro). */
+  fila: ["fila"] as const,
+  tarefa: (id: string) => ["tarefa", id] as const,
 };
 
 /** O modelo de limpeza já foi baixado? */
@@ -292,4 +300,86 @@ export function useApagarTermo(obraId: number) {
       cliente.invalidateQueries({ queryKey: chaves.glossarios });
     },
   });
+}
+
+// ---------- Fila de processamento ----------
+
+/**
+ * A fila de processamento. Com capítulos na fila, consulta a cada 3 s (para o andamento e o número
+ * no cabeçalho); vazia, só a cada 15 s (caso algo entre por outra aba).
+ */
+export function useFila() {
+  return useQuery({
+    queryKey: chaves.fila,
+    queryFn: buscarFila,
+    staleTime: 2_000,
+    refetchInterval: (consulta) => ((consulta.state.data?.itens.length ?? 0) > 0 ? 3_000 : 15_000),
+  });
+}
+
+export function useTirarDaFila() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: tirarDaFila,
+    onSuccess: (_resultado, capituloId) => {
+      // Some da lista na hora, sem esperar a próxima consulta.
+      cliente.setQueryData<Fila>(chaves.fila, (fila) =>
+        fila ? { ...fila, itens: fila.itens.filter((item) => item.capitulo_id !== capituloId) } : fila,
+      );
+      cliente.invalidateQueries({ queryKey: chaves.fila });
+    },
+    // 409: já começou a ser processado (ou já saiu): a lista é recarregada para mostrar como está.
+    onError: () => cliente.invalidateQueries({ queryKey: chaves.fila }),
+  });
+}
+
+/** Andamento de uma tarefa (ex.: o capítulo que a fila está processando), consultado a cada 1 s até terminar. */
+export function useTarefa(tarefaId: string | null) {
+  return useQuery({
+    queryKey: chaves.tarefa(tarefaId ?? ""),
+    queryFn: () => buscarTarefa(tarefaId ?? ""),
+    enabled: tarefaId != null,
+    staleTime: 0,
+    refetchInterval: (consulta) => {
+      if (consulta.state.status === "error") return false; // ex.: 404 depois de reabrir o app
+      const tarefa = consulta.state.data;
+      return !tarefa || tarefa.estado === "em_andamento" ? 1_000 : false;
+    },
+  });
+}
+
+/**
+ * Mantém as telas em dia enquanto a fila trabalha (chame uma vez só, no App): a obra do capítulo
+ * em processamento é recarregada a cada consulta da fila, e quando um capítulo termina, ele e a
+ * biblioteca também.
+ */
+export function useSincronizarFila() {
+  const cliente = useQueryClient();
+  const fila = useFila();
+  const ultimoRecente = useRef<string | null>(null);
+
+  const processando = fila.data?.itens.find((item) => item.estado === "processando");
+  const recente = fila.data?.recentes[0];
+  const marcaRecente = recente ? `${recente.capitulo_id}:${recente.estado}:${recente.tarefa_id ?? ""}` : "";
+
+  // A cada consulta, a lista de capítulos da obra mostra o andamento.
+  useEffect(() => {
+    if (processando) cliente.invalidateQueries({ queryKey: chaves.obra(processando.obra_id) });
+  }, [cliente, processando, fila.dataUpdatedAt]);
+
+  // Um capítulo terminou: recarrega ele, a obra, a biblioteca e os glossários (aprendem termos novos).
+  useEffect(() => {
+    if (!fila.data) return;
+    const antes = ultimoRecente.current;
+    ultimoRecente.current = marcaRecente;
+    if (antes === null || antes === marcaRecente || !recente) return;
+    cliente.invalidateQueries({ queryKey: chaves.capitulo(recente.capitulo_id) });
+    cliente.invalidateQueries({ queryKey: chaves.obra(recente.obra_id) });
+    cliente.invalidateQueries({ queryKey: chaves.obras });
+    cliente.invalidateQueries({ queryKey: chaves.glossario(recente.obra_id) });
+    cliente.invalidateQueries({ queryKey: chaves.glossarios });
+    // O tradutor gratuito e o modelo de limpeza podem ter sido baixados agora.
+    cliente.invalidateQueries({ queryKey: chaves.configuracaoIA });
+    cliente.invalidateQueries({ queryKey: chaves.modeloLimpeza });
+  }, [cliente, fila.data, marcaRecente, recente]);
 }

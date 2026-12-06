@@ -19,7 +19,7 @@ import {
   type Processamento,
 } from "../api/processamentos";
 import { faltaChave } from "../api/traducoes";
-import type { CapituloResumo, Idioma, Motor } from "../api/tipos";
+import type { CapituloResumo, Idioma, Motor, Tarefa } from "../api/tipos";
 import { formatarNumero } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
@@ -535,6 +535,39 @@ function Andamento({ processamento }: { processamento: Processamento | null }) {
       ) : (
         <p className="mt-3 text-[0.8rem] leading-relaxed text-cacau">
           Pode fechar esta janela: o trabalho continua sozinho e a lista se atualiza quando terminar.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * O andamento de um "Processar capítulo" em poucas linhas (sem o mascote): a linha dos 4 passos,
+ * "Passo 2 de 4 · Traduzir", o que está fazendo agora e a barrinha. Usado na página da Fila.
+ */
+export function ProgressoProcessamento({ tarefa }: { tarefa: Tarefa | null }) {
+  const passo = tarefa?.passo ?? null;
+  const etapa = tarefa?.etapa || "Começando…";
+  const baixando = /baixando|preparando/i.test(etapa);
+  const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
+  const nomePasso = tarefa?.nome_passo ?? (passo ? PASSOS_PROCESSAR[passo - 1] : null);
+  return (
+    <div className="flex flex-col items-center text-center">
+      <Passos estados={estadosDurante(passo, false)} />
+      {passo && nomePasso && (
+        <p className="mt-3 text-[0.8rem] text-cacau">
+          Passo {passo} de {tarefa?.total_passos ?? PASSOS_PROCESSAR.length} · {nomePasso}
+        </p>
+      )}
+      <p role="status" aria-live="polite" className={(passo ? "mt-0.5" : "mt-3") + " font-medium text-espresso"}>
+        {etapa}
+      </p>
+      <div className="mt-3 w-full max-w-sm">
+        <BarraProgresso fracao={fracao} rotulo={etapa} />
+      </div>
+      {baixando && (
+        <p className="mt-3 text-[0.8rem] leading-relaxed text-cacau">
+          Na primeira vez, eu baixo e preparo o que preciso. Pode levar alguns minutos. <strong className="font-medium text-espresso">É normal ♡</strong>
         </p>
       )}
     </div>

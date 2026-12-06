@@ -8,24 +8,22 @@ import {
   importarCapituloPorUrl,
   mensagemDeErro,
 } from "../api/cliente";
-import { useConfiguracaoIA, useModeloLimpeza } from "../api/consultas";
 import { iniciarProcessamento } from "../api/processamentos";
 import type { ArquivoParaEnviar, Idioma, Tarefa } from "../api/tipos";
+import { EXTENSOES_ACEITAS, EXTENSOES_IMAGEM, extensao, oculto } from "../utils/arquivos";
 import { formatarNumero, formatarTamanho } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao } from "./Botao";
 import { AreaTexto, CampoTexto } from "./Campo";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
-import { nomeDoMotor } from "./EscolhaMotor";
 import { IconeArquivo, IconeEnviar, IconeFechar, IconePasta, IconeProcessar } from "./Icones";
-import { EscolhaIdioma } from "./Idioma";
 import { Mascote } from "./Mascote";
+import { ImportarVarios } from "./ImportarVarios";
+import { OpcaoProcessar } from "./OpcaoProcessar";
 
-const EXTENSOES_IMAGEM = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
-const EXTENSOES_ACEITAS = [".cbz", ".zip", ".pdf", ...EXTENSOES_IMAGEM];
 const ACCEPT = ".cbz,.zip,.pdf,.png,.jpg,.jpeg,.webp";
 
-type Modo = "arquivo" | "link";
+type Modo = "arquivo" | "link" | "lote";
 type Fase = "escolhendo" | "enviando" | "organizando" | "baixando" | "concluido";
 
 interface Selecao {
@@ -66,6 +64,8 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
   const navegar = useNavigate();
   const cliente = useQueryClient();
   const [modo, setModo] = useState<Modo>("arquivo");
+  // "Vários capítulos de uma vez": enquanto envia, a janela não fecha (tem o botão "Parar").
+  const [loteOcupado, setLoteOcupado] = useState(false);
   const [fase, setFase] = useState<Fase>("escolhendo");
   const [selecao, setSelecao] = useState<Selecao | null>(null);
   const [links, setLinks] = useState("");
@@ -227,6 +227,29 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
   }
 
   const podeEnviar = modo === "arquivo" ? selecao !== null : links.trim().length > 0;
+  const seletor = <SeletorModo modo={modo} aoMudar={(m) => { setModo(m); setErro(null); }} />;
+
+  if (modo === "lote") {
+    return (
+      <Dialogo
+        aberto
+        aoFechar={fechar}
+        titulo="Importar vários capítulos"
+        descricao="Escolha uma pasta com uma subpasta para cada capítulo."
+        bloquearFechamento={loteOcupado}
+        largura="largo"
+      >
+        <ImportarVarios
+          obraId={obraId}
+          idiomaObra={idiomaObra}
+          seletor={seletor}
+          aoMudarOcupado={setLoteOcupado}
+          aoAtualizar={aoAtualizar}
+          aoFechar={fechar}
+        />
+      </Dialogo>
+    );
+  }
 
   return (
     <Dialogo
@@ -250,7 +273,7 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
           <PainelAndamento fase={fase} progresso={progresso} tarefa={tarefa} />
         ) : (
           <>
-            <SeletorModo modo={modo} aoMudar={(m) => { setModo(m); setErro(null); }} />
+            {seletor}
 
             <div className="mt-5" role="tabpanel" id={`painel-${modo}`} aria-labelledby={`aba-${modo}`}>
               {modo === "arquivo" ? (
@@ -390,88 +413,12 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
   );
 }
 
-// ---------- "Já processar depois de importar" ----------
-
-function OpcaoProcessar({
-  marcado,
-  aoMarcar,
-  pedirIdioma,
-  idioma,
-  aoEscolherIdioma,
-  erroIdioma,
-}: {
-  marcado: boolean;
-  aoMarcar: (marcado: boolean) => void;
-  pedirIdioma: boolean;
-  idioma: Idioma | null;
-  aoEscolherIdioma: (idioma: Idioma) => void;
-  erroIdioma: string | null;
-}) {
-  const idDica = useId();
-  return (
-    <div className="mt-5 rounded-2xl border border-borda bg-creme/70 px-4 py-3">
-      <label className="flex cursor-pointer items-start gap-3">
-        <input
-          type="checkbox"
-          checked={marcado}
-          onChange={(e) => aoMarcar(e.target.checked)}
-          aria-describedby={idDica}
-          className="mt-0.5 size-[1.15rem] shrink-0 cursor-pointer accent-rosa-escuro"
-        />
-        <span>
-          <span className="block font-medium text-espresso">Já processar depois de importar</span>
-          <span id={idDica} className="mt-0.5 block text-[0.8rem] leading-relaxed text-cacau">
-            Em seguida, eu leio o texto, traduzo, limpo as páginas e coloco a tradução. Você só acompanha.
-          </span>
-        </span>
-      </label>
-      {marcado && pedirIdioma && (
-        <div className="mt-3 sm:pl-7.5">
-          <p aria-hidden="true" className="mb-2 text-sm font-medium text-espresso">
-            Em que idioma esta obra foi escrita?
-          </p>
-          <EscolhaIdioma valor={idioma} aoEscolher={aoEscolherIdioma} rotulo="Em que idioma esta obra foi escrita?" />
-          {erroIdioma && (
-            <p role="alert" className="mt-1.5 text-[0.8rem] font-medium text-rosa-escuro">
-              {erroIdioma}
-            </p>
-          )}
-        </div>
-      )}
-      {marcado && <ResumoProcessar />}
-    </div>
-  );
-}
-
-/** Uma linha: quem vai traduzir (o padrão) e o que será baixado na primeira vez. */
-function ResumoProcessar() {
-  const configuracao = useConfiguracaoIA();
-  const modelo = useModeloLimpeza();
-  const config = configuracao.data;
-  if (!config) return null;
-  const downloads = [
-    config.motor === "local" && !config.local_baixado ? config.tamanho_local : null,
-    modelo.data && !modelo.data.baixado ? modelo.data.tamanho : null,
-  ].filter((t): t is string => t != null);
-  const semChave = config.motor === "claude" && !config.configurada;
-  return (
-    <p className="mt-2.5 text-[0.75rem] leading-relaxed text-cacau sm:pl-7.5">
-      <span aria-hidden="true" className="text-rosa-escuro">
-        ⋆{" "}
-      </span>
-      Tradução com o {nomeDoMotor(config.motor)}
-      {config.motor === "local" ? " (grátis)" : ""}.
-      {semChave && " Falta colar a chave do Claude: no fim, eu mostro o que fazer."}
-      {downloads.length > 0 && ` Na primeira vez, baixo ${downloads.join(" + ")} (uma vez só).`}
-    </p>
-  );
-}
-
-// ---------- Seletor "Arquivo ou pasta" / "Colar link" ----------
+// ---------- Seletor "Arquivo ou pasta" / "Colar link" / "Vários capítulos" ----------
 
 const MODOS: { valor: Modo; rotulo: string }[] = [
   { valor: "arquivo", rotulo: "Arquivo ou pasta" },
   { valor: "link", rotulo: "Colar link" },
+  { valor: "lote", rotulo: "Vários capítulos" },
 ];
 
 function SeletorModo({ modo, aoMudar }: { modo: Modo; aoMudar: (modo: Modo) => void }) {
@@ -491,7 +438,7 @@ function SeletorModo({ modo, aoMudar }: { modo: Modo; aoMudar: (modo: Modo) => v
       role="tablist"
       aria-label="Como importar"
       onKeyDown={aoTeclar}
-      className="grid grid-cols-2 gap-1 rounded-full border border-borda bg-rosa-bebe p-1"
+      className="grid grid-cols-3 gap-1 rounded-full border border-borda bg-rosa-bebe p-1"
     >
       {MODOS.map((m, i) => {
         const ativo = m.valor === modo;
@@ -509,7 +456,7 @@ function SeletorModo({ modo, aoMudar }: { modo: Modo; aoMudar: (modo: Modo) => v
             tabIndex={ativo ? 0 : -1}
             onClick={() => aoMudar(m.valor)}
             className={
-              "h-10 rounded-full text-sm font-medium transition-colors " +
+              "min-h-10 rounded-full px-2 py-1 text-sm leading-tight font-medium transition-colors " +
               (ativo
                 ? "bg-white text-espresso shadow-suave"
                 : "text-cacau hover:bg-white/60 hover:text-espresso")
@@ -517,6 +464,7 @@ function SeletorModo({ modo, aoMudar }: { modo: Modo; aoMudar: (modo: Modo) => v
           >
             {ativo && <span aria-hidden="true" className="mr-1 text-rosa-escuro">♡</span>}
             {m.rotulo}
+            {m.valor === "lote" && <span className="sr-only"> de uma vez</span>}
           </button>
         );
       })}
@@ -740,15 +688,6 @@ function PainelConcluido({ aviso }: { aviso: string }) {
 }
 
 // ---------- Auxiliares ----------
-
-function extensao(nome: string): string {
-  const i = nome.lastIndexOf(".");
-  return i >= 0 ? nome.slice(i).toLowerCase() : "";
-}
-
-function oculto(caminho: string): boolean {
-  return caminho.split("/").some((parte) => parte.startsWith(".") || parte === "__MACOSX");
-}
 
 /** Organiza o que foi escolhido e descreve em português ("38 imagens da pasta X"). */
 function montarSelecao(lista: ArquivoParaEnviar[]): Selecao | null {

@@ -91,7 +91,7 @@ backend/
     core/         # configuração, banco de dados
     models/       # modelos SQLAlchemy e schemas Pydantic
     pipeline/     # importacao, download_url, ocr, traducao (Claude), traducao_local, marcas, conferencia,
-                  # falas_curtas, correcao_ocr, dicionario, glossario_auto,
+                  # falas_curtas, correcao_ocr, dicionario, glossario_auto, lote,
                   # limpeza (inpainting), insercao (letreiramento); falta: exportacao
     assets/       # arquivos que vão junto com o app (ex.: fontes, com a licença ao lado)
     services/     # orquestração das etapas e fila de processamento
@@ -171,6 +171,10 @@ Frontend (dentro de `frontend/`):
 
   Resultado em `data/obras/<obra>/capitulos/<cap>/traduzidas/0001.png` (`Pagina.arquivo_traduzido`; None = sem tradução para colocar, a versão traduzida é a limpa). Imagem: `GET /api/paginas/{id}/imagem?versao=traduzida`. Fica `insercao_desatualizada` quando muda a tradução de um texto (à mão ou pela IA), quando a página é limpa de novo ou quando mudam os textos (`marcar_limpeza_desatualizada` marca as duas). Textos que nem no menor tamanho (11 px) cabem viram aviso "ficaram apertados". Desempenho: 11 tiras de 700×9000 em cerca de 18 s.
 - **Processar capítulo (botão único)** (`backend/app/services/processamento.py`, rota `POST /api/capitulos/{id}/processar`): a usuária prefere um movimento só. A rota roda ler o texto → traduzir → limpar → colocar a tradução numa única tarefa "encadeada" (`tarefas.atualizar` guarda o fim de cada etapa em `resultados` em vez de concluir). Cada etapa pula o que já está feito, então rodar de novo continua de onde parou. **A exportação NÃO entra:** a usuária quer dois botões, "Processar capítulo" (todas as etapas até a página pronta) e "Exportar" (separado). Os botões das etapas avulsas continuam existindo.
+- **Vários capítulos de uma vez + fila** (`backend/app/pipeline/lote.py`, `backend/app/services/fila.py`, rotas em `backend/app/api/fila.py`): a usuária escolhe uma pasta com uma subpasta (ou um CBZ/ZIP/PDF solto) por capítulo, e tudo é importado e processado sozinho.
+  - `numero_do_nome`: número do capítulo pelo nome ("Cap 12", "Chapter 012", "Vol 2 Ch 15" → 15, "[Grupo] Título - 012 [1080p]" → 12), ignorando resolução, ano no fim e volume/temporada. `POST /api/obras/{id}/capitulos/planejar-lote` devolve o plano em ordem crescente; número que a obra já tem (ou repetido no lote) vem `repetido` e é pulado; nome sem número vira o próximo depois do maior.
+  - A tela importa cada capítulo pela rota normal (`POST /api/obras/{id}/capitulos` com `numero`), um por vez, e põe cada um na fila assim que entra (`POST /api/fila`).
+  - **Fila:** um capítulo por vez (8 GB de RAM), na ordem em que entraram, rodando o "Processar capítulo" com o idioma da obra e o tradutor das Configurações. A ordem fica no banco (`Capitulo.fila_ordem`), então a fila continua quando o app abre de novo (`fila.retomar()` no `lifespan`). Erro num capítulo não para a fila. `GET /api/fila` (em processamento + esperando + terminados há pouco, só em memória), `DELETE /api/fila/{capitulo_id}` tira um que espera. Usa `tarefas.criar` + `tarefas.executar` (a mesma tarefa que `iniciar` roda numa thread), então o progresso é o de `GET /api/tarefas/{id}`.
 - **Um capítulo por vez:** toda tarefa de capítulo começa por `iniciar_tarefa_do_capitulo` (`backend/app/api/comum.py`), que recusa com 409 se outra tarefa já estiver mexendo no mesmo capítulo.
 - **Migração do banco:** `migrar()` em `backend/app/core/db.py` adiciona colunas novas a bancos antigos (o SQLite não faz isso sozinho com `create_all`). Coluna nova numa tabela existente → registrar ali.
 - **Testes** usam uma pasta de dados temporária (`backend/tests/conftest.py`) e um site falso (`httpx.MockTransport`), sem internet.
