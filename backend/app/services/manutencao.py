@@ -19,7 +19,12 @@ from app.services.leitura import marcar_limpeza_desatualizada
 # 3 = muito mais regras + o que ainda soar de Portugal (traducao_local.restos_de_portugal) é
 # traduzido de novo, escolhendo a opção mais brasileira.
 # 4 = regras achadas lendo traduções reais ("acabámos", "até ao", "é suposto", "te escolher a você").
-REGRA_PORTUGUES = 4
+# 5 = leitura de todas as traduções reais: "à banheiro" → "ao banheiro" (artigo muda com a palavra),
+# "demasiado", "se passa alguma coisa", "consigo" = "com você", "hipótese" = "chance", "altura" = "época",
+# "me vai beijar" → "vai me beijar", "estar a segurá-la", "não toques", "saíste", "leste o jornal"…;
+# o detector agora marca "a + infinitivo" no lugar do gerúndio ("os sentimentos a desaparecer") e
+# verbo com "tu" que nenhuma troca pegou ("Treinas sempre…?"), que são traduzidos de novo.
+REGRA_PORTUGUES = 5
 
 
 def rever_traducoes_antigas() -> list[int]:

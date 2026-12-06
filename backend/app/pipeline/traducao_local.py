@@ -146,11 +146,11 @@ _PALAVRAS_BR = {
     # vocabulário
     "miúdo": "garoto", "miúda": "garota", "miúdos": "garotos", "miúdas": "garotas",
     "rapariga": "garota", "raparigas": "garotas", "autocarro": "ônibus", "comboio": "trem",
-    "telemóvel": "celular", "ecrã": "tela", "equipa": "equipe", "facto": "fato",
+    "telemóvel": "celular", "equipa": "equipe", "facto": "fato",
     "contacto": "contato", "óptimo": "ótimo", "óptima": "ótima", "acção": "ação",
     "direcção": "direção", "actual": "atual", "objectivo": "objetivo", "fixe": "legal",
-    "bué": "muito", "casa de banho": "banheiro", "pequeno-almoço": "café da manhã",
-    "a sério": "sério", "porquê": "por quê", "o que é que": "o que", "porque é que": "por que",
+    "bué": "muito", "pequeno-almoço": "café da manhã",
+    "a sério": "sério", "o que é que": "o que", "porque é que": "por que", "quando é que": "quando",
     "quem é que": "quem", "onde é que": "onde", "como é que": "como", "te metas": "se meta",
     "toda a gente": "todo mundo", "de certeza": "com certeza", "frialdade": "frieza",
     "registo": "registro", "registos": "registros", "receção": "recepção", "perceber": "entender",
@@ -170,13 +170,19 @@ _PALAVRAS_BR = {
     "ires": "ir", "teres": "ter", "dares": "dar", "veres": "ver", "estares": "estar",
     "vós": "vocês", "convosco": "com vocês",
     # vocabulário (alguns de Portugal soam errado ou ofensivo no Brasil: "puto", "bicha", "rapariga")
-    "sarilho": "encrenca", "sarilhos": "encrenca", "ligeiramente": "um pouco", "frigorífico": "geladeira",
+    "sarilho": "encrenca", "sarilhos": "encrenca", "ligeiramente": "um pouco",
     "sumo": "suco", "chávena": "xícara", "talho": "açougue", "peúgas": "meias", "gajo": "cara",
     "gaja": "garota", "gajos": "caras", "puto": "garoto", "putos": "garotos", "esquadra": "delegacia",
-    "constipado": "resfriado", "constipada": "resfriada", "constipação": "resfriado", "ementa": "cardápio",
-    "rebuçado": "bala", "rebuçados": "balas", "relva": "grama", "bicha": "fila", "camisola": "blusa",
+    "constipado": "resfriado", "constipada": "resfriada",
+    "relva": "grama", "bicha": "fila", "camisola": "blusa",
     "sítio web": "site", "sítio": "lugar", "sítios": "lugares", "isto": "isso", "nisto": "nisso", "disto": "disso",
-    "apanhá-lo": "pegá-lo", "apanhá-la": "pegá-la", "casa-de-banho": "banheiro",
+    "apanhá-lo": "pegá-lo", "apanhá-la": "pegá-la", "apanhas": "pega",
+    # "planear" (Portugal) → "planejar" (Brasil)
+    "planear": "planejar", "planeio": "planejo", "planeia": "planeja", "planeias": "planeja",
+    "planeiam": "planejam", "planeando": "planejando", "planeado": "planejado", "planeada": "planejada",
+    "planeados": "planejados", "planeadas": "planejadas", "planeou": "planejou", "planeei": "planejei",
+    "planearam": "planejaram", "planeava": "planejava", "planeavam": "planejavam", "planeie": "planeje",
+    "planeamento": "planejamento",
     # acento de Portugal
     "incómodo": "incômodo", "incómoda": "incômoda", "incómodos": "incômodos", "cómodo": "cômodo",
     "cómoda": "cômoda", "económico": "econômico", "económica": "econômica", "fenómeno": "fenômeno",
@@ -186,6 +192,60 @@ _PALAVRAS_BR = {
     "insónia": "insônia", "matrimónio": "matrimônio", "património": "patrimônio", "demónio": "demônio",
     "demónios": "demônios", "antónia": "antônia", "antónio": "antônio",
 }
+# Palavras de Portugal cuja troca muda o gênero: o artigo antes delas muda junto
+# ("à casa de banho" → "ao banheiro", não "à banheiro").
+_COM_GENERO = {
+    "casa de banho": ("banheiro", "m"), "casa-de-banho": ("banheiro", "m"), "ecrã": ("tela", "f"),
+    "constipação": ("resfriado", "m"), "ementa": ("cardápio", "m"), "rebuçado": ("bala", "f"),
+    "rebuçados": ("balas", "f"), "frigorífico": ("geladeira", "f"),
+}
+# Artigos e palavras que concordam com o nome logo depois (masculino, feminino).
+_PARES_DE_GENERO = [
+    ("o", "a"), ("os", "as"), ("um", "uma"), ("uns", "umas"), ("ao", "à"), ("aos", "às"), ("do", "da"),
+    ("dos", "das"), ("no", "na"), ("nos", "nas"), ("pelo", "pela"), ("pelos", "pelas"), ("num", "numa"),
+    ("este", "esta"), ("esse", "essa"), ("aquele", "aquela"), ("neste", "nesta"), ("nesse", "nessa"),
+    ("naquele", "naquela"), ("deste", "desta"), ("desse", "dessa"), ("daquele", "daquela"), ("meu", "minha"),
+    ("teu", "tua"), ("seu", "sua"), ("nosso", "nossa"), ("meus", "minhas"), ("teus", "tuas"),
+    ("seus", "suas"), ("nossos", "nossas"), ("outro", "outra"), ("novo", "nova"), ("velho", "velha"),
+]
+_MASCULINO = {m: f for m, f in _PARES_DE_GENERO}
+_FEMININO = {f: m for m, f in _PARES_DE_GENERO}
+_DETERMINANTE = r"(?:(?<![-\w])(" + "|".join(sorted(set(_MASCULINO) | set(_FEMININO), key=len, reverse=True)) + r")\s+)?"
+_PADRAO_COM_GENERO = re.compile(
+    _DETERMINANTE + r"(?<![-\w])(" + "|".join(sorted(map(re.escape, _COM_GENERO), key=len, reverse=True)) + r")(?![-\w])",
+    re.IGNORECASE,
+)
+# Também conserta traduções já guardadas com o artigo errado ("A BANHEIRO NÃO É POR AQUI?").
+_GENERO_ERRADO = re.compile(
+    r"(?<![-\w])(" + "|".join(sorted(set(_MASCULINO) | set(_FEMININO), key=len, reverse=True)) + r")\s+("
+    + "|".join(sorted({n for n, _ in _COM_GENERO.values()}, key=len, reverse=True)) + r")(?![-\w])",
+    re.IGNORECASE,
+)
+
+
+def _no_genero(determinante: str, genero: str, nome: str = "") -> str:
+    """O artigo/possessivo no gênero pedido, no mesmo formato (maiúsculas) do original. Artigo de uma
+    letra só ("À") segue o nome: "À BANHEIRO" → "AO BANHEIRO", não "Ao BANHEIRO"."""
+    chave = determinante.lower()
+    novo = _MASCULINO.get(chave, chave) if genero == "f" else _FEMININO.get(chave, chave)
+    if len(determinante) == 1 and determinante.isupper() and nome.isupper() and len(nome) > 1:
+        return novo.upper()
+    return _mesmo_formato(determinante, novo)
+
+
+def _trocar_com_genero(texto: str) -> str:
+    def trocar(m: re.Match) -> str:
+        determinante, palavra = m.group(1), m.group(2)
+        nova, genero = _COM_GENERO[palavra.lower()]
+        nova = _mesmo_formato(palavra, nova)
+        return (f"{_no_genero(determinante, genero, palavra)} " if determinante else "") + nova
+
+    def consertar(m: re.Match) -> str:
+        determinante, palavra = m.group(1), m.group(2)
+        genero = next(g for n, g in _COM_GENERO.values() if n == palavra.lower())
+        return f"{_no_genero(determinante, genero, palavra)} {palavra}"
+
+    return _GENERO_ERRADO.sub(consertar, _PADRAO_COM_GENERO.sub(trocar, texto))
 # Ortografia antiga de Portugal ("correcção", "objectivo", "óptimo"): (padrão, letra que fica).
 _ORTOGRAFIA_PT = [
     # "acção", "direcção", "correcção" → "ação", "direção", "correção" (não "infecção", "ficção").
@@ -199,7 +259,8 @@ _A_CERTEZA = re.compile(r"\b(tenho|tem|temos|têm|tinha|tinham|ter|tenha|terá|t
 _DEPOIS_DO_DE = r"(?=(?:(?:me|te|se|nos|lhe)\s+)?\w*[aeiô]r\b)"  # verbo no infinitivo (com pronome)
 _TER_DE = re.compile(
     r"\b((?:tenho|tem|temos|têm|tinha|tinham|ter|tenha|terá|teria|teremos|tive|teve)"
-    r"(?:\s+(?:mesmo|ainda|já|sempre|realmente|simplesmente|agora))?)\s+de\s+" + _DEPOIS_DO_DE,
+    r"(?:\s+(?:mesmo|ainda|já|sempre|realmente|simplesmente|agora))?)\s+de\s+"
+    + r"(?=(?:(?:me|te|se|nos|lhe|o|a|os|as)\s+)?\w*[aeiô]r\b)",  # "tem de o fazer" → "tem que o fazer"
     re.IGNORECASE,
 )
 _PRECISAR_DE = re.compile(
@@ -224,15 +285,19 @@ _PADRAO_BR = re.compile(
     r"(?<!\w)(" + "|".join(sorted(map(re.escape, _PALAVRAS_BR), key=len, reverse=True)) + r")(?!\w)",
     re.IGNORECASE,
 )
-_ESTAR_A = re.compile(
+_ESTAR_ANTES = (
     r"\b(estou|está|estás|estamos|estão|estava|estavas|estávamos|estavam|esteja|estejas|estejam|estar|"
     r"estarem|estará|estarão|estaria|estariam|estive|esteve|estiveram|estivesse|estivessem|estiver|"
     r"fica|ficou|ficar|ficam|ficava|continua|continuo|continuar|continuam|continuava|anda|ando|andar|"
-    r"andam|andava)(\s+(?:só|sempre|ainda|já|apenas|mesmo|também|agora|aqui|lá|todo|toda|eu|ele|ela|"
-    r"\w+mente))?\s+a\s+(\w+?)(ar|er|ir|or)\b",
-    re.IGNORECASE,
+    r"andam|andava|andado|estado)(\s+(?:só|sempre|ainda|já|apenas|mesmo|também|agora|aqui|lá|todo|toda|eu|ele|ela|"
+    r"\w+mente))?\s+a\s+"
 )
+# "estou a comer" / "estão a se divertir" (o pronome pode vir entre o "a" e o verbo)
+_ESTAR_A = re.compile(_ESTAR_ANTES + r"((?:me|te|se|nos|lhe|lhes)\s+)?(\w+?)(ar|er|ir|or)\b", re.IGNORECASE)
+# "está só a entregá-los" / "estava a segurá-la" → "entregando-os" / "segurando-a"
+_ESTAR_A_LO = re.compile(_ESTAR_ANTES + r"(\w+?)(á|ê|i|ô)-(l[oa]s?)\b", re.IGNORECASE)
 _GERUNDIO = {"ar": "ando", "er": "endo", "ir": "indo", "or": "ondo"}
+_GERUNDIO_LO = {"á": "ando", "ê": "endo", "i": "indo", "ô": "ondo"}
 _ENCLISE = re.compile(r"\b(\w+)-(me|te|se|nos|lhe|lhes|o|a|os|as)\b", re.IGNORECASE)
 
 
@@ -292,7 +357,91 @@ _EXPRESSOES_BR = [
     # pode ser o "se" de condição)
     (re.compile(r"\b(eu|ele|ela|eles|elas|você|vocês|já|nunca|ainda)\s+se\s+(tinha|tinham|tenho|tem|havia)\s+"
                 r"(\w+(?:ado|ido|ito|osto|eito|to))\b", re.IGNORECASE), r"\1 \2 se \3"),
+    # ---- Versão 5 das regras (achados lendo todas as traduções reais) ----
+    # "Passa-se alguma coisa?" (virou "Se passa alguma coisa?") → "Está acontecendo alguma coisa?"
+    (re.compile(r"(^|[.!?…,]\s*)se\s+passa\s+(alguma\s+coisa|algo)\b", re.IGNORECASE), r"\1está acontecendo \2"),
+    # "É demasiado mole" → "É mole demais"; "demasiado para mim" → "demais para mim"
+    (re.compile(r"\bdemasiad[oa]s?\s+(?!(?:para|de|do|da|dos|das|em|no|na|que|e|ou|a|o|os|as|com|por|pelo|pela|"
+                r"se|me|te|lhe|um|uma)\b)([^\W\d_]+)", re.IGNORECASE), r"\1 demais"),
+    (re.compile(r"\bdemasiad[oa]s?\b", re.IGNORECASE), "demais"),
+    (re.compile(r"\ba\s+este\s+ritmo\b", re.IGNORECASE), "neste ritmo"),
+    (re.compile(r"\ba\s+esse\s+ritmo\b", re.IGNORECASE), "nesse ritmo"),
+    # "altura" no sentido de tempo: "na altura," / "houve uma altura em que" / "nessa altura" → "época"
+    # ("nessa altura do campeonato" e "na altura do peito" ficam)
+    (re.compile(r"\b(na|nessa|naquela|numa|uma|dessa|daquela)\s+altura(?=\s+em\s+que\b)", re.IGNORECASE), r"\1 época"),
+    (re.compile(r"(^|[.!?…]\s+)na\s+altura(?=\s*,)", re.IGNORECASE), r"\1na época"),
+    (re.compile(r"\b(nessa|naquela)\s+altura\b(?!\s+(?:d[oae]s?|em)\b)", re.IGNORECASE), r"\1 época"),
+    # "hipótese" no sentido de chance ("não teremos hipótese", "perdeu a hipótese de") → "chance"
+    (re.compile(r"\b(não\s+(?:tem|têm|temos|teremos|terá|teria|tinha|tinham|tive|teve|tiver|ter|terão|há|haverá|"
+                r"houve)\s+(?:nenhuma\s+)?|(?:perdeu|perdi|perder|perdemos|perde|perderam|dar|dá|dou|deu|dei|daria|"
+                r"dê|deram|demos)\s+(?:a|uma|outra|nenhuma)\s+|\bsem\s+|\bnenhuma\s+)hipótese\b", re.IGNORECASE),
+     r"\1chance"),
+    # "Como correu a noite?" → "Como foi a noite?" (não "Como correu tão rápido")
+    (re.compile(r"\bcomo\s+(correu|correram)\b(?=\s*[?!.…]|\s+(?:a|o|as|os|tudo|isso|ontem|hoje)\b)", re.IGNORECASE),
+     lambda m: "como foi" if m.group(1).lower() == "correu" else "como foram"),
+    # "Me apetece te incomodar" → "Quero te incomodar"
+    (re.compile(r"\bme\s+apetece\b", re.IGNORECASE), "quero"),
+    (re.compile(r"\bme\s+apetecia\b", re.IGNORECASE), "queria"),
+    (re.compile(r"\bte\s+apetece\b", re.IGNORECASE), "você quer"),
+    # "consigo" = "com você" ("falar consigo", "se casou consigo", "contando consigo"); "consigo mesmo" fica
+    (re.compile(r"\b(falar|falo|fala|falou|falei|falamos|falando|falaria|falasse|falam|falaram|fale|conversar|"
+                r"converso|conversa|conversou|conversei|conversando|casar|casou|casei|casamos|casaria|casasse|"
+                r"casaram|casando|casado|casada|contar|conto|conta|contamos|contando|contava|contei|contou|dançar|"
+                r"danço|dança|dançou|dancei|dançando|vou|vai|vamos|ir|irei|fico|ficar|fica|estou|estar|está|"
+                r"preocupad[oa]s?|zangad[oa]s?|irritad[oa]s?)\s+consigo\b(?!\s+(?:mesm|própri))(?!\s+\w+[aei]r\b)",
+                re.IGNORECASE), r"\1 com você"),
+    # "Estive à sua espera" → "Estive esperando por você"; "estou à espera dele" → "estou esperando ele"
+    (re.compile(r"\b(est(?:ou|á|ás|amos|ão|ava|avas|ávamos|avam|ive|eve|ivemos|iveram|ar|arei|ará|eja|ivesse|ado)|"
+                r"fic(?:o|a|amos|am|ou|ar|arei|ava|aram)|fiquei)\s+à\s+(sua|tua|minha|nossa|vossa)\s+espera\b",
+                re.IGNORECASE),
+     lambda m: f"{m.group(1)} esperando por "
+               + {"sua": "você", "tua": "você", "minha": "mim", "nossa": "nós", "vossa": "vocês"}[m.group(2).lower()]),
+    (re.compile(r"\b(est(?:ou|á|ás|amos|ão|ava|avas|ávamos|avam|ive|eve|ivemos|iveram|ar|arei|ará|eja|ivesse|ado)|"
+                r"fic(?:o|a|amos|am|ou|ar|arei|ava|aram)|fiquei)\s+à\s+espera(?:\s+de\b|\s+d(?=(?:ele|ela|eles|elas|o|a|"
+                r"os|as|isso|isto|aquilo|aquele|aquela|este|esta|esse|essa)\b))?", re.IGNORECASE),
+     lambda m: f"{m.group(1)} esperando" + ("" if m.group(0).lower().endswith(("espera", "de")) else " ")),
+    # "Não é assim tão assustador" → "Não é tão assustador assim"
+    (re.compile(r"\bassim\s+tão\s+([^\W\d_]+)\b(?!\s+(?:quanto|como|que)\b)", re.IGNORECASE), r"tão \1 assim"),
+    # "vocês os dois" → "vocês dois"
+    (re.compile(r"\b(vocês|nós)\s+(?:os|as)\s+(dois|duas|três)\b", re.IGNORECASE), r"\1 \2"),
+    # "Não há lá nada" → "Não há nada lá"
+    (re.compile(r"\bnão\s+(há|tem|está)\s+lá\s+(nada|ninguém)\b", re.IGNORECASE), r"não \1 \2 lá"),
+    # "Vai-te embora" (virou "Te vai embora") → "Vá embora"
+    (re.compile(r"(^|[.!?…,]\s*)te\s+vai\s+embora\b", re.IGNORECASE), r"\1vá embora"),
+    # "Vá lá, bebe!" / "Oh, vá lá~" (= "vamos") → "Vamos"; "Vá lá!" sozinho pode ser "vá até lá" e fica
+    (re.compile(r"(^|[.!?…,]\s*)vá\s+lá\b(?=\s*[,~])", re.IGNORECASE), r"\1vamos"),
+    # "Vem te sentar" (imperativo com "tu") → "Venha se sentar"
+    (re.compile(r"(^|[.!?…]\s+|,\s*|\bpor\s+favor,?\s+)vem\s+te\s+(sentar|deitar|juntar|aquecer|lavar|vestir|"
+                r"despedir|esconder)\b", re.IGNORECASE), r"\1venha se \2"),
+    # "Se te sente bem" → "Se você se sente bem"
+    (re.compile(r"\bse\s+te\s+sente\b", re.IGNORECASE), "se você se sente"),
+    # "Está mesmo te dando bem com ela?" → "se dando bem" (reflexivo com "tu")
+    (re.compile(r"\bte\s+(dando|dar|dá|dava|deu)\s+bem\b", re.IGNORECASE), r"se \1 bem"),
+    # "Não tem que te desculpar" → "Não tem que se desculpar"
+    (re.compile(r"\b(não\s+(?:tem|tens|precisa|precisas)\s+(?:que\s+|de\s+)?)te\s+(?=(?:afastar|desculpar|refrear|"
+                r"conter|controlar|envergonhar|retrair)\b)", re.IGNORECASE), r"\1se "),
+    # "Percebido." (= entendido) → "Entendido."
+    (re.compile(r"^\s*percebid([oa])\b(?=\s*[.!]*\s*$)", re.IGNORECASE), r"entendid\1"),
+    # "Carregámo-la" → "Carregamo-la" (o acento é de Portugal)
+    (re.compile(r"\b(\w+)ámo-(l[oa]s?)\b", re.IGNORECASE), r"\1amo-\2"),
+    # "Acabei por adormecer" → "Acabei adormecendo"
+    (re.compile(r"\b(acab(?:ei|ou|aram|amos|ar|a|o|am|ará|aria|ava|asse))\s+por\s+(\w+?)(ar|er|ir|or)\b", re.IGNORECASE),
+     lambda m: f"{m.group(1)} {m.group(2)}" + (_GERUNDIO[m.group(3).lower()].upper() if m.group(3).isupper()
+                                               else _GERUNDIO[m.group(3).lower()])),
+    # "Um resfriado ou assim?" → "ou algo assim"
+    (re.compile(r"\bou\s+assim\b(?=\s*(?:[?!.…]|$))", re.IGNORECASE), "ou algo assim"),
+    # "Olha, vê?" → "Olha, viu?"
+    (re.compile(r"(,\s*)(?:vês|vê)(?=\s*[?!])", re.IGNORECASE), r"\1viu"),
+    # "um tipo mais velho como eu" ("tipo" = "cara") → "um cara mais velho"
+    (re.compile(r"\b(um|o|esse|este|aquele|outro)\s+tipo\s+(?=(?:mais\s+(?:velho|novo|jovem)|como\s+(?:eu|ele|você|"
+                r"esse|aquele))\b)", re.IGNORECASE), r"\1 cara "),
+    # "até chegarmos a casa" → "até chegarmos em casa"
+    (re.compile(r"\b(cheg\w+)\s+a\s+casa\b(?!\s+d)", re.IGNORECASE), r"\1 em casa"),
+    # "Por quê deixar…" → "Por que deixar…" ("por quê" só no fim da frase)
+    (re.compile(r"\bpor\s+quê(?=\s+[^\W\d_])", re.IGNORECASE), "por que"),
 ]
+# "porquê" (Portugal) → "por quê" no fim, "por que" antes de outra palavra; "o porquê" (o motivo) fica.
+_PORQUE_ACENTO = re.compile(r"(?<!\bo\s)(?<!\bos\s)(?<!\bum\s)(?<!\bdo\s)(?<!\bseu\s)\bporquê\b", re.IGNORECASE)
 # Pergunta com "porque" → "por que" ("Porque não ficam?" → "Por que não ficam?", "Então, porque não…?").
 _PORQUE_PERGUNTA = re.compile(r"(^|[.!?…]\s+)(porque)\b(?=[^.!?…]*\?)", re.IGNORECASE)
 _PORQUE_NAO = re.compile(r"(,\s*)(porque)(?=\s+não\b[^.!?…]*\?)", re.IGNORECASE)
@@ -303,10 +452,29 @@ _ARTIGO_POSSESSIVO = re.compile(
 # Pronome antes do auxiliar ("te está incomodando", "te tinha aborrecido") → depois dele, como no
 # Brasil ("está te incomodando", "tinha te aborrecido").
 _PRONOME_ANTES_DO_AUXILIAR = re.compile(
-    r"\b(me|te|lhe)\s+(estou|está|estamos|estão|estava|estavam|estive|esteve|tinha|tinham|tenho|tem|"
-    r"temos|têm|havia)\s+(\w+(?:ndo|ado|ido|ito|osto|eito|to))\b",
+    r"(?<![-\w])(me|te|lhe)\s+(estou|está|estamos|estão|estava|estavam|estive|esteve|tinha|tinham|tenho|tem|"
+    r"temos|têm|havia|ter|terem)\s+(\w+(?:ndo|ado|ido|ito|osto|eito|to))\b",
     re.IGNORECASE,
 )
+# "Deve se ter cansado" → "Deve ter se cansado" ("se" + "ter" no infinitivo nunca é o "se" de condição).
+_SE_ANTES_DO_TER = re.compile(r"(?<![-\w])(se)\s+(ter|terem)\s+(\w+(?:ado|ido|ito|osto|eito|to))\b", re.IGNORECASE)
+_MODAL_SE_TER = re.compile(r"\b(deve|devem|devia|deveria|pode|podem|podia|poderia|parece|parecia)-(se|me|te)\s+"
+                           r"(ter)\s+(\w+(?:ado|ido|ito|osto|eito|to))\b", re.IGNORECASE)
+# "Não me vai beijar", "não me pode perdoar", "que me quer perguntar" → "não vai me beijar"… (no Brasil
+# o pronome fica junto do verbo principal). Sem "se": "se vai chover" é o "se" de condição.
+_PRONOME_ANTES_DO_VERBO = re.compile(
+    r"(?<![-\w])(me|te|lhe|nos)\s+(vai|vou|vamos|vão|ia|iam|pode|posso|podem|podemos|podia|podiam|poderia|"
+    r"quer|quero|querem|queria|deve|devo|devem|devia)\s+(\w+(?:ar|er|ir|or))\b",
+    re.IGNORECASE,
+)
+
+
+def _pronome_depois(pronome: str, auxiliar: str, verbo: str) -> str:
+    """"me tenho perguntado" → "tenho me perguntado"; a maiúscula do começo da frase passa para o
+    auxiliar ("Me tenho perguntado" → "Tenho me perguntado", não "tenho Me perguntado")."""
+    if pronome[:1].isupper() and not pronome.isupper():
+        auxiliar, pronome = auxiliar[:1].upper() + auxiliar[1:], pronome.lower()
+    return f"{auxiliar} {pronome} {verbo}"
 # "Lhe disse…" no começo da frase → "Eu lhe disse…"; "lhe diz" (ordem com "tu") → "diga a ele/ela".
 _LHE_NO_COMECO = re.compile(
     r"(^|[.!?…]\s+)(lhe)\s+(disse|pedi|falei|contei|dei|mostrei|perguntei|prometi|expliquei|avisei)\b",
@@ -324,7 +492,27 @@ _GAGUEIRA_TE = re.compile(r"(^|[.!?…]\s+)(t)-(te)\s+(\w+)\b", re.IGNORECASE)
 _PRETERITO_TU = re.compile(r"\b(?:(te)\s+)?(\w{3,}?)(aste|este|iste)\b", re.IGNORECASE)
 _PRETERITO_VOCE = {"aste": "ou", "este": "eu", "iste": "iu"}
 # Subjuntivo com "tu" depois de "não"/"que" ("não penses", "quero que acredites") → "pense", "acredite".
-_SUBJUNTIVO_TU = re.compile(r"\b(não|que)\s+(?:(me|te|se|nos|lhe)\s+)?(\w{3,}[ae])s\b", re.IGNORECASE)
+_SUBJUNTIVO_TU = re.compile(r"\b(não|que|nunca\s+mais|nunca|jamais)\s+(?:(me|te|se|nos|lhe)\s+)?(\w{3,}[ae])s\b",
+                            re.IGNORECASE)
+# "Não toques naquele quadro!", "não danças uma dança comigo?": "toques" e "danças" também são nomes
+# comuns, então o dicionário sozinho não decide; mas um nome no plural logo depois do "não" e antes
+# de um artigo/preposição não existe.
+_NAO_TU_ANTES_DO_ARTIGO = re.compile(
+    r"\b(não|nunca)\s+(?:(me|te|se|nos|lhe)\s+)?(\w{3,}[ae])s\b(?=\s+(?:o|a|os|as|um|uma|no|na|nos|nas|naquel\w*|"
+    r"nisso|nisto|nele|nela|comigo|com|em|isso|isto|aquilo|mais|nada|ninguém|aqui|ali|lá)\b|\s*!)",
+    re.IGNORECASE,
+)
+# Presente com "tu" depois de pronome, "se" ou "quando" ("se apanhas", "me deixas", "te preocupas"):
+# ali não cabe um nome no plural, e o dicionário confere que a forma é rara e a nova bem mais comum.
+_PRESENTE_TU = re.compile(r"(?<![-\w])(tu|se|quando|me|te|lhe)\s+(\w{3,}[aei])s\b", re.IGNORECASE)
+# "saíste", "caíste" → "saiu", "caiu" (nenhuma palavra do Brasil termina em "-íste").
+_PRETERITO_ISTE = re.compile(r"\b(\w+)(íste)\b", re.IGNORECASE)
+# "Leste o jornal?" (= "você leu") → "Leu o jornal?"; "leste" também é o ponto cardeal ("a leste",
+# "do leste", "lado leste"), então só troca antes de um objeto e nunca depois dessas palavras.
+_LESTE = re.compile(r"\bleste\b(?=\s+(?:o|a|os|as|isso|isto|esse|essa|este|esta|aquel\w+|meu|minha|seu|sua|tudo|"
+                    r"algum\w*|alguma|sobre|no|na)\b|\s*\?)", re.IGNORECASE)
+_LESTE_E_LUGAR = re.compile(r"\b(?:o|a|ao|à|do|da|no|na|de|para|e|sul|norte|lado|zona|ponto|vento|oeste|costa|"
+                            r"região|parte|ala|mais)\s*$", re.IGNORECASE)
 # Infinitivo com "tu" ("apesar de me quereres", "sem saberes") → "querer", "saber".
 _INFINITIVO_TU = re.compile(r"\b(de|para|por|sem|até|ao|suposto)\s+(?:(me|te|nos|lhe)\s+)?(\w*?[aei]r)es\b", re.IGNORECASE)
 # Imperativo com "tu" no começo da frase ("Te acalma.", "Te controla, Al.") → "Se acalme", "Se controle".
@@ -335,8 +523,15 @@ _IMPERATIVOS_TU = {
     "cuida": "cuide", "segura": "segure", "deita": "deite", "aproxima": "aproxime", "ajoelha": "ajoelhe",
     "despacha": "despache", "mexe": "mexa", "esconde": "esconda", "rende": "renda", "veste": "vista",
     "despede": "despeça", "decide": "decida", "lembra": "lembre", "esquece": "esqueça", "preocupa": "preocupe",
+    "certifica": "certifique",
 }
-_IMPERATIVO_TU = re.compile(r"(^|[.!?…]\s+)(te)\s+(" + "|".join(_IMPERATIVOS_TU) + r")\b", re.IGNORECASE)
+# Também depois de "Por isso,", "Então,", "Agora,", "Por favor," ("Por isso, te certifica de…"), mas só
+# com verbos que nunca seriam afirmação ali ("Então, te lembra?" pode ser pergunta normal).
+_AFIRMACAO_POSSIVEL = {"lembra", "esquece", "preocupa", "cuida", "segura", "mexe", "decide"}
+_IMPERATIVO_TU = re.compile(
+    r"(^|[.!?…]\s+|\b(?:por isso|então|agora|por favor|vamos|vá|anda),\s+)(te)\s+(" + "|".join(_IMPERATIVOS_TU) + r")\b",
+    re.IGNORECASE,
+)
 
 
 def _como_o_original(original: str, troca: str) -> str:
@@ -385,6 +580,8 @@ def _tu_para_voce(texto: str) -> str:
 
     def imperativo(m: re.Match) -> str:
         antes, te, verbo = m.group(1), m.group(2), m.group(3)
+        if antes.rstrip().endswith(",") and verbo.lower() in _AFIRMACAO_POSSIVEL:
+            return m.group(0)
         return f"{antes}{_mesmo_formato(te, 'se')} {_como_o_original(verbo, _IMPERATIVOS_TU[verbo.lower()])}"
 
     def infinitivo(m: re.Match) -> str:
@@ -396,8 +593,36 @@ def _tu_para_voce(texto: str) -> str:
             pronome = _mesmo_formato(pronome, "se")
         return f"{antes} {pronome + ' ' if pronome else ''}{verbo}"
 
+    def nao_tu(m: re.Match) -> str:
+        from app.pipeline.dicionario import frequencia
+
+        antes, pronome, verbo = m.group(1), m.group(2), m.group(3)
+        antiga = verbo + m.group(0)[-1]
+        if frequencia(verbo, "pt") < max(3.5, frequencia(antiga, "pt") + 0.5):
+            return m.group(0)
+        if pronome and pronome.lower() == "te":
+            pronome = _mesmo_formato(pronome, "se")
+        return f"{antes} {pronome + ' ' if pronome else ''}{verbo}"
+
+    def presente(m: re.Match) -> str:
+        antes, verbo = m.group(1), m.group(2)
+        antiga = m.group(0).split()[-1]
+        if not _forma_com_voce(antiga, verbo):
+            return m.group(0)
+        if antes.lower() == "tu":
+            antes = _mesmo_formato(antes, "você")
+        elif antes.lower() == "te":  # "te preocupas" é reflexivo ("tu te preocupas") → "se preocupa"
+            antes = _mesmo_formato(antes, "se")
+        return f"{antes} {verbo}"
+
+    def preterito_iste(m: re.Match) -> str:
+        return m.group(1) + ("IU" if m.group(2).isupper() else "iu")
+
     texto = _PRETERITO_TU.sub(preterito, texto)
+    texto = _PRETERITO_ISTE.sub(preterito_iste, texto)
     texto = _SUBJUNTIVO_TU.sub(subjuntivo, texto)
+    texto = _NAO_TU_ANTES_DO_ARTIGO.sub(nao_tu, texto)
+    texto = _PRESENTE_TU.sub(presente, texto)
     texto = _INFINITIVO_TU.sub(infinitivo, texto)
     return _IMPERATIVO_TU.sub(imperativo, texto)
 
@@ -405,8 +630,12 @@ def _tu_para_voce(texto: str) -> str:
 def abrasileirar(texto: str) -> str:
     # "estou a comer" → "estou comendo"; "estava só a confortar" → "estava só confortando"
     def gerundio(m: re.Match) -> str:
-        fim = _GERUNDIO[m.group(4).lower()]
-        return f"{m.group(1)}{m.group(2) or ''} {m.group(3)}{fim.upper() if m.group(4).isupper() else fim}"
+        fim = _GERUNDIO[m.group(5).lower()]
+        return f"{m.group(1)}{m.group(2) or ''} {m.group(3) or ''}{m.group(4)}{fim.upper() if m.group(5).isupper() else fim}"
+
+    def gerundio_lo(m: re.Match) -> str:
+        fim = _GERUNDIO_LO[m.group(4).lower()] + "-" + m.group(5)[1:]
+        return f"{m.group(1)}{m.group(2) or ''} {m.group(3)}{fim.upper() if m.group(3).isupper() else fim}"
 
     texto = _SE_TE_TU.sub(lambda m: f"{m.group(1)} {_mesmo_formato(m.group(2), 'você')} "
                                     f"{_mesmo_formato(m.group(2), 'se')} {m.group(3)[:-1]}", texto)
@@ -438,16 +667,21 @@ def abrasileirar(texto: str) -> str:
             return f"{pronome.capitalize()} {verbo.lower()}"
         return f"{pronome} {verbo}"
 
+    # "Deve-se ter cansado" → "Deve ter se cansado" (virado, ficaria "Se deve ter cansado", que parece condição)
+    texto = _MODAL_SE_TER.sub(lambda m: f"{m.group(1)} {m.group(3)} {m.group(2)} {m.group(4)}", texto)
     texto = _ENCLISE.sub(inverter, texto)
+    # depois de virar a ênclise, para "entregando-os" não virar "os entregando" ("estava a segurando")
+    texto = _ESTAR_A_LO.sub(gerundio_lo, texto)
     texto = _tu_para_voce(texto)  # de novo: "Afasta-te!" só virou "Te afasta!" agora
     def depois_do_auxiliar(m: re.Match) -> str:
         pronome, auxiliar, verbo = m.groups()
         # "se te está dando bem" (reflexivo com "tu") → "se está se dando bem"
         if pronome.lower() == "te" and re.match(r"\s+bem\b", texto[m.end():], re.IGNORECASE):
             pronome = _mesmo_formato(pronome, "se")
-        return f"{auxiliar} {pronome} {verbo}"
+        return _pronome_depois(pronome, auxiliar, verbo)
 
-    texto = _PRONOME_ANTES_DO_AUXILIAR.sub(depois_do_auxiliar, texto)
+    texto = _LESTE.sub(lambda m: m.group(0) if _LESTE_E_LUGAR.search(texto[:m.start()])
+                       else _mesmo_formato(m.group(0), "leu"), texto)
     def eu_lhe(m: re.Match) -> str:
         antes, lhe, verbo = m.groups()
         maiusculas = lhe.isupper() and len(lhe) > 1
@@ -469,7 +703,15 @@ def abrasileirar(texto: str) -> str:
         return f"{antes}{novo}"
 
     texto = _LHE_IMPERATIVO.sub(lhe_imperativo, texto)
+    texto = _trocar_com_genero(texto)
+    texto = _PORQUE_ACENTO.sub(lambda m: _mesmo_formato(m.group(0), "por que" if re.match(
+        r"\s+[^\W\d_]", texto[m.end():]) else "por quê"), texto)
     texto = _PADRAO_BR.sub(lambda m: _mesmo_formato(m.group(1), _PALAVRAS_BR[m.group(1).lower()]), texto)
+    # Pronome para depois do auxiliar só agora, com "podes/estás" já trocados por "pode/está"
+    # ("não me podes perdoar" → "não pode me perdoar").
+    texto = _PRONOME_ANTES_DO_AUXILIAR.sub(depois_do_auxiliar, texto)
+    texto = _SE_ANTES_DO_TER.sub(lambda m: _pronome_depois(*m.groups()), texto)
+    texto = _PRONOME_ANTES_DO_VERBO.sub(lambda m: _pronome_depois(*m.groups()), texto)
     texto = _A_CERTEZA.sub(lambda m: f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'certeza')}", texto)
     texto = _TER_DE.sub(lambda m: f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'que')} ", texto)
     texto = _PRECISAR_DE.sub(lambda m: f"{m.group(1)} ", texto)
@@ -477,12 +719,18 @@ def abrasileirar(texto: str) -> str:
     texto = _SE_TU.sub(lambda m: f"{m.group(1)} {m.group(2)}"
                        if m.group(1).lower() not in {"e", "ou", "nem"}
                        or _forma_com_voce(m.group(0).split()[-1], m.group(2)) else m.group(0), texto)
-    texto = _TE_REFLEXIVO.sub(lambda m: f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'se')} ", texto)
+    # "Ela vai te lembrar disso" (= lembrar a você) não é reflexivo: com "vai/pode/deve", "lembrar" e
+    # "esquecer" ficam como estão.
+    texto = _TE_REFLEXIVO.sub(lambda m: m.group(0) if m.group(1).lower() in {"vai", "pode", "deve"}
+                              and m.group(2).lower() in {"lembrar", "esquecer", "lembre", "esqueça"}
+                              else f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'se')} ", texto)
     for padrao, troca in _EXPRESSOES_BR:
-        texto = padrao.sub(lambda m, t=troca: _como_o_original(m.group(0), m.expand(t)), texto)
+        texto = padrao.sub(lambda m, t=troca: _como_o_original(m.group(0), t(m) if callable(t) else m.expand(t)), texto)
     texto = _PORQUE_PERGUNTA.sub(lambda m: m.group(1) + _mesmo_formato(m.group(2), "por que"), texto)
     texto = _PORQUE_NAO.sub(lambda m: m.group(1) + _mesmo_formato(m.group(2), "por que"), texto)
-    texto = _ARTIGO_POSSESSIVO.sub(lambda m: m.group(1) + m.group(2)[:1].upper() + m.group(2)[1:], texto)
+    # Maiúscula só no começo da frase: depois de vírgula, "a minha voz" vira "minha voz", não "Minha voz".
+    texto = _ARTIGO_POSSESSIVO.sub(lambda m: m.group(1) + (m.group(2) if "," in m.group(1)
+                                                           else m.group(2)[:1].upper() + m.group(2)[1:]), texto)
     for padrao, letra in _ORTOGRAFIA_PT:
         # Tira a letra que sobra (o "c" de "acção", o "p" de "óptimo"), mantendo maiúsculas.
         texto = padrao.sub(lambda m, l=letra: m.group(1) + (l.upper() if m.group(0).isupper() else l), texto)
@@ -509,22 +757,138 @@ _SINAIS_DE_PORTUGAL = [
         r"|(?:^|[.!?…]\s+)(?:o|os)\s+(?:disse|fiz|fez|vi|viu|ouvi|ouviu|conheço|conheci|encontrei|"
         r"perdi|deixei|matei)\b",
         re.IGNORECASE)),
+    # Versão 5: formas achadas lendo todas as traduções reais (cada troca nova tem seu sinal aqui, para
+    # pegar também as variações que a troca não alcança).
+    ("palavra de Portugal", re.compile(
+        r"(?<![-\w])(?:" + "|".join(sorted(map(re.escape, _COM_GENERO), key=len, reverse=True)) + r")(?![-\w])",
+        re.IGNORECASE)),
+    ("palavra de Portugal", _PORQUE_ACENTO),
+    ("estar a + infinitivo", _ESTAR_A_LO),
+    ("pronome antes do auxiliar", _PRONOME_ANTES_DO_AUXILIAR),
+    ("pronome antes do auxiliar", _SE_ANTES_DO_TER),
+    ("pronome antes do auxiliar", _PRONOME_ANTES_DO_VERBO),
+    ("pretérito com tu", _PRETERITO_ISTE),
+    ("expressão de Portugal", re.compile(
+        r"(?:^|[.!?…,]\s*)se\s+passa\s+(?:alguma\s+coisa|algo)\b|\bdemasiad[oa]s?\b|\ba\s+(?:este|esse)\s+ritmo\b"
+        r"|\b(?:na|nessa|naquela|numa|uma|dessa|daquela)\s+altura\s+em\s+que\b|(?:^|[.!?…]\s+)na\s+altura\s*,"
+        r"|\b(?:nessa|naquela)\s+altura\b(?!\s+(?:d[oae]s?|em)\b)"
+        r"|\bnão\s+(?:tem|têm|temos|teremos|terá|teria|tinha|tinham|tive|teve|tiver|ter|terão|há|haverá|houve)\s+"
+        r"(?:nenhuma\s+)?hipótese\b|\bperd\w+\s+a\s+hipótese\b|\b(?:sem|nenhuma)\s+hipótese\b"
+        r"|\bcomo\s+corre(?:u|ram)\b(?=\s*[?!.…]|\s+(?:a|o|as|os|tudo|isso|ontem|hoje)\b)|\bapetec\w*"
+        r"|\b(?:falar|falo|fala|falou|falei|falamos|falando|conversar|conversa|casar|casou|casei|casamos|casado|"
+        r"casada|contar|conto|conta|contamos|contando|dançar|dança|vou|vai|vamos|ir|fico|ficar|fica|estou|estar|"
+        r"está)\s+consigo\b(?!\s+(?:mesm|própri))(?!\s+\w+[aei]r\b)"
+        r"|\b(?:est\w+|fic\w+|fiquei)\s+à\s+(?:\w+\s+)?espera\b|\bassim\s+tão\s+[^\W\d_]+\b(?!\s+(?:quanto|como|que)\b)"
+        r"|\b(?:vocês|nós)\s+(?:os|as)\s+(?:dois|duas|três)\b|\bnão\s+(?:há|tem|está)\s+lá\s+(?:nada|ninguém)\b"
+        r"|\bte\s+vai\s+embora\b|(?:^|[.!?…,]\s*)vá\s+lá\s*[,~]|\bvem\s+te\s+(?:sentar|deitar|juntar)\b"
+        r"|\bse\s+te\s+sente\b|\bte\s+(?:dando|dar|dá|dava|deu)\s+bem\b|^\s*percebid[oa]\s*[.!]*\s*$"
+        r"|\b\w+ámo-l[oa]s?\b|\bacab\w*\s+por\s+\w+(?:ar|er|ir|or)\b|\bou\s+assim\s*(?:[?!.…]|$)"
+        r"|\bum\s+tipo\s+(?:mais\s+(?:velho|novo|jovem)|como\s+eu)\b|\bcheg\w+\s+a\s+casa\b(?!\s+d)"
+        r"|\bpor\s+quê\s+[^\W\d_]|\bnão\s+(?:tem|precisa)\s+(?:que\s+)?te\s+(?:afastar|desculpar|refrear|conter|"
+        r"controlar)\b",
+        re.IGNORECASE)),
 ]
 _PRETERITO_RARO = re.compile(r"\b\w{3,}aste\b", re.IGNORECASE)
+# "a + infinitivo" no lugar do gerúndio ("os sentimentos a desaparecer", "Elena, a fugir", "A replantar as
+# flores?"). Quase sempre há um verbo que pede o "a" antes ("voltar a", "ajudar a", "obrigar alguém a"):
+# esses ficam. Só marca (não troca): "cartas a enviar" também pode ser "cartas para enviar".
+# (também "com o príncipe a apoiá-lo")
+_A_INFINITIVO = re.compile(
+    r"(?<![-\w])a\s+(?:(?:me|te|se|nos|lhe)\s+)?([^\W\d_]+?)(?:(ar|er|ir)\b|(á|ê|i)(?=-l[oa]s?\b))", re.IGNORECASE
+)
+_INFINITIVO_DO_LO = {"á": "ar", "ê": "er", "i": "ir"}
+_INFINITIVOS_CURTOS = {"ver", "ler", "ir", "dar", "ter", "vir", "rir", "ser", "crer"}
+_ANTES_DO_A_PRONOME = {
+    "de", "para", "por", "sem", "eu", "você", "ele", "ela", "nós", "vocês", "eles", "elas", "não", "que", "se",
+    "quando", "ao", "até", "como", "mas", "e", "ou", "também", "só", "já", "nunca", "me", "te", "lhe", "nos", "é",
+    "era", "foi", "será", "seria", "sou", "está", "estava", "quem", "onde", "porque", "pra", "em", "a", "o",
+}
+_PEDEM_O_A = (
+    "volt", "ajud", "começ", "comec", "prest", "forç", "forc", "obrig", "acostum", "habitu", "dispost", "pront",
+    "únic", "unic", "primeir", "últim", "ultim", "segund", "ensin", "aprend", "cheg", "pass", "tend", "recus",
+    "convid", "incentiv", "encoraj", "lev", "induz", "decid", "desafi", "pression", "autoriz", "conden", "dedic",
+    "determin", "inclin", "resolv", "hesit", "continu", "dispos", "nada", "algo", "coisa", "muit", "pouc", "tant",
+    "mais", "menos", "tudo", "tempo", "ninguém", "alguém", "nenhum", "quant", "direito", "ter", "tem", "tenho",
+    "tinha", "há", "havia", "houver", "haver", "vir", "veio", "vem", "ir", "vou", "vai", "foi", "fui", "sai", "saiu",
+    "mand", "pôs", "pus", "pôr", "por", "dar", "dá", "deu", "custo", "disposição", "atrev", "arrisc", "limit",
+    "prefir", "prefer",  # "prefiro morrer a te tocar"
+)
+_COMECO_COM_A_DO_BRASIL = {"partir", "seguir", "julgar", "começar", "saber", "dizer", "ver"}
+
+
+def _a_infinitivo_de_portugal(texto: str) -> bool:
+    from app.pipeline.dicionario import frequencia
+
+    for m in _A_INFINITIVO.finditer(texto):
+        raiz, fim = m.group(1), m.group(2) or _INFINITIVO_DO_LO[m.group(3).lower()]
+        verbo = (raiz + fim).lower()
+        # é verbo? ("a mulher", "a lugar", "a par" não são: "mulhendo" e "lugando" não existem)
+        if (len(raiz) < 2 and verbo not in _INFINITIVOS_CURTOS) or frequencia(raiz + _GERUNDIO[fim.lower()], "pt") < 1.0:
+            continue
+        antes = texto[: m.start()]
+        palavras = re.findall(r"[^\W\d_][\w-]*", antes)
+        separador = re.search(r"[^\w-]*$", antes).group(0)
+        if not palavras or re.search(r"[.!?…]", separador):
+            if verbo not in _COMECO_COM_A_DO_BRASIL:  # começo da frase: "A replantar as flores?"
+                return True
+            continue
+        anterior = palavras[-1].lower().split("-")[0]
+        if "," not in separador and anterior in _ANTES_DO_A_PRONOME:
+            continue  # "de a trair", "eu a ver": aqui o "a" é o pronome "ela"
+        if any(p.lower().split("-")[0].startswith(_PEDEM_O_A) for p in palavras[-4:]):
+            continue
+        if verbo in _COMECO_COM_A_DO_BRASIL - {"dizer", "ver"}:
+            continue  # "a partir de", "a seguir"
+        return True
+    return False
+
+
+# Verbo com "tu" no presente que nenhuma troca pegou ("Treinas sempre com todos?"): forma rara cuja
+# forma com "você" (sem o "s") é bem mais comum, no começo da frase ou depois de vírgula (antes de outra palavra) ou depois
+# de uma palavra que só vem antes de verbo. Só marca: no começo da frase também cabe um nome no plural.
+_VERBO_TU_COMECO = re.compile(r"(?:^\W*|[.!?…,]\s+)([^\W\d_]{4,}[aei]s)(?=\s+[^\W\d_])", re.IGNORECASE)
+_VERBO_TU_DEPOIS = re.compile(
+    r"(?<![-\w])(?:já|também|sempre|ainda|nunca|não|tu|se|quando|me|te|lhe)\s+([^\W\d_]{4,}[aei]s)\b", re.IGNORECASE
+)
+
+
+def _verbo_com_tu(texto: str) -> bool:
+    from app.pipeline.dicionario import frequencia
+
+    for padrao in (_VERBO_TU_COMECO, _VERBO_TU_DEPOIS):
+        for m in padrao.finditer(texto):
+            palavra = m.group(1)
+            velha, nova = frequencia(palavra, "pt"), frequencia(palavra[:-1], "pt")
+            if velha < 2.6 and nova >= 3.0 and nova >= velha + 1.0:
+                return True
+    return False
 
 
 def restos_de_portugal(texto: str) -> list[str]:
     """O que ainda parece português de Portugal no texto (lista vazia = parece do Brasil)."""
     from app.pipeline.dicionario import frequencia
 
-    achados = [nome for nome, padrao in _SINAIS_DE_PORTUGAL if padrao.search(texto)]
+    achados = list(dict.fromkeys(nome for nome, padrao in _SINAIS_DE_PORTUGAL if padrao.search(texto)))
     # "-aste" quase nunca usado no Brasil ("acalmaste"): pretérito com "tu" que a troca não pegou.
     for palavra in _PRETERITO_RARO.findall(texto):
         if palavra.lower() not in {"contraste", "desgaste", "engaste", "afaste", "gaste", "baste", "haste"} \
-                and frequencia(palavra, "pt") < 2.5:
+                and frequencia(palavra, "pt") < 2.5 and "pretérito com tu" not in achados:
             achados.append("pretérito com tu")
             break
-    return achados
+    # "Leste o jornal?" (= você leu), mas não "a leste", "do leste"
+    if any(not _LESTE_E_LUGAR.search(texto[: m.start()]) for m in _LESTE.finditer(texto)):
+        achados.append("pretérito com tu")
+    # Artigo no gênero errado depois de uma troca antiga ("A BANHEIRO NÃO É POR AQUI?")
+    for m in _GENERO_ERRADO.finditer(texto):
+        genero = next(g for n, g in _COM_GENERO.values() if n == m.group(2).lower())
+        if _no_genero(m.group(1), genero).lower() != m.group(1).lower():
+            achados.append("artigo no gênero errado")
+            break
+    if _a_infinitivo_de_portugal(texto):
+        achados.append("a + infinitivo")
+    if _verbo_com_tu(texto):
+        achados.append("verbo com tu")
+    return list(dict.fromkeys(achados))
 
 
 class TradutorLocal:
