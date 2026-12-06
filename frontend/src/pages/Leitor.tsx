@@ -5,7 +5,8 @@ import { useCapitulo } from "../api/consultas";
 import type { CapituloDetalhe, Pagina } from "../api/tipos";
 import { classesBotao } from "../components/Botao";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
-import { IconeAnterior, IconeBalao, IconeProximo, IconeVoltar } from "../components/Icones";
+import { ExportarCapitulos } from "../components/ExportarCapitulos";
+import { IconeAnterior, IconeBaixar, IconeBalao, IconeProximo, IconeVoltar } from "../components/Icones";
 import { TrocaVersao, VERSOES, type Versao } from "../components/TrocaVersao";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 import { formatarNumero } from "../utils/formatar";
@@ -244,6 +245,7 @@ function imagemDaVersao(pagina: Pagina, versao: Versao): string {
 }
 
 function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
+  const [exportando, setExportando] = useState(false);
   return (
     <section className="mx-auto max-w-[50rem] px-5 pt-12 pb-20 text-center" aria-label="Fim do capítulo">
       <p className="font-titulo text-2xl font-semibold italic">
@@ -270,6 +272,22 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
           </Link>
         )}
       </div>
+      {/* Baixar, discreto, só aqui no fim (nada por cima das páginas) */}
+      <button
+        type="button"
+        onClick={() => setExportando(true)}
+        className="mt-6 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro"
+      >
+        <IconeBaixar tamanho={16} />
+        Baixar este capítulo
+        <span className="text-xs">(CBZ ou PDF)</span>
+      </button>
+      <ExportarCapitulos
+        aberto={exportando}
+        aoFechar={() => setExportando(false)}
+        obraId={capitulo.obra_id}
+        umCapitulo={capitulo}
+      />
     </section>
   );
 }

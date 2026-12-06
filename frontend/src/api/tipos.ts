@@ -358,3 +358,8 @@ export interface Fila {
 export interface AdicionadosNaFila {
   adicionados: number;
 }
+
+// ---------- Exportação ----------
+
+/** "cbz" = zip de imagens para apps de leitura de mangá (mais rápido); "pdf" = abre em qualquer lugar. */
+export type FormatoExportacao = "cbz" | "pdf";

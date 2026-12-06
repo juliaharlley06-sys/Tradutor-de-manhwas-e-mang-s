@@ -32,6 +32,13 @@ def precisa_traduzir(texto: str, sites: frozenset[str]) -> bool:
     return bool(texto.strip()) and not e_marca_dagua(texto, sites)
 
 
+def paginas_da_historia(capitulo: Capitulo) -> list[Pagina]:
+    """As páginas do capítulo sem as de propaganda repetida (capas de outras obras, créditos do
+    grupo): essas são tiradas do capítulo, como os créditos escritos nas páginas. Os arquivos
+    originais continuam guardados, só não aparecem (nem na leitura, nem na revisão)."""
+    return [p for p in capitulo.paginas if not p.propaganda]
+
+
 def pasta_obra(obra_id: int) -> Path:
     return OBRAS_DIR / str(obra_id)
 

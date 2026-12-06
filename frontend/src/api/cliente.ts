@@ -11,6 +11,7 @@ import type {
   CorrecaoBloco,
   CorrecaoTermo,
   Fila,
+  FormatoExportacao,
   GlossarioDaObra,
   Idioma,
   ModeloLimpeza,
@@ -324,6 +325,35 @@ export const colocarTraducaoNoCapitulo = (capituloId: number, pedido: PedidoColo
 /** Escreve (de novo) a tradução só numa página. Responde na hora com o id da tarefa. */
 export const colocarTraducaoNaPagina = (paginaId: number) =>
   requisitar<TarefaCriada>(`/api/paginas/${paginaId}/colocar-traducao`, { method: "POST" });
+
+// ---------- Exportação (CBZ ou PDF) ----------
+// São endereços para o navegador baixar direto, com a barra de download dele (os arquivos podem ter
+// vários GB: nada de fetch para a memória). Use num <a href download> ou com baixarArquivo().
+
+/** Endereço do arquivo de um capítulo. 404 = não existe; 422 = sem páginas. */
+export const urlExportarCapitulo = (capituloId: number, formato: FormatoExportacao) =>
+  `/api/capitulos/${capituloId}/exportar?formato=${formato}`;
+
+/**
+ * Endereço de vários capítulos da obra: um .zip com um arquivo por capítulo, numa pasta com o nome da obra.
+ * Sem `capituloIds` (ou lista vazia), vai a obra inteira; com um só, vem o arquivo dele direto.
+ */
+export function urlExportarObra(obraId: number, formato: FormatoExportacao, capituloIds?: number[]): string {
+  const busca = new URLSearchParams({ formato });
+  for (const id of capituloIds ?? []) busca.append("capitulos", String(id));
+  return `/api/obras/${obraId}/exportar?${busca}`;
+}
+
+/** Começa o download pelo navegador (com um <a download> criado na hora), sem sair da página. */
+export function baixarArquivo(url: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "";
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
 
 // ---------- Glossário da obra ----------
 

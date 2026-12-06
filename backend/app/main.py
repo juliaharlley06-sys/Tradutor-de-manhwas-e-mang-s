@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import biblioteca, fila, insercao, limpeza, processamento, textos, traducao
+from app.api import biblioteca, exportacao, fila, insercao, limpeza, processamento, textos, traducao
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
 from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
@@ -27,6 +27,7 @@ app.include_router(limpeza.router)
 app.include_router(insercao.router)
 app.include_router(processamento.router)
 app.include_router(fila.router)
+app.include_router(exportacao.router)
 
 
 @app.get("/api/health")

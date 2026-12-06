@@ -21,6 +21,7 @@ from app.pipeline.importacao import ErroImportacao, extrair_paginas
 from app.services import tarefas
 from app.services.capitulos import (
     NumeroRepetido,
+    paginas_da_historia,
     pasta_capitulo,
     precisa_traduzir,
     sites_do_capitulo,
@@ -128,13 +129,6 @@ def bloco_out(bloco: Bloco, sites: frozenset[str] | None = None) -> schemas.Bloc
         alertas=[schemas.AlertaOut(**a) for a in alertas_visiveis(bloco, sites)],
         conferido=bloco.conferido,
     )
-
-
-def paginas_da_historia(capitulo: Capitulo) -> list[Pagina]:
-    """As páginas do capítulo sem as de propaganda repetida (capas de outras obras, créditos do
-    grupo): essas são tiradas do capítulo, como os créditos escritos nas páginas. Os arquivos
-    originais continuam guardados, só não aparecem (nem na leitura, nem na revisão)."""
-    return [p for p in capitulo.paginas if not p.propaganda]
 
 
 def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:

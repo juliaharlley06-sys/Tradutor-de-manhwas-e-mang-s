@@ -39,9 +39,11 @@ import { ColocarTraducao, type PedidoColocar } from "../components/ColocarTraduc
 import { AvisoErro } from "../components/Dialogo";
 import { DialogoConfirmar } from "../components/DialogoConfirmar";
 import { DialogoTitulo } from "../components/DialogoTitulo";
+import { ExportarCapitulos } from "../components/ExportarCapitulos";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import {
   IconeBalao,
+  IconeBaixar,
   IconeBorracha,
   IconeEscrever,
   IconeFechar,
@@ -91,6 +93,8 @@ export function Obra() {
   const [confirmarApagarObra, setConfirmarApagarObra] = useState(false);
   const [capituloParaApagar, setCapituloParaApagar] = useState<CapituloResumo | null>(null);
   const [importando, setImportando] = useState(false);
+  // Exportar: a obra (escolhe os capítulos) ou um capítulo só (pelo menu "⋯").
+  const [exportando, setExportando] = useState<{ capitulo: CapituloResumo | null } | null>(null);
   const [importadoId, setImportadoId] = useState<number | null>(null);
   const [pedidoLeitura, setPedidoLeitura] = useState<PedidoLeitura | null>(null);
   const leituras = useLeituras();
@@ -227,7 +231,7 @@ export function Obra() {
             )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 lg:shrink-0 lg:flex-nowrap">
           <Link
             to={`/obras/${id}/glossario`}
             className={classesBotao("secundario")}
@@ -246,6 +250,21 @@ export function Obra() {
               </span>
             )}
           </Link>
+          {capitulos.length > 0 && (
+            <Botao
+              variante="secundario"
+              onClick={() => setExportando({ capitulo: null })}
+              disabled={!capitulos.some((c) => c.total_paginas > 0)}
+              title={
+                capitulos.some((c) => c.total_paginas > 0)
+                  ? "Baixar capítulos em CBZ ou PDF"
+                  : "Os capítulos ainda não têm páginas."
+              }
+            >
+              <IconeBaixar tamanho={18} />
+              Exportar
+            </Botao>
+          )}
           <Botao variante="primario" onClick={() => setImportando(true)}>
             <IconeMais tamanho={18} />
             Importar capítulo
@@ -374,6 +393,7 @@ export function Obra() {
                 aoColocar={(refazer) =>
                   setPedidoColocar({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
                 }
+                aoExportar={() => setExportando({ capitulo })}
                 aoApagar={() => {
                   apagarCapitulo.reset();
                   setCapituloParaApagar(capitulo);
@@ -416,6 +436,14 @@ export function Obra() {
             setPedidoProcessar({ capituloId, numero: processar.numero, iniciarJa: true, idioma: processar.idioma });
           }
         }}
+      />
+
+      <ExportarCapitulos
+        aberto={exportando !== null}
+        aoFechar={() => setExportando(null)}
+        obraId={id}
+        capitulos={capitulos}
+        umCapitulo={exportando?.capitulo}
       />
 
       <ProcessarCapitulo
@@ -536,6 +564,7 @@ function LinhaCapitulo({
   aoTraduzir,
   aoLimpar,
   aoColocar,
+  aoExportar,
   aoApagar,
 }: {
   capitulo: CapituloResumo;
@@ -551,6 +580,7 @@ function LinhaCapitulo({
   aoTraduzir: (refazer: boolean) => void;
   aoLimpar: (refazer: boolean) => void;
   aoColocar: (refazer: boolean) => void;
+  aoExportar: () => void;
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
@@ -663,6 +693,13 @@ function LinhaCapitulo({
                     : tudoColocado
                       ? "Escreve de novo em todas as páginas."
                       : "Escreve a tradução nos balões."),
+          },
+          { tipo: "separador" },
+          {
+            rotulo: "Baixar este capítulo",
+            icone: <IconeBaixar tamanho={17} />,
+            aoEscolher: aoExportar,
+            dica: "Em CBZ ou PDF.",
           },
           { tipo: "separador" },
         ] satisfies ItemMenu[])
@@ -801,7 +838,7 @@ function LinhaCapitulo({
           ) : null)}
         <Menu
           rotulo={`Mais ações do capítulo ${numero}`}
-          title="Fazer uma etapa só ou apagar"
+          title="Fazer uma etapa só, baixar ou apagar"
           conteudo={<IconeMaisAcoes tamanho={20} />}
           classeBotao="w-9"
           itens={itensMenu}
