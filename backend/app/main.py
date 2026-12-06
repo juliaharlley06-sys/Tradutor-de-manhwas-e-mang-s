@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from app.api import biblioteca, exportacao, fila, insercao, limpeza, processamento, textos, traducao
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
+from app.services import capas
 from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
 
 
@@ -16,6 +17,7 @@ async def lifespan(_app: FastAPI):
     rever_paginas_limpas_com_regra_antiga()
     # Propaganda repetida, traduções antigas e a fila que ficou: numa thread, sem atrasar a abertura.
     threading.Thread(target=ajustes_em_segundo_plano, daemon=True).start()
+    capas.gerar_as_que_faltam()  # capas automáticas dos capítulos (numa thread)
     yield
 
 

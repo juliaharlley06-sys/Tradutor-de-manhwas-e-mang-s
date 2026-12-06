@@ -96,4 +96,7 @@ def salvar_capitulo(
         db.rollback()
         shutil.rmtree(pasta_capitulo(obra_id, capitulo.id), ignore_errors=True)
         raise
+    from app.services import capas
+
+    capas.gerar_em_segundo_plano([capitulo.id])  # a capa automática do capítulo
     return capitulo.id

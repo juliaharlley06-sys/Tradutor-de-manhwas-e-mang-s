@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo
-from app.services import tarefas
+from app.services import tarefas, tempo
 
 ESPERA_SE_OCUPADO = 2.0  # segundos, quando o capítulo está ocupado por outra tarefa
 _trava = threading.Lock()
@@ -77,8 +77,9 @@ def estado() -> dict:
                     "tarefa_id": atual["tarefa_id"] if processando else None,
                 }
             )
+            itens[-1]["segundos_estimados"] = tempo.segundos_estimados(capitulo)
     itens.sort(key=lambda item: item["estado"] != "processando")  # o que está rodando primeiro
-    return {"itens": itens, "recentes": recentes}
+    return {"itens": itens, "recentes": recentes, "segundos_total": sum(i["segundos_estimados"] for i in itens)}
 
 
 def _descricao(capitulo: Capitulo) -> dict:

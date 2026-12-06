@@ -35,7 +35,8 @@ class ObraResumo(BaseModel):
     idioma_original: str | None  # ja, ko, zh, en ou None (ainda não escolhido)
     criado_em: datetime
     total_capitulos: int
-    capa_url: str | None  # imagem da primeira página do primeiro capítulo
+    capa_url: str | None  # a capa escolhida; senão a automática do primeiro capítulo
+    capa_personalizada: bool = False  # True = a usuária escolheu a capa (dá para voltar à automática)
 
 
 class CapituloResumo(BaseModel):
@@ -49,6 +50,7 @@ class CapituloResumo(BaseModel):
     paginas_limpas: int  # páginas com a limpeza feita (e em dia)
     paginas_prontas: int  # páginas com a tradução colocada (e em dia)
     textos_para_conferir: int  # traduções com alerta "Conferir" ainda não conferidas
+    segundos_estimados: int = 0  # quanto falta para o capítulo ficar pronto (0 = pronto)
     capa_url: str | None
     criado_em: datetime
 
@@ -279,6 +281,7 @@ class ItemDaFila(BaseModel):
     titulo: str | None
     estado: str  # processando | esperando
     tarefa_id: str | None  # do capítulo em processamento (acompanhe por GET /api/tarefas/{id})
+    segundos_estimados: int = 0  # quanto falta para este capítulo ficar pronto
 
 
 class ResultadoDaFila(BaseModel):
@@ -295,3 +298,4 @@ class ResultadoDaFila(BaseModel):
 class FilaOut(BaseModel):
     itens: list[ItemDaFila]  # o que está sendo processado primeiro, depois a ordem da fila
     recentes: list[ResultadoDaFila]  # últimos capítulos terminados, o mais novo primeiro
+    segundos_total: int = 0  # tempo estimado para a fila toda terminar

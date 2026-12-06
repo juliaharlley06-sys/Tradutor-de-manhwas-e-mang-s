@@ -30,9 +30,14 @@ class Base(DeclarativeBase):
 def migrar() -> None:
     """Adiciona colunas novas em bancos criados por versões anteriores do app."""
     colunas_novas = {
-        "obras": {"idioma_original": "VARCHAR(5)"},
+        "obras": {"idioma_original": "VARCHAR(5)", "capa_arquivo": "VARCHAR(500)"},
         "termos": {"criado_em": "DATETIME"},
-        "capitulos": {"fila_ordem": "INTEGER"},
+        "capitulos": {
+            "fila_ordem": "INTEGER",
+            "capa_arquivo": "VARCHAR(500)",
+            "capa_pagina_id": "INTEGER",
+            "capa_regra": "INTEGER NOT NULL DEFAULT 0",
+        },
         "paginas": {
             "ocr_feito_em": "DATETIME",
             "arquivo_limpo": "VARCHAR(500)",

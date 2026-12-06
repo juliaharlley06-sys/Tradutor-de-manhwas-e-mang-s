@@ -90,3 +90,15 @@ def salvar_motor(motor: str) -> None:
         dados = _ler()
         dados["motor_traducao"] = motor
         _gravar(dados)
+
+
+def tempos_medidos() -> dict[str, float]:
+    """Segundos por unidade de trabalho de cada etapa, medidos neste computador (ver services/tempo.py)."""
+    return {k: float(v) for k, v in _ler().get("tempos", {}).items() if isinstance(v, (int, float))}
+
+
+def salvar_tempo(chave: str, valor: float) -> None:
+    with _trava:
+        dados = _ler()
+        dados.setdefault("tempos", {})[chave] = round(valor, 4)
+        _gravar(dados)

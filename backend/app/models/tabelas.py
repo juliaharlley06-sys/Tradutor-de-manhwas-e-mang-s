@@ -14,6 +14,8 @@ class Obra(Base):
     # Idioma do texto original: ja, ko, zh ou en (usado pelo OCR).
     idioma_original: Mapped[str | None] = mapped_column(String(5), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # Capa escolhida pela usuária (relativa a data/). None = automática (a do primeiro capítulo).
+    capa_arquivo: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     capitulos: Mapped[list["Capitulo"]] = relationship(
         back_populates="obra",
@@ -61,6 +63,10 @@ class Capitulo(Base):
     # Posição na fila de processamento (None = fora da fila). Fica no banco: a fila continua
     # depois que o app é fechado e aberto de novo.
     fila_ordem: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Capa automática (recorte de uma página: ver pipeline/capas.py), relativa a data/.
+    capa_arquivo: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    capa_pagina_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # página de onde veio
+    capa_regra: Mapped[int] = mapped_column(Integer, default=0)  # services.capas.REGRA_CAPA de quando foi feita
 
     obra: Mapped[Obra] = relationship(back_populates="capitulos")
     paginas: Mapped[list["Pagina"]] = relationship(

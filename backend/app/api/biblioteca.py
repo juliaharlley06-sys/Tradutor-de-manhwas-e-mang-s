@@ -1,11 +1,13 @@
 """Rotas da biblioteca: obras, capítulos e páginas."""
 
+import io
 import json
 import shutil
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -18,7 +20,7 @@ from app.pipeline.limpeza import parece_desenho, sera_apagado
 from app.pipeline.marcas import e_marca_dagua
 from app.pipeline import download_url
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
-from app.services import tarefas
+from app.services import tarefas, tempo
 from app.services.capitulos import (
     NumeroRepetido,
     paginas_da_historia,
@@ -147,16 +149,39 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         paginas_limpas=sum(1 for p in paginas if _estado_limpeza(p) == "feita"),
         paginas_prontas=sum(1 for p in paginas if _estado_insercao(p) == "feita"),
         textos_para_conferir=sum(1 for b in para_traduzir if alertas_visiveis(b, sites)),
-        capa_url=_url_imagem(paginas[0]) if paginas else None,
+        segundos_estimados=tempo.segundos_estimados(capitulo),
+        capa_url=_capa_capitulo(capitulo, paginas),
         criado_em=capitulo.criado_em,
     )
 
 
+def _versao_do_arquivo(relativo: str | None) -> int | None:
+    """Muda quando o arquivo muda (vai na URL, para o navegador não mostrar a capa antiga)."""
+    if not relativo:
+        return None
+    try:
+        return (DATA_DIR / relativo).stat().st_mtime_ns // 1_000_000
+    except OSError:
+        return None
+
+
+def _capa_capitulo(capitulo: Capitulo, paginas: list[Pagina]) -> str | None:
+    """A capa automática (recorte com um rosto, ver services/capas.py); enquanto ela não fica
+    pronta, a primeira página."""
+    versao = _versao_do_arquivo(capitulo.capa_arquivo)
+    if versao is not None:
+        return f"/api/capitulos/{capitulo.id}/capa?v={versao}"
+    return _url_imagem(paginas[0]) if paginas else None
+
+
 def _capa_obra(obra: Obra) -> str | None:
+    versao = _versao_do_arquivo(obra.capa_arquivo)
+    if versao is not None:
+        return f"/api/obras/{obra.id}/capa?v={versao}"
     for capitulo in obra.capitulos:
         paginas = paginas_da_historia(capitulo)
         if paginas:
-            return _url_imagem(paginas[0])
+            return _capa_capitulo(capitulo, paginas)
     return None
 
 
@@ -168,6 +193,7 @@ def obra_resumo(obra: Obra) -> schemas.ObraResumo:
         criado_em=obra.criado_em,
         total_capitulos=len(obra.capitulos),
         capa_url=_capa_obra(obra),
+        capa_personalizada=_versao_do_arquivo(obra.capa_arquivo) is not None,
     )
 
 
@@ -235,6 +261,71 @@ def atualizar_obra(obra_id: int, dados: schemas.ObraAtualizar, db: Session = Dep
     if "idioma_original" in dados.model_fields_set:
         obra.idioma_original = dados.idioma_original
     db.commit()
+    return obra_resumo(obra)
+
+
+FORMATOS_DE_CAPA = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp", "GIF": ".gif", "BMP": ".bmp"}
+TAMANHO_MAXIMO_DA_CAPA = 25 * 1024 * 1024
+
+
+def _servir_imagem(relativo: str | None) -> FileResponse:
+    caminho = DATA_DIR / relativo if relativo else None
+    if caminho is None or not caminho.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Esta capa não existe.")
+    return FileResponse(
+        caminho,
+        media_type=TIPOS_DE_IMAGEM.get(caminho.suffix.lower(), "application/octet-stream"),
+        headers={"Cache-Control": "private, max-age=31536000"},  # a URL muda quando a capa muda
+    )
+
+
+@router.get("/obras/{obra_id}/capa")
+def capa_da_obra(obra_id: int, db: Session = Depends(get_db)):
+    obra = db.get(Obra, obra_id)
+    if obra is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Obra não encontrada.")
+    return _servir_imagem(obra.capa_arquivo)
+
+
+@router.post("/obras/{obra_id}/capa", response_model=schemas.ObraResumo)
+def trocar_capa_da_obra(obra_id: int, arquivo: UploadFile = File(...), db: Session = Depends(get_db)):
+    """A capa escolhida pela usuária (PNG, JPEG, WEBP, GIF ou BMP). Guarda os bytes como vieram."""
+    obra = _carregar_obra(db, obra_id)
+    dados = arquivo.file.read(TAMANHO_MAXIMO_DA_CAPA + 1)
+    if len(dados) > TAMANHO_MAXIMO_DA_CAPA:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Essa imagem é grande demais (máximo 25 MB).")
+    try:
+        with Image.open(io.BytesIO(dados)) as imagem:
+            formato = imagem.format
+            imagem.verify()
+    except Exception as erro:  # noqa: BLE001
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Não consegui abrir esse arquivo como imagem."
+        ) from erro
+    if formato not in FORMATOS_DE_CAPA:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Use uma imagem PNG, JPEG, WEBP, GIF ou BMP."
+        )
+    pasta = pasta_obra(obra_id)
+    pasta.mkdir(parents=True, exist_ok=True)
+    destino = pasta / f"capa{FORMATOS_DE_CAPA[formato]}"
+    destino.write_bytes(dados)
+    antiga = DATA_DIR / obra.capa_arquivo if obra.capa_arquivo else None
+    if antiga is not None and antiga != destino:
+        antiga.unlink(missing_ok=True)
+    obra.capa_arquivo = destino.relative_to(DATA_DIR).as_posix()
+    db.commit()
+    return obra_resumo(obra)
+
+
+@router.delete("/obras/{obra_id}/capa", response_model=schemas.ObraResumo)
+def voltar_capa_automatica(obra_id: int, db: Session = Depends(get_db)):
+    """Tira a capa escolhida: volta a ser a automática (a do primeiro capítulo)."""
+    obra = _carregar_obra(db, obra_id)
+    if obra.capa_arquivo:
+        (DATA_DIR / obra.capa_arquivo).unlink(missing_ok=True)
+        obra.capa_arquivo = None
+        db.commit()
     return obra_resumo(obra)
 
 
@@ -358,6 +449,14 @@ def atualizar_capitulo(capitulo_id: int, dados: schemas.CapituloAtualizar, db: S
         capitulo.titulo = (dados.titulo or "").strip() or None
     db.commit()
     return _capitulo_resumo(_carregar_capitulo(db, capitulo_id))
+
+
+@router.get("/capitulos/{capitulo_id}/capa")
+def capa_do_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
+    capitulo = db.get(Capitulo, capitulo_id)
+    if capitulo is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Capítulo não encontrado.")
+    return _servir_imagem(capitulo.capa_arquivo)
 
 
 @router.delete("/capitulos/{capitulo_id}", status_code=status.HTTP_204_NO_CONTENT)
