@@ -197,6 +197,7 @@ Frontend (dentro de `frontend/`):
 
 - Idioma das respostas, da interface e da documentação: português do Brasil.
 - Tarefas visuais e de interface (telas, cores, layout, componentes) vão para o agente `designer` (`.claude/agents/designer.md`), que segue as referências pessoais em `design/referencias/`.
+- Verificar e corrigir português de Portugal (ou qualquer coisa que não soe brasileira) nas traduções vai para o agente `revisor-portugues` (`.claude/agents/revisor-portugues.md`). Ele decide entre regra de troca, sinal no detector ou tradução de novo, prova com testes e varredura nas traduções reais (sempre numa cópia do banco) e não faz commit.
 - Nunca alterar a arte original além das áreas de texto; toda edição deve ser não destrutiva (manter as imagens originais intactas).
 - Preservar sempre a ordem das páginas em todas as etapas.
 <!-- Estilo de código, nomes, padrões de commit, o que evitar. -->
