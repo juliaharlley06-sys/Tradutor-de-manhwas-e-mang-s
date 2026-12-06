@@ -257,27 +257,3 @@ export const IconeImagem = (p: PropsIcone) => (
     <path d="m4.5 17.5 4.8-4.6a1.6 1.6 0 0 1 2.2 0l1.6 1.5 2.2-2.1a1.6 1.6 0 0 1 2.2 0l2.9 2.8" />
   </Icone>
 );
-
-/** Tablet (o iPad): acesso por outro aparelho. */
-export const IconeTablet = (p: PropsIcone) => (
-  <Icone {...p}>
-    <rect x="4.5" y="2.5" width="15" height="19" rx="2.5" />
-    <path d="M10.5 18.5h3" />
-  </Icone>
-);
-
-/** Duas folhas: copiar. */
-export const IconeCopiar = (p: PropsIcone) => (
-  <Icone {...p}>
-    <rect x="8.5" y="8.5" width="12" height="12" rx="2.5" />
-    <path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5" />
-  </Icone>
-);
-
-/** Cadeado: PIN. */
-export const IconeCadeado = (p: PropsIcone) => (
-  <Icone {...p}>
-    <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
-    <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
-  </Icone>
-);

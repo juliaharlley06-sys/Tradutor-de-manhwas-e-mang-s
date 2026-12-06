@@ -20,10 +20,12 @@ rem --- Prepara a interface ---
 echo Conferindo as pecas da interface...
 pushd frontend
 call npm install --no-audit --no-fund --loglevel=error || (popd & goto erro)
+rem Versao montada da interface, que vai para o site na internet (se falhar, o app abre mesmo assim)
+call npm run build >nul 2>&1 || echo Aviso: nao deu para montar a versao do site; o app abre normalmente.
 popd
 
 echo Ligando o backend...
-start "Tradutor - Backend (nao feche)" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
+start "Tradutor - Backend (nao feche)" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --port 8000"
 
 echo Ligando a interface...
 start "Tradutor - Interface (nao feche)" /min cmd /k "cd /d "%~dp0frontend" && npm run dev -- --port 5173 --strictPort"

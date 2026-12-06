@@ -15,7 +15,6 @@ import {
 } from "../api/cliente";
 import { chaves } from "../api/consultas";
 import type { ArquivoParaEnviar, Idioma } from "../api/tipos";
-import { podeEscolherPasta } from "../utils/aparelho";
 import { EXTENSOES_ACEITAS, EXTENSOES_CAPITULO, EXTENSOES_IMAGEM, extensao, oculto } from "../utils/arquivos";
 import { formatarNumero, formatarTamanho, plural } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
@@ -96,9 +95,7 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
       setPasta(null);
       setItens([]);
       setErro(
-        podeEscolherPasta
-          ? "Não achei capítulos nesta pasta. Ela precisa ter uma subpasta com as imagens de cada capítulo (ou arquivos CBZ, ZIP ou PDF)."
-          : "Não achei capítulos nesses arquivos. Escolha arquivos CBZ, ZIP ou PDF, um para cada capítulo.",
+        "Não achei capítulos nesta pasta. Ela precisa ter uma subpasta com as imagens de cada capítulo (ou arquivos CBZ, ZIP ou PDF).",
       );
       return;
     }
@@ -255,8 +252,7 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
       ref={inputPasta}
       type="file"
       multiple
-      // No computador: uma pasta inteira. No iPad (não escolhe pastas): vários CBZ/ZIP/PDF, um por capítulo.
-      {...(podeEscolherPasta ? { webkitdirectory: "" } : {})}
+      webkitdirectory=""
       className="sr-only"
       tabIndex={-1}
       aria-hidden="true"
@@ -379,7 +375,7 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
                 </p>
               </div>
               <Botao variante="secundario" tamanho="sm" onClick={() => inputPasta.current?.click()}>
-                {podeEscolherPasta ? "Trocar pasta" : "Trocar arquivos"}
+                Trocar pasta
               </Botao>
             </div>
 
@@ -449,27 +445,6 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
 
 /** Caixa tracejada com o botão "Escolher pasta" e um desenho de como a pasta deve estar organizada. */
 function EscolherPasta({ aoEscolher }: { aoEscolher: () => void }) {
-  // iPad/iPhone: o Safari não escolhe pastas, então cada capítulo vem num arquivo CBZ/ZIP/PDF.
-  if (!podeEscolherPasta) {
-    return (
-      <div className="flex flex-col items-center rounded-cartao border-2 border-dashed border-peonia bg-white px-5 py-6 text-center">
-        <span className="flex size-12 items-center justify-center rounded-full bg-rosa-bebe text-rosa-escuro">
-          <IconeArquivo tamanho={24} />
-        </span>
-        <p className="mt-3 font-medium text-espresso">Vários capítulos de uma vez</p>
-        <p className="mt-1 max-w-sm text-[0.8rem] leading-relaxed text-cacau">
-          Escolha vários arquivos CBZ, ZIP ou PDF, um para cada capítulo, com o número no nome (ex.: “Cap 12.cbz”).
-        </p>
-        <Botao variante="secundario" className="mt-4" onClick={aoEscolher}>
-          <IconeArquivo tamanho={17} />
-          Escolher arquivos
-        </Botao>
-        <p className="mt-3 text-[0.75rem] text-cacau">
-          <span aria-hidden="true">⋆ </span>Importar uma pasta com subpastas só pelo computador.
-        </p>
-      </div>
-    );
-  }
   return (
     <div className="flex flex-col items-center rounded-cartao border-2 border-dashed border-peonia bg-white px-5 py-6 text-center">
       <span className="flex size-12 items-center justify-center rounded-full bg-rosa-bebe text-rosa-escuro">
@@ -669,9 +644,5 @@ function montarPasta(arquivos: File[]): PastaEscolhida {
     grupos.set(chave, grupo);
   }
 
-  return {
-    nome: nome || (podeEscolherPasta ? "Pasta escolhida" : "Arquivos escolhidos"),
-    grupos: [...grupos.values()],
-    ignorados,
-  };
+  return { nome: nome || "Pasta escolhida", grupos: [...grupos.values()], ignorados };
 }

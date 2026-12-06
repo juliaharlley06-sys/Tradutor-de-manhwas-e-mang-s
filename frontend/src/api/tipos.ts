@@ -300,21 +300,3 @@ export interface AdicionadosNaFila {
 
 /** "cbz" = zip de imagens para apps de leitura de mangá (mais rápido); "pdf" = abre em qualquer lugar. */
 export type FormatoExportacao = "cbz" | "pdf";
-
-// ---------- Acesso por outros aparelhos (iPad) com PIN ----------
-
-/** Um endereço para abrir o app no iPad: no Wi-Fi de casa ou pelo Tailscale (de qualquer lugar). */
-export interface EnderecoAcesso {
-  tipo: "casa" | "tailscale";
-  url: string;
-}
-
-/** GET /api/acesso: se este aparelho já pode usar o app. */
-export interface Acesso {
-  /** true = é o próprio computador onde o app roda (nunca pede PIN). */
-  do_computador: boolean;
-  pin_definido: boolean;
-  liberado: boolean;
-  /** Só vem no computador. */
-  enderecos?: EnderecoAcesso[];
-}

@@ -10,7 +10,6 @@ import {
 } from "../api/cliente";
 import { iniciarProcessamento } from "../api/processamentos";
 import type { ArquivoParaEnviar, Idioma, Tarefa } from "../api/tipos";
-import { podeEscolherPasta } from "../utils/aparelho";
 import { EXTENSOES_ACEITAS, EXTENSOES_IMAGEM, extensao, oculto } from "../utils/arquivos";
 import { formatarNumero, formatarTamanho } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
@@ -22,9 +21,7 @@ import { Mascote } from "./Mascote";
 import { ImportarVarios } from "./ImportarVarios";
 import { OpcaoProcessar } from "./OpcaoProcessar";
 
-// No iPad/iPhone fica sem filtro: o Safari deixa cinza (sem poder tocar) os .cbz quando há filtro por extensão.
-// O que não der para abrir é recusado depois, com uma mensagem.
-const ACCEPT = podeEscolherPasta ? ".cbz,.zip,.pdf,.png,.jpg,.jpeg,.webp" : undefined;
+const ACCEPT = ".cbz,.zip,.pdf,.png,.jpg,.jpeg,.webp";
 
 type Modo = "arquivo" | "link" | "lote";
 type Fase = "escolhendo" | "enviando" | "organizando" | "baixando" | "concluido";
@@ -238,11 +235,7 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
         aberto
         aoFechar={fechar}
         titulo="Importar vários capítulos"
-        descricao={
-          podeEscolherPasta
-            ? "Escolha uma pasta com uma subpasta para cada capítulo."
-            : "Escolha vários arquivos CBZ, ZIP ou PDF, um para cada capítulo."
-        }
+        descricao="Escolha uma pasta com uma subpasta para cada capítulo."
         bloquearFechamento={loteOcupado}
         largura="largo"
       >
@@ -263,11 +256,7 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
       aberto
       aoFechar={fechar}
       titulo="Importar capítulo"
-      descricao={
-        podeEscolherPasta
-          ? "Traga as páginas de um arquivo, de uma pasta ou de um link."
-          : "Traga as páginas de um arquivo ou de um link."
-      }
+      descricao="Traga as páginas de um arquivo, de uma pasta ou de um link."
       bloquearFechamento={fase === "organizando"}
       largura="largo"
     >
@@ -309,8 +298,8 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
                   />
                   <p className="rounded-2xl bg-baunilha px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
                     <span aria-hidden="true">⋆ </span>
-                    Alguns sites não deixam baixar as imagens. Se isso acontecer, salve as imagens e use{" "}
-                    <strong className="font-medium text-espresso">{MODOS[0].rotulo}</strong>.
+                    Alguns sites não deixam baixar as imagens. Se isso acontecer, salve as imagens no computador e use{" "}
+                    <strong className="font-medium text-espresso">Arquivo ou pasta</strong>.
                   </p>
                 </div>
               )}
@@ -427,8 +416,7 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
 // ---------- Seletor "Arquivo ou pasta" / "Colar link" / "Vários capítulos" ----------
 
 const MODOS: { valor: Modo; rotulo: string }[] = [
-  // Pasta só no computador (o Safari do iPad não deixa escolher pastas).
-  { valor: "arquivo", rotulo: podeEscolherPasta ? "Arquivo ou pasta" : "Arquivo" },
+  { valor: "arquivo", rotulo: "Arquivo ou pasta" },
   { valor: "link", rotulo: "Colar link" },
   { valor: "lote", rotulo: "Vários capítulos" },
 ];
@@ -564,13 +552,7 @@ function EscolherArquivos({
               <IconeEnviar tamanho={24} />
             </span>
             <p className="mt-3 font-medium text-espresso">
-              {lendo
-                ? "Lendo os arquivos…"
-                : arrastando
-                  ? "Pode soltar aqui ♡"
-                  : podeEscolherPasta
-                    ? "Arraste para cá um arquivo ou uma pasta"
-                    : "Escolha o arquivo do capítulo ou as imagens"}
+              {lendo ? "Lendo os arquivos…" : arrastando ? "Pode soltar aqui ♡" : "Arraste para cá um arquivo ou uma pasta"}
             </p>
             <p className="mt-1 text-[0.8rem] text-cacau">CBZ, ZIP, PDF ou imagens (PNG, JPG, WEBP)</p>
           </>
@@ -581,18 +563,11 @@ function EscolherArquivos({
             <IconeArquivo tamanho={17} />
             {selecao ? "Trocar arquivo" : "Escolher arquivo"}
           </Botao>
-          {podeEscolherPasta && (
-            <Botao variante="secundario" tamanho="sm" onClick={() => inputPasta.current?.click()} disabled={lendo}>
-              <IconePasta tamanho={17} />
-              {selecao ? "Trocar pasta" : "Escolher pasta"}
-            </Botao>
-          )}
+          <Botao variante="secundario" tamanho="sm" onClick={() => inputPasta.current?.click()} disabled={lendo}>
+            <IconePasta tamanho={17} />
+            {selecao ? "Trocar pasta" : "Escolher pasta"}
+          </Botao>
         </div>
-        {!podeEscolherPasta && !selecao && (
-          <p className="mt-3 text-[0.75rem] text-cacau">
-            <span aria-hidden="true">⋆ </span>Importar uma pasta inteira só pelo computador.
-          </p>
-        )}
       </div>
 
       <input

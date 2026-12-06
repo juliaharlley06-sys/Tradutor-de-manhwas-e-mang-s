@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, Pagina
-from app.services import tarefas, tempo
+from app.services import nuvem, tarefas, tempo
 from app.services.insercao import colocar_traducao
 from app.services.leitura import ler_capitulo
 from app.services.limpeza import limpar_capitulo
@@ -67,3 +67,4 @@ def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, motor: str
         feito=len(PASSOS),
         total=len(PASSOS),
     )
+    nuvem.avisar()  # capítulo pronto: vai logo para o site na internet (se ligado)
