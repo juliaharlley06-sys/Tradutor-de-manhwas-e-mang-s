@@ -23,6 +23,7 @@ import type {
   PedidoProcessar,
   PedidoTraduzir,
   ResultadoTesteIA,
+  SituacaoNuvem,
   Tarefa,
   TarefaCriada,
   Termo,
@@ -36,13 +37,104 @@ export class ErroApi extends Error {
   readonly status: number;
   /** true quando o app (backend) parece estar desligado. */
   readonly desconectado: boolean;
+  /** No site da internet: "nuvem" (pedido que só o computador faz) ou "login" (o login venceu). */
+  readonly codigo: string | null;
 
-  constructor(mensagem: string, status: number, desconectado = false) {
+  constructor(mensagem: string, status: number, desconectado = false, codigo: string | null = null) {
     super(mensagem);
     this.name = "ErroApi";
     this.status = status;
     this.desconectado = desconectado;
+    this.codigo = codigo;
   }
+}
+
+// ---------- Site na internet (modo "só leitura") ----------
+// O mesmo app abre no computador e no site da internet. No site, o login (com o código no e-mail)
+// vence de tempos em tempos: aí os pedidos voltam 401 ou falham como erro de rede (o Cloudflare
+// manda para a tela de login). Recarregar a página, uma vez, leva até o login.
+
+let modoNuvem = false;
+
+/** Chamado por useModo() quando descobre onde o app está aberto. */
+export function definirModoNuvem(nuvem: boolean) {
+  modoNuvem = nuvem;
+}
+
+/** true quando a página foi aberta pelo endereço do site, não pelo computador. */
+export function abertoPelaInternet(): boolean {
+  const host = window.location.hostname;
+  return !(host === "localhost" || host === "[::1]" || host.startsWith("127."));
+}
+
+const CHAVE_RECARREGOU = "tradutor.recarregouParaEntrar";
+/** Se já recarregou há menos que isso e o login continua vencido, para de tentar (evita um laço). */
+const ESPERA_ENTRE_RECARGAS = 2 * 60_000;
+
+let precisaEntrar = false;
+const ouvintesEntrar = new Set<() => void>();
+
+/** Para o App mostrar a tela "Entre de novo" (useSyncExternalStore). */
+export const assinarPrecisaEntrar = (ouvinte: () => void) => {
+  ouvintesEntrar.add(ouvinte);
+  return () => {
+    ouvintesEntrar.delete(ouvinte);
+  };
+};
+export const lerPrecisaEntrar = () => precisaEntrar;
+
+/** O login venceu: recarrega a página uma vez (leva ao login); se já tentou há pouco, pede para entrar de novo. */
+function loginVenceu() {
+  let ultima = 0;
+  try {
+    ultima = Number(sessionStorage.getItem(CHAVE_RECARREGOU) ?? 0);
+  } catch {
+    ultima = 0;
+  }
+  if (Date.now() - ultima > ESPERA_ENTRE_RECARGAS) {
+    try {
+      sessionStorage.setItem(CHAVE_RECARREGOU, String(Date.now()));
+    } catch {
+      // sem armazenamento: recarrega mesmo assim (o login quase sempre resolve)
+    }
+    window.location.reload();
+    return;
+  }
+  if (!precisaEntrar) {
+    precisaEntrar = true;
+    ouvintesEntrar.forEach((ouvinte) => ouvinte());
+  }
+}
+
+/** Botão "Recarregar" da tela "Entre de novo": esquece a tentativa anterior e recarrega. */
+export function recarregarParaEntrar() {
+  try {
+    sessionStorage.removeItem(CHAVE_RECARREGOU);
+  } catch {
+    // nada a esquecer
+  }
+  window.location.reload();
+}
+
+/** Um pedido deu certo no site: o login está valendo (a próxima vez que vencer, pode recarregar de novo). */
+function loginValendo() {
+  try {
+    sessionStorage.removeItem(CHAVE_RECARREGOU);
+  } catch {
+    // nada a esquecer
+  }
+}
+
+const MENSAGEM_SO_NO_COMPUTADOR =
+  "No site da internet dá só para ler. Para mudar alguma coisa, use o app no computador.";
+const MENSAGEM_SEM_INTERNET = "Não consegui abrir agora. Confira a internet e tente de novo.";
+
+function extrairCodigo(corpo: unknown): string | null {
+  if (corpo && typeof corpo === "object" && "codigo" in corpo) {
+    const codigo = (corpo as { codigo: unknown }).codigo;
+    return typeof codigo === "string" ? codigo : null;
+  }
+  return null;
 }
 
 function extrairDetalhe(corpo: unknown): string | null {
@@ -63,8 +155,10 @@ function erroDaResposta(status: number, texto: string): ErroApi {
   } catch {
     corpo = null;
   }
+  const codigo = extrairCodigo(corpo);
+  if (codigo === "nuvem") return new ErroApi(MENSAGEM_SO_NO_COMPUTADOR, status, false, codigo);
   const detalhe = extrairDetalhe(corpo);
-  if (detalhe) return new ErroApi(detalhe, status);
+  if (detalhe) return new ErroApi(detalhe, status, false, codigo);
   // Sem "detail" e com erro de servidor: quase sempre o backend está desligado
   // (o Vite responde no lugar dele).
   if (status >= 500) return new ErroApi(MENSAGEM_GENERICA, status, true);
@@ -80,15 +174,60 @@ async function requisitar<T>(caminho: string, opcoes: RequestInit = {}): Promise
       headers: { Accept: "application/json", ...opcoes.headers },
     });
   } catch {
+    // No site, erro de rede quase sempre é o login que venceu (o pedido foi mandado para a tela de login).
+    // (Sem internet nenhuma, recarregar não adianta: fica só a mensagem.)
+    if (modoNuvem && navigator.onLine !== false) loginVenceu();
     throw new ErroApi(MENSAGEM_GENERICA, 0, true);
   }
 
   if (!resposta.ok) {
-    throw erroDaResposta(resposta.status, await resposta.text().catch(() => ""));
+    const erro = erroDaResposta(resposta.status, await resposta.text().catch(() => ""));
+    if (modoNuvem && erro.status === 401 && erro.codigo === "login") loginVenceu();
+    throw erro;
   }
+  if (modoNuvem) loginValendo();
   if (resposta.status === 204) return undefined as T;
   return (await resposta.json()) as T;
 }
+
+/**
+ * Onde o app está aberto: no computador (`nuvem: false`, o app completo) ou no site da internet
+ * (`nuvem: true`, só para ler). Se não der para saber, é o computador; mas, aberto pelo endereço
+ * do site, um erro de rede ou de login quer dizer que o login venceu (recarrega para entrar).
+ */
+export async function buscarModo(): Promise<{ nuvem: boolean }> {
+  try {
+    const modo = await requisitar<{ nuvem?: unknown }>("/api/modo");
+    return { nuvem: modo?.nuvem === true };
+  } catch (erro) {
+    // 401 "login" só o site responde: é o site, e o login venceu.
+    if (erro instanceof ErroApi && erro.status === 401 && erro.codigo === "login") {
+      loginVenceu();
+      return { nuvem: true };
+    }
+    // Erro de rede pelo endereço do site: quase sempre o login que venceu (mandou para a tela de login).
+    if (erro instanceof ErroApi && erro.desconectado && abertoPelaInternet() && navigator.onLine !== false) {
+      loginVenceu();
+      return { nuvem: true };
+    }
+    return { nuvem: false };
+  }
+}
+
+// ---------- Site na internet (configurado no computador) ----------
+
+export const buscarSituacaoNuvem = () => requisitar<SituacaoNuvem>("/api/nuvem");
+
+/** Cria (ou refaz) o site na conta do Cloudflare. 400 = algo errado, com a explicação em `detail`. Leva ~10 s. */
+export const ligarNuvem = (conta: string, token: string) =>
+  enviarJson<SituacaoNuvem>("/api/nuvem", "PUT", { conta, token });
+
+/** Confere e envia agora o que falta (responde na hora; o envio segue sozinho). */
+export const enviarParaNuvem = () => requisitar<unknown>("/api/nuvem/enviar", { method: "POST" });
+
+/** Desliga: para de enviar e esquece o token. Com `apagarTudo`, também tira tudo do site (aos poucos). */
+export const desligarNuvem = (apagarTudo = false) =>
+  requisitar<void>(apagarTudo ? "/api/nuvem?apagar_tudo=true" : "/api/nuvem", { method: "DELETE" });
 
 function enviarJson<T>(caminho: string, metodo: string, dados: unknown): Promise<T> {
   return requisitar<T>(caminho, {
@@ -381,6 +520,13 @@ export function capituloOcupado(erro: unknown): boolean {
 }
 
 export function mensagemDeErro(erro: unknown): string {
-  if (erro instanceof ErroApi) return erro.desconectado ? MENSAGEM_DESLIGADO : erro.message;
+  if (erro instanceof ErroApi) {
+    if (!erro.desconectado) return erro.message;
+    // No site, "desligado" não faz sentido: o computador nem precisa estar ligado.
+    return modoNuvem ? MENSAGEM_SEM_INTERNET : MENSAGEM_DESLIGADO;
+  }
   return MENSAGEM_GENERICA;
 }
+
+/** true no site da internet (para as telas escolherem as palavras certas). */
+export const estaNoSite = () => modoNuvem;

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCriarObra, useObras } from "../api/consultas";
+import { useModo } from "../api/modo";
 import { Botao } from "../components/Botao";
 import { CartaoObra, CartaoObraEsqueleto } from "../components/CartaoObra";
 import { DialogoTitulo } from "../components/DialogoTitulo";
@@ -16,6 +17,8 @@ export function Biblioteca() {
   const criar = useCriarObra();
   const navegar = useNavigate();
   const [criando, setCriando] = useState(false);
+  // No site da internet é só para ler: sem "Nova obra".
+  const { nuvem } = useModo();
   useTituloDaAba("Biblioteca");
 
   const abrirCriacao = () => {
@@ -34,10 +37,12 @@ export function Biblioteca() {
           <p className="mt-2 text-cacau" aria-live="polite">
             {obras.isSuccess && lista.length > 0
               ? `${plural(lista.length, "obra guardada", "obras guardadas")} com carinho`
-              : "Suas obras de mangá e manhwa ficam aqui."}
+              : nuvem
+                ? "Suas obras prontas, para ler em qualquer lugar."
+                : "Suas obras de mangá e manhwa ficam aqui."}
           </p>
         </div>
-        {!vazia && !obras.isError && (
+        {!nuvem && !vazia && !obras.isError && (
           <Botao variante="primario" onClick={abrirCriacao}>
             <IconeMais tamanho={18} />
             Nova obra
@@ -71,7 +76,15 @@ export function Biblioteca() {
 
           {obras.isError && <EstadoErro erro={obras.error} aoTentarDeNovo={() => obras.refetch()} />}
 
-          {vazia && (
+          {vazia && nuvem && (
+            <div className="pt-4">
+              <EstadoComMascote titulo="Nada por aqui ainda" etiqueta="em breve ♡" humor="dormindo">
+                <p>Os capítulos aparecem aqui assim que ficam prontos no computador.</p>
+              </EstadoComMascote>
+            </div>
+          )}
+
+          {vazia && !nuvem && (
             <div className="pt-4">
               <EstadoComMascote
                 titulo="Sua estante ainda está vazia"
@@ -101,7 +114,7 @@ export function Biblioteca() {
       </div>
 
       <DialogoTitulo
-        aberto={criando}
+        aberto={criando && !nuvem}
         aoFechar={() => setCriando(false)}
         titulo="Nova obra"
         descricao="Como se chama o mangá ou manhwa?"

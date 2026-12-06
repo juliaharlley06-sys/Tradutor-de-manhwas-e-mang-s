@@ -257,3 +257,44 @@ export const IconeImagem = (p: PropsIcone) => (
     <path d="m4.5 17.5 4.8-4.6a1.6 1.6 0 0 1 2.2 0l1.6 1.5 2.2-2.1a1.6 1.6 0 0 1 2.2 0l2.9 2.8" />
   </Icone>
 );
+
+/** Nuvem com um coraçãozinho: o site na internet (ler em qualquer lugar). */
+export const IconeNuvem = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M7 18.5h10.2a4.3 4.3 0 0 0 .6-8.56A5.8 5.8 0 0 0 6.6 9.1 4.7 4.7 0 0 0 7 18.5Z" />
+    <path d="M12 15.6s-2.2-1.3-2.2-2.7a1.15 1.15 0 0 1 2.2-.5 1.15 1.15 0 0 1 2.2.5c0 1.4-2.2 2.7-2.2 2.7Z" />
+  </Icone>
+);
+
+/** Duas folhinhas sobrepostas: copiar. */
+export const IconeCopiar = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="8.5" y="8.5" width="11" height="11" rx="2.5" />
+    <path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+  </Icone>
+);
+
+/** Quadrado com uma seta saindo: abrir em outra aba. */
+export const IconeAbrir = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M13.5 4.5h6v6M19.5 4.5 11 13" />
+    <path d="M18 14v3.5a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2H10" />
+  </Icone>
+);
+
+/** Cadeado: o site trancado (só ela entra). */
+export const IconeCadeado = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="5" y="10.5" width="14" height="10" rx="2.5" />
+    <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+    <path d="M12 14.5v2" />
+  </Icone>
+);
+
+/** Celular: abrir no iPad ou no celular. */
+export const IconeCelular = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="6.5" y="3" width="11" height="18" rx="2.5" />
+    <path d="M10.5 17.5h3" />
+  </Icone>
+);

@@ -17,6 +17,7 @@ import { EscolhaMotor } from "../components/EscolhaMotor";
 import { Carregando, EstadoErro } from "../components/Estados";
 import { IconeLixeira, IconeOlho, IconeOlhoFechado, IconeTraduzir, IconeVoltar, IconeVisto } from "../components/Icones";
 import { Layout, TituloSecao } from "../components/Layout";
+import { SecaoSiteNaInternet } from "../components/SiteNaInternet";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
 const LINK_CHAVES = "https://platform.claude.com/settings/keys";
@@ -81,6 +82,8 @@ export function Configuracoes() {
           )}
         </div>
       </section>
+
+      <SecaoSiteNaInternet />
     </Layout>
   );
 }

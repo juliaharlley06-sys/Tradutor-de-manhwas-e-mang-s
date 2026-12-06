@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useFila } from "../api/consultas";
+import { useModo } from "../api/modo";
 import type { Fila } from "../api/tipos";
 import { formatarNumero, horaPrevista, plural, textoFalta } from "../utils/formatar";
 import { Estrelinha, Mascote, type HumorMascote } from "./Mascote";
@@ -16,19 +17,35 @@ const DICAS: ReactNode[] = [
   <>Estou torcendo pela sua leitura de hoje ( ˶ᵔ ᵕ ᵔ˶ )</>,
 ];
 
+/** No site da internet (só para ler): dicas de leitura, nada de processar ou importar. */
+const DICAS_NUVEM: ReactNode[] = [
+  <>No iPad ou no celular, toque em <strong className="font-medium">Compartilhar</strong> e depois em <strong className="font-medium">Adicionar à Tela de Início</strong>: eu viro um app ♡</>,
+  <>Os capítulos novos aparecem aqui sozinhos, assim que ficam prontos no computador.</>,
+  <>No fim de cada capítulo tem um botão para ir direto ao próximo.</>,
+  <>Na página da obra, dá para ver os capítulos do último ao 1º, se preferir.</>,
+  <>Estou torcendo pela sua leitura de hoje ( ˶ᵔ ᵕ ᵔ˶ )</>,
+];
+
 interface Recado {
   humor: HumorMascote;
   texto: ReactNode;
   link?: { para: string; rotulo: string };
 }
 
-function saudacao(agora: Date): Recado {
+function saudacao(agora: Date, nuvem: boolean): Recado {
   const hora = agora.getHours();
   if (hora < 5) {
     return { humor: "dormindo", texto: <>Já é tarde… Uma última leitura e depois descanse, tá? ♡</> };
   }
   const oi = hora < 12 ? "Bom dia" : hora < 18 ? "Boa tarde" : "Boa noite";
-  return { humor: "feliz", texto: <>{oi}! Que bom ver você. Escolha uma obra para continuar a leitura ♡</> };
+  return {
+    humor: "feliz",
+    texto: nuvem ? (
+      <>{oi}! Que bom ver você por aqui. Escolha uma obra e boa leitura ♡</>
+    ) : (
+      <>{oi}! Que bom ver você. Escolha uma obra para continuar a leitura ♡</>
+    ),
+  };
 }
 
 /** O que o Mochi diz agora, pelo estado da fila. */
@@ -77,18 +94,21 @@ function recadoDaFila(fila: Fila | undefined): Recado | null {
 }
 
 export function MochiRecado() {
-  const fila = useFila();
+  const { nuvem } = useModo();
+  // No site da internet não há fila: o Mochi só cumprimenta e dá dicas de leitura.
+  const fila = useFila(!nuvem);
+  const dicas = nuvem ? DICAS_NUVEM : DICAS;
   // null = o recado do momento; um número = a dica escolhida ao clicar no Mochi.
   const [dica, setDica] = useState<number | null>(null);
   const [pulo, setPulo] = useState(0);
 
   const recado: Recado =
     dica !== null
-      ? { humor: "feliz", texto: <>Dica: {DICAS[dica]}</> }
-      : (recadoDaFila(fila.data) ?? saudacao(new Date()));
+      ? { humor: "feliz", texto: <>Dica: {dicas[dica]}</> }
+      : ((nuvem ? null : recadoDaFila(fila.data)) ?? saudacao(new Date(), nuvem));
 
   function outraDica() {
-    setDica((atual) => (atual === null ? 0 : (atual + 1) % DICAS.length));
+    setDica((atual) => (atual === null ? 0 : (atual + 1) % dicas.length));
     setPulo((n) => n + 1);
   }
 

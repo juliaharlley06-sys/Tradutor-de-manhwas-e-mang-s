@@ -12,12 +12,16 @@ import {
   buscarFila,
   buscarModeloLimpeza,
   buscarObra,
+  buscarSituacaoNuvem,
   buscarTarefa,
   corrigirTermo,
   criarObra,
   criarTermo,
   definirIdiomaObra,
+  desligarNuvem,
+  enviarParaNuvem,
   escolherMotor,
+  ligarNuvem,
   listarGlossario,
   listarGlossarios,
   listarObras,
@@ -29,6 +33,7 @@ import {
   trocarCapaObra,
   voltarCapaAutomatica,
 } from "./cliente";
+import { useModo } from "./modo";
 import type {
   ConfiguracaoIA,
   CorrecaoTermo,
@@ -37,6 +42,7 @@ import type {
   Idioma,
   ObraDetalhe,
   ObraResumo,
+  SituacaoNuvem,
   Termo,
   TermoNovo,
 } from "./tipos";
@@ -53,6 +59,8 @@ export const chaves = {
   /** A fila de processamento (capítulos um depois do outro). */
   fila: ["fila"] as const,
   tarefa: (id: string) => ["tarefa", id] as const,
+  /** O site na internet (para ler no iPad e no celular). */
+  nuvem: ["nuvem"] as const,
 };
 
 /** O modelo de limpeza já foi baixado? */
@@ -79,8 +87,10 @@ const ESPERA_MAXIMA_CAPAS = 3 * 60_000;
  */
 function useEsperarCapas<T>(provisorias: (dados: T) => string) {
   const marca = useRef<{ chave: string; desde: number } | null>(null);
+  // No site da internet as capas já chegam prontas (e com outro endereço): nada a esperar.
+  const { nuvem } = useModo();
   return (dados: T | undefined): number | false => {
-    if (!dados) return false;
+    if (!dados || nuvem) return false;
     const chave = provisorias(dados);
     if (!chave) return false;
     const agora = Date.now();
@@ -256,8 +266,8 @@ export function useTestarConexaoIA() {
 
 // ---------- Glossário da obra ----------
 
-export function useGlossario(obraId: number) {
-  return useQuery({ queryKey: chaves.glossario(obraId), queryFn: () => listarGlossario(obraId) });
+export function useGlossario(obraId: number, ativo = true) {
+  return useQuery({ queryKey: chaves.glossario(obraId), queryFn: () => listarGlossario(obraId), enabled: ativo });
 }
 
 /** Os glossários de todas as obras: a "biblioteca de termos". */
@@ -313,10 +323,12 @@ export function useApagarTermo(obraId: number) {
  * A fila de processamento. Com capítulos na fila, consulta a cada 3 s (para o andamento e o número
  * no cabeçalho); vazia, só a cada 15 s (caso algo entre por outra aba).
  */
-export function useFila() {
+export function useFila(ativo = true) {
   return useQuery({
     queryKey: chaves.fila,
     queryFn: buscarFila,
+    // No site da internet não há fila (é só para ler).
+    enabled: ativo,
     staleTime: 2_000,
     refetchInterval: (consulta) => ((consulta.state.data?.itens.length ?? 0) > 0 ? 3_000 : 15_000),
   });
@@ -396,4 +408,52 @@ export function useSincronizarFila() {
     cliente.invalidateQueries({ queryKey: chaves.configuracaoIA });
     cliente.invalidateQueries({ queryKey: chaves.modeloLimpeza });
   }, [cliente, fila.data, marcaRecente, recente]);
+}
+
+// ---------- Site na internet (configurado no computador) ----------
+
+/**
+ * Situação do site. Enquanto envia (ou espera a vez), consulta a cada 5 s; sem a proteção ligada,
+ * a cada 10 s (para notar logo quando ela trancar o site); no resto, a cada 30 s.
+ */
+export function useSituacaoNuvem() {
+  return useQuery({
+    queryKey: chaves.nuvem,
+    queryFn: buscarSituacaoNuvem,
+    staleTime: 2_000,
+    refetchInterval: (consulta) => {
+      const situacao = consulta.state.data;
+      if (!situacao) return 30_000;
+      if (situacao.estado === "enviando" || situacao.estado === "esperando") return 5_000;
+      if (situacao.ligada && !situacao.protecao_ligada) return 10_000;
+      return 30_000;
+    },
+  });
+}
+
+/** Cria (ou refaz, com outro token) o site. Pode levar uns 10 s. */
+export function useLigarNuvem() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: ({ conta, token }: { conta: string; token: string }) => ligarNuvem(conta, token),
+    onSuccess: (situacao) => cliente.setQueryData<SituacaoNuvem>(chaves.nuvem, situacao),
+  });
+}
+
+/** Confere e envia agora (depois de um erro). */
+export function useEnviarParaNuvem() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: enviarParaNuvem,
+    onSettled: () => cliente.invalidateQueries({ queryKey: chaves.nuvem }),
+  });
+}
+
+/** Desliga o envio (o site fica com o que já tem) ou, com `true`, também esvazia o site. */
+export function useDesligarNuvem() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: (apagarTudo: boolean) => desligarNuvem(apagarTudo),
+    onSuccess: () => cliente.invalidateQueries({ queryKey: chaves.nuvem }),
+  });
 }

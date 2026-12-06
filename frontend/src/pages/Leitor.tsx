@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErroApi } from "../api/cliente";
 import { useCapitulo } from "../api/consultas";
+import { useModo } from "../api/modo";
 import type { CapituloDetalhe, Pagina } from "../api/tipos";
 import { classesBotao } from "../components/Botao";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
@@ -76,6 +77,8 @@ function BarraSuperior({
   aoTrocarVersao: (versao: Versao) => void;
 }) {
   const pagina = usePaginaAtual(capitulo);
+  // No site da internet só sobem as páginas prontas (com a tradução): não há outra versão para escolher.
+  const { nuvem } = useModo();
   const total = capitulo?.paginas.length ?? 0;
   const limpas = capitulo?.paginas.filter((p) => p.imagem_limpa_url).length ?? 0;
   const traduzidas = capitulo?.paginas.filter((p) => p.imagem_traduzida_url).length ?? 0;
@@ -105,7 +108,7 @@ function BarraSuperior({
         </div>
 
         {/* Troca Original / Limpa / Traduzida, só quando o capítulo tem páginas limpas */}
-        {limpas > 0 && (
+        {!nuvem && limpas > 0 && (
           <TrocaVersao
             valor={versao}
             aoTrocar={aoTrocarVersao}
@@ -234,6 +237,7 @@ function imagemDaVersao(pagina: Pagina, versao: Versao): string {
 
 function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
   const [exportando, setExportando] = useState(false);
+  const { nuvem } = useModo();
   return (
     <section className="mx-auto max-w-[50rem] px-5 pt-12 pb-20 text-center" aria-label="Fim do capítulo">
       <p className="font-titulo text-2xl font-semibold italic">
@@ -260,7 +264,9 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
           </Link>
         )}
       </div>
-      {/* Baixar, discreto, só aqui no fim (nada por cima das páginas) */}
+      {/* Baixar, discreto, só aqui no fim (nada por cima das páginas). No site da internet não tem. */}
+      {!nuvem && (
+        <>
       <button
         type="button"
         onClick={() => setExportando(true)}
@@ -276,6 +282,8 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
         obraId={capitulo.obra_id}
         umCapitulo={capitulo}
       />
+        </>
+      )}
     </section>
   );
 }

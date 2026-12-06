@@ -13,6 +13,7 @@ import {
   useRenomearObra,
   useTarefa,
 } from "../api/consultas";
+import { useModo } from "../api/modo";
 import { erroDaInsercao, insercaoEmAndamento, insercaoTerminou, useInsercoes, type Insercao } from "../api/insercoes";
 import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
 import { erroDaLimpeza, limpezaEmAndamento, limpezaTerminou, useLimpezas, type Limpeza } from "../api/limpezas";
@@ -57,6 +58,7 @@ import {
   IconeMaisAcoes,
   IconeOrdem,
   IconeProcessar,
+  IconeProximo,
   IconeRecomecar,
   IconeRelogio,
   IconeTraduzir,
@@ -81,7 +83,13 @@ import { duracaoAmigavel, formatarNumero, plural, textoFalta } from "../utils/fo
 import { useOrdemCapitulos } from "../utils/useOrdemCapitulos";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
+/** No computador, o painel completo da obra; no site da internet, só a lista para ler. */
 export function Obra() {
+  const { nuvem } = useModo();
+  return nuvem ? <ObraParaLer /> : <ObraCompleta />;
+}
+
+function ObraCompleta() {
   const id = Number(useParams().id);
   const obra = useObra(id);
   // Só para mostrar quantos termos o glossário tem, ao lado do botão.
@@ -1022,5 +1030,152 @@ function LinhaAndamento({ rodando, segundos }: { rodando: NonNullable<Rodando>; 
         <BarraProgresso fracao={fracao} rotulo={texto} />
       </span>
     </div>
+  );
+}
+
+// ---------- Site na internet: a obra só para ler ----------
+
+/**
+ * A obra no site da internet: capa, título e a lista de capítulos prontos (com a ordem
+ * crescente/decrescente). Nada de importar, processar, exportar, editar ou apagar.
+ */
+function ObraParaLer() {
+  const id = Number(useParams().id);
+  const obra = useObra(id);
+  const [ordem, trocarOrdem] = useOrdemCapitulos();
+  useTituloDaAba(obra.data?.titulo);
+
+  if (obra.isPending) {
+    return (
+      <Layout>
+        <Carregando texto="Abrindo a obra…" />
+      </Layout>
+    );
+  }
+
+  if (obra.isError) {
+    const naoExiste = obra.error instanceof ErroApi && [404, 422].includes(obra.error.status);
+    return (
+      <Layout>
+        <div className="pt-6">
+          {naoExiste ? (
+            <EstadoComMascote
+              humor="preocupado"
+              titulo="Não encontrei esta obra"
+              acao={
+                <Link to="/" className={classesBotao("primario")}>
+                  Voltar para a biblioteca
+                </Link>
+              }
+            >
+              <p>Ela pode ter saído do site. Confira no app do computador.</p>
+            </EstadoComMascote>
+          ) : (
+            <EstadoErro erro={obra.error} aoTentarDeNovo={() => obra.refetch()} />
+          )}
+        </div>
+      </Layout>
+    );
+  }
+
+  const dados = obra.data;
+  const capitulos = dados.capitulos;
+  const capitulosNaOrdem = ordem === "decrescente" ? [...capitulos].reverse() : capitulos;
+
+  return (
+    <Layout>
+      <Link
+        to="/"
+        className="-ml-1 inline-flex min-h-10 items-center gap-1.5 rounded-full py-1 pr-3 pl-1 text-sm text-cacau transition-colors hover:text-rosa-escuro"
+      >
+        <IconeVoltar tamanho={16} />
+        Biblioteca
+      </Link>
+
+      <div className="mt-3 flex min-w-0 items-end gap-4 sm:gap-6">
+        <div className="aspect-[3/4] w-28 shrink-0 overflow-hidden rounded-cartao border border-borda bg-rosa-bebe shadow-suave sm:w-36">
+          <Capa
+            url={dados.capa_url}
+            alt=""
+            className="size-full"
+            tamanhoIcone={28}
+            enquadramento={dados.capa_personalizada ? "centro" : "topo"}
+          />
+        </div>
+        <div className="min-w-0 pb-1">
+          <h1 className="font-titulo text-[1.9rem] leading-[1.1] font-semibold break-words text-espresso italic sm:text-[2.8rem]">
+            {dados.titulo}
+          </h1>
+          <p className="mt-1.5 text-cacau">{plural(capitulos.length, "capítulo pronto", "capítulos prontos")}</p>
+        </div>
+      </div>
+
+      <section className="mt-10" aria-labelledby="titulo-capitulos">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div id="titulo-capitulos">
+            <TituloSecao>Capítulos</TituloSecao>
+          </div>
+          {capitulos.length > 1 && (
+            <Botao
+              variante="fantasma"
+              tamanho="sm"
+              onClick={trocarOrdem}
+              className="-ml-1 h-10 gap-1.5"
+              title={ordem === "crescente" ? "Toque para mostrar do último ao 1º" : "Toque para mostrar do 1º ao último"}
+            >
+              <IconeOrdem tamanho={16} />
+              <span>
+                <span className="font-normal">Ordem:</span>{" "}
+                {ordem === "crescente" ? "do 1º ao último" : "do último ao 1º"}
+              </span>
+            </Botao>
+          )}
+        </div>
+
+        {capitulos.length === 0 ? (
+          <div className="mt-6">
+            <EstadoComMascote humor="dormindo" titulo="Nenhum capítulo por aqui ainda" tamanhoMascote={108}>
+              <p>Os capítulos aparecem aqui assim que ficam prontos no computador.</p>
+            </EstadoComMascote>
+          </div>
+        ) : (
+          <ol className="mt-5 grid gap-3 lg:grid-cols-2">
+            {capitulosNaOrdem.map((capitulo) => (
+              <LinhaCapituloParaLer key={capitulo.id} capitulo={capitulo} />
+            ))}
+          </ol>
+        )}
+      </section>
+    </Layout>
+  );
+}
+
+/** Uma linha da lista no site: a linha inteira é o toque para ler (grande e confortável no celular). */
+function LinhaCapituloParaLer({ capitulo }: { capitulo: CapituloResumo }) {
+  const numero = formatarNumero(capitulo.numero);
+  return (
+    <li>
+      <Link
+        to={`/capitulos/${capitulo.id}`}
+        aria-label={`Ler capítulo ${numero}${capitulo.titulo ? `: ${capitulo.titulo}` : ""}`}
+        className="group flex items-center gap-4 rounded-cartao border border-borda bg-white p-2.5 shadow-suave transition-colors hover:border-peonia active:bg-rosa-bebe/50"
+      >
+        <div className="aspect-[3/4] h-[4.5rem] shrink-0 overflow-hidden rounded-miniatura border border-borda bg-rosa-bebe">
+          <Capa url={capitulo.capa_url} alt="" className="size-full" tamanhoIcone={16} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="font-medium text-espresso">Capítulo {numero}</p>
+          {capitulo.titulo && <p className="truncate text-sm text-cacau">{capitulo.titulo}</p>}
+          <p className="text-sm text-cacau">{plural(capitulo.total_paginas, "página", "páginas")}</p>
+        </div>
+        <span
+          aria-hidden="true"
+          className="mr-1 inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-rosa-bebe px-4 text-sm font-medium text-espresso transition-colors group-hover:bg-peonia"
+        >
+          Ler
+          <IconeProximo tamanho={16} />
+        </span>
+      </Link>
+    </li>
   );
 }

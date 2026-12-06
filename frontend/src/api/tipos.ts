@@ -300,3 +300,29 @@ export interface AdicionadosNaFila {
 
 /** "cbz" = zip de imagens para apps de leitura de mangá (mais rápido); "pdf" = abre em qualquer lugar. */
 export type FormatoExportacao = "cbz" | "pdf";
+
+// ---------- Site na internet (para ler em qualquer lugar) ----------
+
+/** Desligado, esperando a próxima conferência, enviando capítulos, tudo enviado ou com erro. */
+export type EstadoNuvem = "desligado" | "esperando" | "enviando" | "em_dia" | "erro";
+
+/** Situação do site na internet (GET /api/nuvem). O token nunca vem inteiro: só os 4 últimos caracteres. */
+export interface SituacaoNuvem {
+  ligada: boolean;
+  /** Endereço do site (https://tradutor-manhwas.<nome>.workers.dev). */
+  url: string | null;
+  /** true quando o login com código no e-mail já protege o site. */
+  protecao_ligada: boolean;
+  token_final: string | null;
+  estado: EstadoNuvem;
+  /** O que está acontecendo, em português (ex.: o erro do último envio). */
+  mensagem: string;
+  feitos: number;
+  total: number;
+  capitulos_no_site: number;
+  bytes_no_site: number;
+  /** Data e hora (do computador) do último envio; null se nunca enviou. */
+  ultimo_envio: string | null;
+  /** false = a interface do site ainda não foi montada (o atalho monta ao abrir o app). */
+  interface_pronta: boolean;
+}

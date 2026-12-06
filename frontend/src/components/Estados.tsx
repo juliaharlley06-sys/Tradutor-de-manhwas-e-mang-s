@@ -1,6 +1,6 @@
 // Estados comuns das telas: vazio, erro e carregando.
 import type { ReactNode } from "react";
-import { ErroApi, mensagemDeErro } from "../api/cliente";
+import { ErroApi, estaNoSite, mensagemDeErro } from "../api/cliente";
 import { Botao } from "./Botao";
 import { Estrelinha, Mascote, type HumorMascote } from "./Mascote";
 
@@ -36,7 +36,8 @@ export function EstadoComMascote({ humor = "feliz", titulo, children, acao, tama
 
 /** Erro ao buscar dados, com botão para tentar de novo. */
 export function EstadoErro({ erro, aoTentarDeNovo }: { erro: unknown; aoTentarDeNovo?: () => void }) {
-  const desligado = erro instanceof ErroApi && erro.desconectado;
+  // No site da internet o computador nem precisa estar ligado: aí a falha é de conexão.
+  const desligado = erro instanceof ErroApi && erro.desconectado && !estaNoSite();
   return (
     <EstadoComMascote
       humor="preocupado"

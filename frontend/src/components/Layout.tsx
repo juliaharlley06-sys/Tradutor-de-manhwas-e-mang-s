@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
 import { useFila } from "../api/consultas";
-import { IconeEngrenagem, IconeFila, IconeGlossario } from "./Icones";
+import { useModo } from "../api/modo";
+import { IconeEngrenagem, IconeFila, IconeGlossario, IconeNuvem } from "./Icones";
 
 /** Visual dos links do menu do cabeçalho (só o ícone no celular; ícone e nome no computador). */
 const classesLinkMenu = ({ isActive }: { isActive: boolean }) =>
@@ -11,6 +12,7 @@ const classesLinkMenu = ({ isActive }: { isActive: boolean }) =>
 
 /** Moldura das telas da biblioteca: cabeçalho discreto + conteúdo. */
 export function Layout({ children, poa = false }: { children: ReactNode; poa?: boolean }) {
+  const { nuvem } = useModo();
   return (
     <div className={`flex min-h-dvh flex-col ${poa ? "fundo-poa" : "bg-creme"}`}>
       <a
@@ -35,6 +37,9 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
               ˚₊‧
             </span>
           </Link>
+          {nuvem ? (
+            <SeloOnline />
+          ) : (
           <nav aria-label="Menu" className="ml-auto flex shrink-0 items-center gap-0.5 pl-3 sm:gap-1">
             <LinkFila />
             <NavLink to="/glossarios" title="Glossários" className={classesLinkMenu}>
@@ -46,12 +51,31 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
               <span className="sr-only sm:not-sr-only">Configurações</span>
             </NavLink>
           </nav>
+          )}
         </div>
       </header>
       <main id="conteudo" className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8 sm:py-10">
         {children}
       </main>
     </div>
+  );
+}
+
+/**
+ * No site da internet, no lugar do menu: um adesivo discreto dizendo onde ela está
+ * (etiqueta pastel com contorno branco, ref.: image-6). Gaegu não tem acentos: o texto não usa nenhum.
+ */
+function SeloOnline() {
+  return (
+    <p
+      className="ml-auto inline-flex shrink-0 -rotate-2 items-center gap-1.5 rounded-xl border-2 border-white bg-rosa-bebe px-2.5 py-0.5 font-fofa text-base leading-tight font-bold text-espresso shadow-suave sm:text-lg"
+      title="Você está no site da internet: aqui é só para ler. Para importar e processar, use o app no computador."
+    >
+      <IconeNuvem tamanho={17} className="shrink-0 text-rosa-escuro" />
+      <span>
+        <span className="hidden sm:inline">sua biblioteca </span>online ♡
+      </span>
+    </p>
   );
 }
 
