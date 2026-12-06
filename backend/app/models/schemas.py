@@ -116,9 +116,6 @@ class PaginaOut(BaseModel):
     # Imagem final, com a tradução nos balões (None = ainda não feita).
     imagem_traduzida_url: str | None
     insercao: Literal["nao_feita", "feita", "desatualizada"]
-    # Página de propaganda repetida em vários capítulos (capa de outra obra, créditos do grupo):
-    # não é lida, traduzida nem limpa.
-    propaganda: bool = False
     blocos: list[BlocoOut]
 
 
@@ -130,7 +127,10 @@ class LerTexto(BaseModel):
 class CapituloDetalhe(CapituloResumo):
     obra_id: int
     obra_titulo: str
+    # Só as páginas da história. As de propaganda repetida (capas de outras obras, créditos do
+    # grupo) são tiradas do capítulo; aqui vai só quantas foram tiradas.
     paginas: list[PaginaOut]
+    paginas_propaganda: int = 0
     capitulo_anterior_id: int | None
     proximo_capitulo_id: int | None
 

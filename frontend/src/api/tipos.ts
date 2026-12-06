@@ -116,16 +116,16 @@ export interface Pagina {
   /** Imagem com a tradução nos balões (já com "?versao=traduzida&v=…"); null enquanto não foi feita. */
   imagem_traduzida_url: string | null;
   insercao: EstadoInsercao;
-  /** Página repetida igualzinha em 3+ capítulos da obra (capa de outra série, créditos do grupo):
-   * o app não lê, não traduz e não limpa; a imagem original fica. */
-  propaganda: boolean;
   blocos: Bloco[];
 }
 
 export interface CapituloDetalhe extends CapituloResumo {
   obra_id: number;
   obra_titulo: string;
+  /** Só as páginas da história: as de propaganda repetida (capas de outras séries, créditos do grupo) são tiradas. */
   paginas: Pagina[];
+  /** Quantas páginas de propaganda repetida foram tiradas do capítulo. */
+  paginas_propaganda: number;
   capitulo_anterior_id: number | null;
   proximo_capitulo_id: number | null;
 }

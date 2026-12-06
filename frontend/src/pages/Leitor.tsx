@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErroApi } from "../api/cliente";
 import { useCapitulo } from "../api/consultas";
@@ -6,7 +6,6 @@ import type { CapituloDetalhe, Pagina } from "../api/tipos";
 import { classesBotao } from "../components/Botao";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import { IconeAnterior, IconeBalao, IconeProximo, IconeVoltar } from "../components/Icones";
-import { SeloPropaganda } from "../components/SeloPropaganda";
 import { TrocaVersao, VERSOES, type Versao } from "../components/TrocaVersao";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 import { formatarNumero } from "../utils/formatar";
@@ -209,14 +208,8 @@ function Paginas({ capitulo, versao }: { capitulo: CapituloDetalhe; versao: Vers
     <>
       <div className="mx-auto w-full max-w-[50rem]">
         {capitulo.paginas.map((pagina, i) => (
-          <Fragment key={pagina.id}>
-          {/* A etiqueta fica no fundo liso, acima da página (nada por cima da arte). */}
-          {pagina.propaganda && (
-            <p className="flex justify-center px-4 pt-4 pb-2">
-              <SeloPropaganda />
-            </p>
-          )}
           <img
+            key={pagina.id}
             data-pagina={i + 1}
             src={imagemDaVersao(pagina, versao)}
             width={pagina.largura}
@@ -228,7 +221,6 @@ function Paginas({ capitulo, versao }: { capitulo: CapituloDetalhe; versao: Vers
             style={{ maxWidth: pagina.largura }}
             className="mx-auto block h-auto w-full"
           />
-          </Fragment>
         ))}
       </div>
 
@@ -260,6 +252,13 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
       <p className="mt-1 text-sm text-cacau">
         {capitulo.proximo_capitulo_id != null ? "Quer continuar lendo?" : "Este é o último capítulo por enquanto."}
       </p>
+      {capitulo.paginas_propaganda > 0 && (
+        <p className="mt-2 text-xs text-cacau">
+          {capitulo.paginas_propaganda === 1
+            ? "Tirei 1 página de propaganda repetida (capa de outra série ou créditos do grupo)."
+            : `Tirei ${capitulo.paginas_propaganda} páginas de propaganda repetidas (capas de outras séries e créditos do grupo).`}
+        </p>
+      )}
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">
         <Link to={`/obras/${capitulo.obra_id}`} className={classesBotao("secundario")}>
           Voltar para a obra

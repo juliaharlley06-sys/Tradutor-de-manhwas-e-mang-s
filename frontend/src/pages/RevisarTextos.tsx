@@ -77,7 +77,6 @@ import {
 } from "../components/ProcessarCapitulo";
 import { TrocaVersao, VERSOES, type Versao } from "../components/TrocaVersao";
 import { Mascote } from "../components/Mascote";
-import { SeloPropaganda } from "../components/SeloPropaganda";
 import { formatarNumero, plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
@@ -947,7 +946,6 @@ function RevisaoDaPagina({
             <h2 className="font-titulo text-[1.65rem] leading-tight font-semibold italic">
               <span className="marca-texto">Textos da página</span>
             </h2>
-            {pagina.propaganda && blocos.length > 0 && <SeloPropaganda />}
             {pagina.ocr_feito && (
               <p className="shrink-0 text-right text-sm text-cacau">
                 {plural(blocos.length, "texto", "textos")}
@@ -974,9 +972,7 @@ function RevisaoDaPagina({
             )
           )}
 
-          {pagina.propaganda && blocos.length === 0 ? (
-            <PaginaPropaganda />
-          ) : !pagina.ocr_feito ? (
+          {!pagina.ocr_feito ? (
             leitura ? (
               <LendoAgora leitura={leitura} />
             ) : (
@@ -1325,19 +1321,6 @@ function CamadaDesenho({ pagina, aoConcluir }: { pagina: Pagina; aoConcluir: (ar
 }
 
 // ---------- Painel: estados da página ----------
-
-/** Página repetida em vários capítulos (propaganda, créditos do grupo): o app pula. */
-function PaginaPropaganda() {
-  return (
-    <div className="mt-6 rounded-cartao border border-dashed border-peonia bg-white/70 px-5 py-6 text-center">
-      <SeloPropaganda />
-      <p className="mt-3 text-sm leading-relaxed text-cacau">
-        Esta página aparece igual em vários capítulos (propaganda ou créditos do grupo), então o app pula ela. A imagem
-        original fica do jeito que está.
-      </p>
-    </div>
-  );
-}
 
 function PaginaNaoLida({ podeLer, aoLerTexto }: { podeLer: boolean; aoLerTexto: () => void }) {
   return (

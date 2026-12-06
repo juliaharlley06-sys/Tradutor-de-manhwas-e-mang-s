@@ -121,8 +121,10 @@ def test_paginas_iguais_em_varios_capitulos_sao_propaganda(monkeypatch):
                 assert paginas[1].blocos == [] and paginas[1].ocr_feito_em is not None
                 assert paginas[1].limpeza_feita_em is not None and paginas[1].arquivo_limpo is None
 
-        pagina = client.get(f"/api/capitulos/{cap1}").json()["paginas"][1]
-        assert pagina["propaganda"] is True
+        # A página de propaganda é tirada do capítulo (como os créditos escritos nas páginas).
+        detalhe = client.get(f"/api/capitulos/{cap1}").json()
+        assert len(detalhe["paginas"]) == 1 and detalhe["paginas"][0]["ordem"] == 1
+        assert detalhe["paginas_propaganda"] == 1 and detalhe["total_paginas"] == 1
         _ler(cap2)
         assert leitor.lidas == 4  # o capítulo 2 lê só a página da história
 

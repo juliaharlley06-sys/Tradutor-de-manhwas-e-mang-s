@@ -86,7 +86,6 @@ def pagina_out(pagina: Pagina, sites: frozenset[str] | None = None) -> schemas.P
         limpeza=_estado_limpeza(pagina),
         imagem_traduzida_url=_url_imagem_traduzida(pagina),
         insercao=_estado_insercao(pagina),
-        propaganda=pagina.propaganda,
         blocos=[bloco_out(b, sites) for b in pagina.blocos],
     )
 
@@ -131,30 +130,39 @@ def bloco_out(bloco: Bloco, sites: frozenset[str] | None = None) -> schemas.Bloc
     )
 
 
+def paginas_da_historia(capitulo: Capitulo) -> list[Pagina]:
+    """As páginas do capítulo sem as de propaganda repetida (capas de outras obras, créditos do
+    grupo): essas são tiradas do capítulo, como os créditos escritos nas páginas. Os arquivos
+    originais continuam guardados, só não aparecem (nem na leitura, nem na revisão)."""
+    return [p for p in capitulo.paginas if not p.propaganda]
+
+
 def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
     sites = sites_do_capitulo(capitulo)
+    paginas = paginas_da_historia(capitulo)
     # Marcas d'água não contam como texto a traduzir (são apagadas e ficam sem tradução).
-    para_traduzir = [b for p in capitulo.paginas for b in p.blocos if precisa_traduzir(b.texto_original, sites)]
+    para_traduzir = [b for p in paginas for b in p.blocos if precisa_traduzir(b.texto_original, sites)]
     return schemas.CapituloResumo(
         id=capitulo.id,
         numero=capitulo.numero,
         titulo=capitulo.titulo,
-        total_paginas=len(capitulo.paginas),
-        paginas_lidas=sum(1 for p in capitulo.paginas if p.ocr_feito_em is not None),
+        total_paginas=len(paginas),
+        paginas_lidas=sum(1 for p in paginas if p.ocr_feito_em is not None),
         total_blocos=len(para_traduzir),
         blocos_traduzidos=sum(1 for b in para_traduzir if b.traducao),
-        paginas_limpas=sum(1 for p in capitulo.paginas if _estado_limpeza(p) == "feita"),
-        paginas_prontas=sum(1 for p in capitulo.paginas if _estado_insercao(p) == "feita"),
+        paginas_limpas=sum(1 for p in paginas if _estado_limpeza(p) == "feita"),
+        paginas_prontas=sum(1 for p in paginas if _estado_insercao(p) == "feita"),
         textos_para_conferir=sum(1 for b in para_traduzir if alertas_visiveis(b, sites)),
-        capa_url=_url_imagem(capitulo.paginas[0]) if capitulo.paginas else None,
+        capa_url=_url_imagem(paginas[0]) if paginas else None,
         criado_em=capitulo.criado_em,
     )
 
 
 def _capa_obra(obra: Obra) -> str | None:
     for capitulo in obra.capitulos:
-        if capitulo.paginas:
-            return _url_imagem(capitulo.paginas[0])
+        paginas = paginas_da_historia(capitulo)
+        if paginas:
+            return _url_imagem(paginas[0])
     return None
 
 
@@ -334,7 +342,8 @@ def detalhar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
         **_capitulo_resumo(capitulo).model_dump(),
         obra_id=capitulo.obra_id,
         obra_titulo=capitulo.obra.titulo,
-        paginas=[pagina_out(p, sites) for p in capitulo.paginas],
+        paginas=[pagina_out(p, sites) for p in paginas_da_historia(capitulo)],
+        paginas_propaganda=sum(1 for p in capitulo.paginas if p.propaganda),
         capitulo_anterior_id=irmaos[posicao - 1].id if posicao > 0 else None,
         proximo_capitulo_id=irmaos[posicao + 1].id if posicao + 1 < len(irmaos) else None,
     )
