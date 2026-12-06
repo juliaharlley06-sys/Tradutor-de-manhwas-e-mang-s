@@ -98,7 +98,8 @@ def _palavras_do_glossario(glossario: list[motor.TermoGlossario]) -> set[str]:
 
 
 def _salvar_traducoes(
-    capitulo_id: int, traducoes: dict[int, str], alertas: dict[int, list[dict]] | None = None
+    capitulo_id: int, traducoes: dict[int, str], alertas: dict[int, list[dict]] | None = None,
+    motor: str = "local",
 ) -> int:
     """Grava as traduções e os alertas (pulando as corrigidas à mão no meio do caminho).
 
@@ -116,6 +117,7 @@ def _salvar_traducoes(
                 marcar_insercao_desatualizada(bloco.pagina)
                 bloco.conferido = False
             bloco.traducao = traducoes[bloco.id]
+            bloco.motor_traducao = motor
             bloco.alertas_json = json.dumps(alertas.get(bloco.id, []), ensure_ascii=False)
             gravadas += 1
         db.commit()
@@ -213,7 +215,7 @@ def _traduzir_com_claude(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> 
             for i, traducao in resultado.traducoes.items()
             if i in originais
         }
-        traduzidos += _salvar_traducoes(capitulo_id, resultado.traducoes, alertas)
+        traduzidos += _salvar_traducoes(capitulo_id, resultado.traducoes, alertas, motor="claude")
         termos_novos += len(_salvar_termos(dados.obra_id, resultado.novos_termos))
 
         contexto_anterior = [

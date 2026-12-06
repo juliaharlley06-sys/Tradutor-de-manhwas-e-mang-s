@@ -496,3 +496,34 @@ def test_o_que_ainda_soa_de_portugal_e_traduzido_de_novo():
         assert blocos[0].traducao is None  # a regra não conserta: vai ser traduzido de novo
         assert blocos[1].traducao == "ESTÁ COMENDO?"  # a regra conserta
     configuracoes._gravar({})
+
+
+def test_revisao_ao_abrir_respeita_o_portugues_do_claude():
+    """O Claude já escreve em português do Brasil: a revisão não aplica a ele as trocas feitas para o
+    tradutor gratuito ("percebeu" = notou fica; no gratuito vira "entendeu")."""
+    with SessionLocal() as db:
+        from app.models.tabelas import Obra
+
+        obra = Obra(titulo="Quem traduziu", idioma_original="en")
+        db.add(obra)
+        db.flush()
+        capitulo = Capitulo(obra_id=obra.id, numero=1)
+        db.add(capitulo)
+        db.flush()
+        pagina = Pagina(capitulo_id=capitulo.id, ordem=1, arquivo="x.png", largura=10, altura=10,
+                        ocr_feito_em=datetime.now())
+        db.add(pagina)
+        db.flush()
+        comuns = dict(pagina_id=pagina.id, x=0, y=0, largura=5, altura=5, confianca=0.95, vertical=False,
+                      texto_original="NOBODY NOTICED.", traducao="NINGUÉM PERCEBEU NADA.")
+        db.add_all([Bloco(ordem=1, motor_traducao="claude", **comuns), Bloco(ordem=2, motor_traducao="local", **comuns)])
+        db.commit()
+        pagina_id = pagina.id
+
+    configuracoes._gravar({})
+    rever_traducoes_antigas()
+    with SessionLocal() as db:
+        claude, gratuito = db.get(Pagina, pagina_id).blocos
+        assert claude.traducao == "NINGUÉM PERCEBEU NADA."
+        assert gratuito.traducao == "NINGUÉM ENTENDEU NADA."
+    configuracoes._gravar({})

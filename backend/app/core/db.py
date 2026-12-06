@@ -56,6 +56,7 @@ def migrar() -> None:
             "apagar": "BOOLEAN",
             "alertas_json": "TEXT NOT NULL DEFAULT '[]'",
             "conferido": "BOOLEAN NOT NULL DEFAULT 0",
+            "motor_traducao": "VARCHAR(10)",
         },
     }
     with engine.begin() as conexao:
