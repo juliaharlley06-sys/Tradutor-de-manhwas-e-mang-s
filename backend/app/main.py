@@ -33,9 +33,7 @@ async def pedir_pin_a_outros_aparelhos(request: Request, chamar):
     """No computador, tudo liberado; de outro aparelho (iPad), só com o PIN (ver services/acesso.py)."""
     caminho = request.url.path
     if caminho.startswith("/api") and not caminho.startswith(LIVRES):
-        do_computador = acesso.e_do_computador(
-            request.client.host if request.client else None, request.headers.get("x-forwarded-for")
-        )
+        do_computador = acesso.e_do_computador(request.client.host if request.client else None, request.headers)
         if not do_computador and not acesso.cookie_valido(request.cookies.get(acesso.COOKIE)):
             return JSONResponse(
                 {"detail": "Digite o PIN para usar o app neste aparelho.", "codigo": "pin"}, status_code=401

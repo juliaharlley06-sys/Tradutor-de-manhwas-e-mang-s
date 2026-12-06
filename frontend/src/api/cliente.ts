@@ -1,5 +1,6 @@
 // Cliente da API do backend (rotas em /api, encaminhadas pelo Vite).
 import type {
+  Acesso,
   AdicionadosNaFila,
   ArquivoParaEnviar,
   CapituloDetalhe,
@@ -28,6 +29,7 @@ import type {
   Termo,
   TermoNovo,
 } from "./tipos";
+import { abertoEmOutroAparelho } from "../utils/aparelho";
 
 const MENSAGEM_GENERICA = "Algo deu errado. Tente de novo em instantes.";
 
@@ -36,13 +38,25 @@ export class ErroApi extends Error {
   readonly status: number;
   /** true quando o app (backend) parece estar desligado. */
   readonly desconectado: boolean;
+  /** Código extra do backend; "pin" = este aparelho precisa digitar o PIN de novo. */
+  readonly codigo: string | null;
 
-  constructor(mensagem: string, status: number, desconectado = false) {
+  constructor(mensagem: string, status: number, desconectado = false, codigo: string | null = null) {
     super(mensagem);
     this.name = "ErroApi";
     this.status = status;
     this.desconectado = desconectado;
+    this.codigo = codigo;
   }
+}
+
+// Quem quer saber quando o acesso caiu (o PIN foi trocado ou tirado no computador): o "portão" do PIN.
+const aoPerderAcesso = new Set<() => void>();
+
+/** Chama `funcao` sempre que a API disser que este aparelho precisa do PIN. Devolve como parar de ouvir. */
+export function ouvirPerdaDeAcesso(funcao: () => void): () => void {
+  aoPerderAcesso.add(funcao);
+  return () => aoPerderAcesso.delete(funcao);
 }
 
 function extrairDetalhe(corpo: unknown): string | null {
@@ -64,7 +78,14 @@ function erroDaResposta(status: number, texto: string): ErroApi {
     corpo = null;
   }
   const detalhe = extrairDetalhe(corpo);
-  if (detalhe) return new ErroApi(detalhe, status);
+  const codigo =
+    corpo && typeof corpo === "object" && "codigo" in corpo && typeof corpo.codigo === "string" ? corpo.codigo : null;
+  if (status === 401 && codigo === "pin") {
+    // Vale para qualquer chamada (consultas, envios, downloads acompanhados): volta para a tela do PIN.
+    for (const funcao of aoPerderAcesso) funcao();
+    return new ErroApi(detalhe ?? "Digite o PIN para continuar.", status, false, codigo);
+  }
+  if (detalhe) return new ErroApi(detalhe, status, false, codigo);
   // Sem "detail" e com erro de servidor: quase sempre o backend está desligado
   // (o Vite responde no lugar dele).
   if (status >= 500) return new ErroApi(MENSAGEM_GENERICA, status, true);
@@ -97,6 +118,23 @@ function enviarJson<T>(caminho: string, metodo: string, dados: unknown): Promise
     body: JSON.stringify(dados),
   });
 }
+
+// ---------- Acesso por outros aparelhos (iPad) com PIN ----------
+
+/** Se este aparelho já pode usar o app (no computador, sempre; no iPad, depois do PIN). */
+export const buscarAcesso = () => requisitar<Acesso>("/api/acesso");
+
+/**
+ * Digita o PIN neste aparelho. Certo: o navegador guarda a liberação por 1 ano.
+ * 401 = PIN errado; 429 = muitas tentativas (a mensagem diz quanto esperar); 403 = ainda não há PIN.
+ */
+export const entrarComPin = (pin: string) => enviarJson<{ liberado: boolean }>("/api/acesso/entrar", "POST", { pin });
+
+/** Define ou troca o PIN (4 a 8 números; só no computador). Os aparelhos liberados precisam digitar de novo. */
+export const definirPin = (pin: string) => enviarJson<void>("/api/acesso/pin", "PUT", { pin });
+
+/** Tira o PIN (só no computador): outros aparelhos deixam de entrar. */
+export const tirarPin = () => requisitar<void>("/api/acesso/pin", { method: "DELETE" });
 
 // ---------- Obras ----------
 
@@ -371,8 +409,9 @@ export const apagarTermo = (termoId: number) =>
 
 // ---------- Mensagens ----------
 
-export const MENSAGEM_DESLIGADO =
-  "Parece que o app foi desligado. Feche esta aba e abra o Tradutor de novo pelo atalho “Abrir Tradutor”.";
+export const MENSAGEM_DESLIGADO = abertoEmOutroAparelho
+  ? "Não consegui falar com o computador. Ele precisa estar ligado, com o Tradutor aberto. Depois, tente de novo."
+  : "Parece que o app foi desligado. Feche esta aba e abra o Tradutor de novo pelo atalho “Abrir Tradutor”.";
 
 /** Texto amigável para mostrar na tela a partir de qualquer erro. */
 /** true quando o capítulo já tem outra tarefa rodando (ler, traduzir, limpar, colocar ou processar): 409. */

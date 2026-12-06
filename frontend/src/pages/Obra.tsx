@@ -213,7 +213,8 @@ export function Obra() {
       </Link>
 
       {/* Cabeçalho da obra: capa, título e ações */}
-      <div className="mt-4 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+      {/* Lado a lado só em tela larga: no iPad em pé, os botões ficam embaixo e o título tem espaço. */}
+      <div className="mt-4 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="flex min-w-0 items-end gap-4 sm:gap-6">
           <CapaDaObra obra={dados} aoErro={setErroCapa} />
           <div className="min-w-0 pb-1">

@@ -73,3 +73,17 @@ def test_muitos_erros_fazem_esperar(client):
 def test_pin_so_com_numeros(client):
     assert client.put("/api/acesso/pin", json={"pin": "12"}).status_code == 422
     assert client.put("/api/acesso/pin", json={"pin": "abcd"}).status_code == 422
+
+
+def test_endereco_seguro_do_tailscale_pede_pin(client):
+    """Pelo `tailscale serve` o pedido chega de 127.0.0.1 no Vite: não pode passar pelo computador."""
+    pelo_servidor_seguro = [
+        {"X-Forwarded-For": "100.101.102.103, 127.0.0.1", "Host": "meu-pc.tailnet.ts.net"},
+        {"X-Forwarded-For": "127.0.0.1", "Host": "meu-pc.tailnet.ts.net"},
+        {"X-Forwarded-For": "127.0.0.1", "Host": "localhost:5173", "Tailscale-User-Login": "alguem@exemplo.com"},
+    ]
+    for cabecalhos in pelo_servidor_seguro:
+        assert client.get("/api/obras", headers=cabecalhos).status_code == 401, cabecalhos
+    # O computador abrindo por localhost continua livre.
+    assert client.get("/api/obras", headers={"X-Forwarded-For": "::1", "Host": "localhost:5173"}).status_code == 200
+    assert client.get("/api/obras", headers={"X-Forwarded-For": "127.0.0.1", "Host": "[::1]:5173"}).status_code == 200

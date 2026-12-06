@@ -96,11 +96,13 @@ def token_do_cookie() -> str | None:
 
 
 def endereco_de_quem_pediu(cliente: str | None, encaminhado: str | None) -> str:
-    """O aparelho que fez o pedido: o último endereço do X-Forwarded-For (posto pelo Vite) quando
-    o pedido veio pelo Vite no próprio computador; senão, quem conectou."""
+    """O aparelho que fez o pedido (para contar os erros de PIN): no X-Forwarded-For, o último
+    endereço que não é deste computador (o Vite e o `tailscale serve` acrescentam no fim)."""
     cliente = cliente or ""
     if encaminhado and _local(cliente):
-        return encaminhado.split(",")[-1].strip()
+        for parte in reversed(encaminhado.split(",")):
+            if not _local(parte.strip()):
+                return parte.strip()
     return cliente
 
 
@@ -112,8 +114,34 @@ def _local(endereco: str) -> bool:
     return ip.is_loopback
 
 
-def e_do_computador(cliente: str | None, encaminhado: str | None) -> bool:
-    return _local(endereco_de_quem_pediu(cliente, encaminhado))
+# Nome com que o navegador abriu a interface no próprio computador ("testserver" = testes).
+NOMES_DESTE_COMPUTADOR = {"localhost", "127.0.0.1", "[::1]", "testserver"}
+
+
+def _nome_do_host(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):  # [::1]:5173
+        return host.split("]")[0] + "]"
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def e_do_computador(cliente: str | None, cabecalhos) -> bool:
+    """O pedido veio do próprio computador (não pede PIN)?
+
+    Pelo endereço seguro do Tailscale (`tailscale serve` → Vite → backend) todos os pedidos chegam
+    de 127.0.0.1, então também conta o nome usado no navegador (localhost) e a ausência dos
+    cabeçalhos que o Tailscale põe (`Tailscale-User-Login`…).
+    """
+    if any(nome.lower().startswith("tailscale-") for nome in cabecalhos.keys()):
+        return False
+    if not _local(cliente or ""):
+        return False
+    encaminhado = cabecalhos.get("x-forwarded-for")
+    if not encaminhado:
+        return True  # direto no backend, que só escuta neste computador
+    if not all(_local(parte.strip()) for parte in encaminhado.split(",")):
+        return False
+    return _nome_do_host(cabecalhos.get("host") or "") in NOMES_DESTE_COMPUTADOR
 
 
 def enderecos_na_rede() -> list[dict[str, str]]:

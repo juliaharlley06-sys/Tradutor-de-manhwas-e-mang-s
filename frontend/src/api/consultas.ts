@@ -7,6 +7,7 @@ import {
   apagarObra,
   apagarTermo,
   atualizarCapitulo,
+  buscarAcesso,
   buscarCapitulo,
   buscarConfiguracaoIA,
   buscarFila,
@@ -17,6 +18,7 @@ import {
   criarObra,
   criarTermo,
   definirIdiomaObra,
+  definirPin,
   escolherMotor,
   listarGlossario,
   listarGlossarios,
@@ -26,6 +28,7 @@ import {
   salvarChaveIA,
   testarConexaoIA,
   tirarDaFila,
+  tirarPin,
   trocarCapaObra,
   voltarCapaAutomatica,
 } from "./cliente";
@@ -42,6 +45,8 @@ import type {
 } from "./tipos";
 
 export const chaves = {
+  /** Se este aparelho pode usar o app (PIN do iPad). */
+  acesso: ["acesso"] as const,
   obras: ["obras"] as const,
   obra: (id: number) => ["obra", id] as const,
   capitulo: (id: number) => ["capitulo", id] as const,
@@ -228,6 +233,26 @@ export function useDefinirIdioma(obraId: number) {
     },
   });
 }
+
+// ---------- Acesso pelo iPad (PIN) ----------
+
+/** Se este aparelho já pode usar o app; no computador, também os endereços para abrir no iPad. */
+export function useAcesso() {
+  return useQuery({ queryKey: chaves.acesso, queryFn: buscarAcesso, staleTime: 60_000 });
+}
+
+/** Definir/trocar ou tirar o PIN (só no computador): depois, pega a situação nova. */
+function useMudarPin<T>(mudar: (dados: T) => Promise<void>) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: mudar,
+    onSuccess: () => cliente.invalidateQueries({ queryKey: chaves.acesso }),
+  });
+}
+
+export const useDefinirPin = () => useMudarPin(definirPin);
+
+export const useTirarPin = () => useMudarPin((_: void) => tirarPin());
 
 // ---------- Configuração do acesso ao Claude ----------
 

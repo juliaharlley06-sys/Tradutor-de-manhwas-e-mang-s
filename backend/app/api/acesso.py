@@ -13,8 +13,7 @@ class PinIn(BaseModel):
 
 
 def _do_computador(request: Request) -> bool:
-    return acesso.e_do_computador(request.client.host if request.client else None,
-                                  request.headers.get("x-forwarded-for"))
+    return acesso.e_do_computador(request.client.host if request.client else None, request.headers)
 
 
 @router.get("")

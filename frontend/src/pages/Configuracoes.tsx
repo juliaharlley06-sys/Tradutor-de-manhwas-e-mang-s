@@ -9,6 +9,7 @@ import {
   useTestarConexaoIA,
 } from "../api/consultas";
 import type { ConfiguracaoIA } from "../api/tipos";
+import { AcessoPeloIpad } from "../components/AcessoPeloIpad";
 import { Botao, BotaoIcone } from "../components/Botao";
 import { classesEntrada } from "../components/Campo";
 import { AvisoErro } from "../components/Dialogo";
@@ -17,6 +18,7 @@ import { EscolhaMotor } from "../components/EscolhaMotor";
 import { Carregando, EstadoErro } from "../components/Estados";
 import { IconeLixeira, IconeOlho, IconeOlhoFechado, IconeTraduzir, IconeVoltar, IconeVisto } from "../components/Icones";
 import { Layout, TituloSecao } from "../components/Layout";
+import { abertoEmOutroAparelho } from "../utils/aparelho";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
 const LINK_CHAVES = "https://platform.claude.com/settings/keys";
@@ -37,7 +39,11 @@ export function Configuracoes() {
 
       <div className="mt-4">
         <TituloSecao como="h1">Configurações</TituloSecao>
-        <p className="mt-2 text-cacau">Ajustes do app, guardados só neste computador.</p>
+        <p className="mt-2 text-cacau">
+          {abertoEmOutroAparelho
+            ? "Ajustes do app, guardados no computador."
+            : "Ajustes do app, guardados só neste computador."}
+        </p>
       </div>
 
       <section
@@ -81,6 +87,8 @@ export function Configuracoes() {
           )}
         </div>
       </section>
+
+      <AcessoPeloIpad />
     </Layout>
   );
 }

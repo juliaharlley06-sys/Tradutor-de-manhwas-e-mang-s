@@ -1,6 +1,7 @@
 // Estados comuns das telas: vazio, erro e carregando.
 import type { ReactNode } from "react";
 import { ErroApi, mensagemDeErro } from "../api/cliente";
+import { abertoEmOutroAparelho } from "../utils/aparelho";
 import { Botao } from "./Botao";
 import { Estrelinha, Mascote, type HumorMascote } from "./Mascote";
 
@@ -40,7 +41,9 @@ export function EstadoErro({ erro, aoTentarDeNovo }: { erro: unknown; aoTentarDe
   return (
     <EstadoComMascote
       humor="preocupado"
-      titulo={desligado ? "O app está desligado" : "Algo não saiu como esperado"}
+      titulo={
+        desligado ? (abertoEmOutroAparelho ? "O computador não respondeu" : "O app está desligado") : "Algo não saiu como esperado"
+      }
       acao={
         aoTentarDeNovo && (
           <Botao variante="secundario" onClick={aoTentarDeNovo}>
@@ -50,7 +53,9 @@ export function EstadoErro({ erro, aoTentarDeNovo }: { erro: unknown; aoTentarDe
       }
     >
       <p>
-        {desligado ? (
+        {desligado && abertoEmOutroAparelho ? (
+          <>Não consegui falar com o computador. Ele precisa estar ligado, com o Tradutor aberto.</>
+        ) : desligado ? (
           <>
             Não consegui falar com o Tradutor. Feche esta aba e abra o app de novo pelo atalho{" "}
             <strong className="font-bold text-espresso">Abrir Tradutor</strong>.
