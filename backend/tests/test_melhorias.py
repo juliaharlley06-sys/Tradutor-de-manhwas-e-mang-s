@@ -377,6 +377,93 @@ def test_detector_de_portugal():
         assert restos_de_portugal(brasileiro) == [], brasileiro
 
 
+# Português do Brasil bom, no estilo de diálogo de manhwa: as regras (no modo do Claude) não podem
+# mudar nada e o detector não pode marcar nada. Se uma regra nova quebrar uma destas, ela está errada.
+FRASES_DO_BRASIL = [
+    # "consigo" de conseguir
+    "Não consigo dormir sem você.", "Acho que consigo sozinho.", "Fica tranquilo, consigo sim.",
+    "Eu consigo fazer isso!", "Se eu me concentrar, consigo vencer ele.", "Não consigo mais aguentar essa dor.",
+    "Ele fala consigo mesmo o tempo todo.",
+    # lugares, mulheres, olhares
+    "Já visitei muitos lugares estranhos.", "Homens e mulheres, todos para fora!",
+    "Mulheres não choram por qualquer coisa.", "Senti os olhares de todo mundo em mim.",
+    "Esses olhares me dão arrepios.", "Vamos procurar em outros lugares.",
+    # ênclise que está certa no Brasil
+    "Disse-o você mesmo.", "Prazer em conhecê-lo, senhor.", "Vou protegê-la, custe o que custar.",
+    "Não posso deixá-lo sozinho.", "Por favor, ajude-a!", "Encontrei-o no corredor ontem.", "Sente-se, por favor.",
+    # "tipo de coisa", "a leste"
+    "Que tipo de coisa é essa?", "Esse tipo de gente me irrita.", "O castelo fica a leste daqui.",
+    "Eles fugiram para o leste.", "O exército avança a leste do rio!",
+    # próclise do Brasil
+    "Me deixa em paz!", "Te amo, sabia?", "Me diz a verdade.", "Se acalma, tá tudo bem.", "Ele me disse que viria.",
+    "Você vai me ajudar ou não?", "Ela tinha me avisado.", "Não me olhe assim.", "Eu te devo uma, cara.",
+    "Me desculpa, não foi por mal.", "Ele está me seguindo há dias.", "Quero te mostrar uma coisa.",
+    # gírias e jeito brasileiro
+    "Cara, que sinistro!", "Valeu, mano!", "Bora comer alguma coisa?", "Tô morrendo de fome.",
+    "Tá ligado no que eu disse?", "Que massa, ficou top!", "Ué, cadê todo mundo?", "Nossa, que susto!",
+    "Poxa, você podia ter avisado.", "Para de zoar comigo!", "Pega leve com ele.", "Ele ficou puto comigo.",
+    "Caramba, deu ruim!", "Fala sério, de novo isso?", "A gente se vê amanhã, beleza?",
+    "Tô nem aí pro que eles pensam.", "Esse cara é muito folgado.", "Que mico, todo mundo viu!",
+    # palavras que no Brasil têm outro sentido
+    "Você não percebeu nada?", "Ninguém percebeu que ele saiu.", "Percebi que você estava triste.",
+    "Vamos passar o fim de semana no sítio do meu avô.", "Ela estava de camisola quando abriu a porta.",
+    "Acho que comi demais, tô constipado.", "A esquadra inimiga está se aproximando!",
+    "O Sumo Sacerdote quer falar com você.", "Vossa Majestade, os convidados chegaram.",
+    "Vossa Alteza não deveria estar aqui.", "Isto é, se você quiser ir.",
+    # perguntas, "por que", "está bem"
+    "Por que você fez isso?", "Você foi embora por quê?", "Porque eu te amo, entendeu?", "Eu fiquei porque quis.",
+    "Não sei o porquê disso tudo.", "Você está bem?", "Ele está bem, só um pouco cansado.",
+    "Está bem, eu vou com você.", "Pois não? Posso ajudar?",
+    # possessivo sem nome depois
+    "A minha é maior que a sua.", "O meu ficou lá em casa.", "Meu Deus, o que aconteceu aqui?",
+    # parecem verbos com "tu", mas não são
+    "Que lindas flores!", "Que belas palavras, senhor.", "Que saudades de você!", "Ninjas não desistem!",
+    "Espadas não mentem.", "Lágrimas não resolvem nada.", "Nunca vi coisas assim.", "Não tenho armas comigo.",
+    "Existe alguém aí?", "Ele parece triste hoje.", "Celeste, venha cá!",
+    # "a" + infinitivo que é do Brasil
+    "Ele me ensinou a lutar.", "Tenho muito a perder.", "Ela começou a chorar do nada.",
+    "Isso não tem nada a ver com você.", "Foi a primeira a chegar.", "Estou disposta a tudo.",
+    "Voltei a treinar ontem.", "A partir de hoje, você trabalha aqui.",
+    # dia a dia
+    "Você não precisa se preocupar.", "Ele guardou o segredo até o fim.", "Estou esperando você há horas!",
+    "O que está acontecendo aqui?", "Vamos embora daqui, agora!", "Não acredito que você fez isso.",
+    "Você tem certeza disso?", "Tenho que ir, desculpa.", "Eu me lembro de tudo.",
+    "Nessa altura do campeonato, tanto faz.", "Nesta altura do campeonato, não dá para desistir.",
+    "Ele estava a poucos metros de mim.", "Fiquei de olho nele o tempo todo.", "Você me deve um favor.",
+    "Não é assim que funciona.", "Eu vou com você até o fim.", "Estou com você, não se preocupe.",
+    "Ele se casou com ela no ano passado.", "Você se lembra de mim?", "Eles se conheceram na escola.",
+    "Isso é demais pra mim.",
+]
+
+
+def test_frases_do_brasil_nao_mudam_nem_sao_marcadas():
+    from app.pipeline.traducao_local import restos_de_portugal
+
+    assert len(FRASES_DO_BRASIL) >= 80
+    for frase in FRASES_DO_BRASIL:
+        for versao in (frase, frase.upper()):  # os balões costumam vir em CAIXA ALTA
+            assert abrasileirar(versao, do_claude=True) == versao, versao
+            assert restos_de_portugal(versao) == [], versao
+
+
+@pytest.mark.parametrize(
+    "antes, depois",
+    [
+        # no tradutor gratuito continuam mudando (ali "perceber" é "entender", "sumo" é "suco")
+        ("Não percebeste nada?", "Não entendeu nada?"),
+        ("Quer um sumo de laranja?", "Quer um suco de laranja?"),
+        ("Vossa Majestade chegou.", "Sua Majestade chegou."),
+        # mas nunca nestes casos, em nenhum dos dois tradutores
+        ("O Sumo Sacerdote chegou.", "O Sumo Sacerdote chegou."),
+        ("A minha é maior.", "A minha é maior."),
+        ("Porque eu te amo, entendeu?", "Porque eu te amo, entendeu?"),
+        ("Nesta altura do campeonato, tanto faz.", "Nesta altura do campeonato, tanto faz."),
+    ],
+)
+def test_abrasileirar_no_tradutor_gratuito(antes, depois):
+    assert abrasileirar(antes) == depois
+
+
 def test_o_que_ainda_soa_de_portugal_e_traduzido_de_novo():
     from app.core.db import Base, engine, migrar
     from app.models.tabelas import Obra

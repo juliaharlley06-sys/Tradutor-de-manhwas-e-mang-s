@@ -217,6 +217,130 @@ def test_capitulo_grande_vai_em_partes_com_contexto(capitulo, claude_falso, monk
     assert "HELLO, MINA! → PT: HELLO, MINA!" in pedido2
 
 
+def test_instrucoes_do_claude_explicam_o_portugues_do_brasil():
+    instrucoes = motor.INSTRUCOES
+    assert "Português do Brasil, não de Portugal" in instrucoes
+    assert "O público é brasileiro" in instrucoes
+    for armadilha in ["tu és", "estou a comer", "amo-te", "casa de banho", "ecrã", "rapariga", "miúdo", "giro",
+                      "demasiado", "à sua espera", "porquê", "consigo", "é suposto", "até ao", "acabámos"]:
+        assert armadilha in instrucoes, armadilha
+    # casos que dependem do contexto ficam para o Claude decidir
+    for ambiguo in ["aborrecido", "secretária", "adorava", "magoar"]:
+        assert ambiguo in instrucoes, ambiguo
+
+
+class ClaudeComPortugal(ClaudeFalso):
+    """Primeiro pedido: devolve traduções com formas de Portugal. Pedido de revisão: devolve a
+    versão do Brasil para uns textos e, para outros, ainda com cara de Portugal."""
+
+    def __init__(self, primeira, revisao):
+        super().__init__()
+        self.primeira, self.revisao = primeira, revisao
+
+    def __call__(self, contexto_da_obra, pedido):
+        self.pedidos.append((contexto_da_obra, pedido))
+        ids = [int(i) for i in re.findall(r"^\[(\d+)\]", pedido, flags=re.M)]
+        tabela = self.revisao if "soaram como português de Portugal" in pedido else self.primeira
+        dados = {"traducoes": [{"id": i, "traducao": tabela[i]} for i in ids if i in tabela], "novos_termos": []}
+        return dados, motor.Uso(entrada=1000, saida=500)
+
+
+def _mais_blocos(capitulo, *textos):
+    with SessionLocal() as db:
+        pagina_id = db.get(Bloco, capitulo["blocos"][0]).pagina_id
+        novos = [_bloco(pagina_id, 10 + k, t) for k, t in enumerate(textos)]
+        db.add_all(novos)
+        db.commit()
+        return [b.id for b in novos]
+
+
+def _traducoes(capitulo):
+    with SessionLocal() as db:
+        return {b.id: (b.traducao, b.traducao_editada) for b in db.query(Bloco).all()}
+
+
+def test_traducao_do_claude_passa_pelas_regras_do_brasil(capitulo, monkeypatch):
+    ola, _vazio, fome, tchau = capitulo["blocos"]
+    cansado, ajuda = _mais_blocos(capitulo, "I'M TIRED, BUT...", "PLEASE, HELP HER!")
+    falso = ClaudeComPortugal(
+        primeira={
+            ola: "OLÁ, MINA! ESTÁS BEM?",  # as regras resolvem: não volta ao Claude
+            fome: "ESTOU COM FOME, A DESMAIAR.",  # o detector ainda marca: volta ao Claude
+            cansado: "OS MEUS SENTIMENTOS A DESAPARECER.",  # volta, e a resposta ainda é de Portugal
+            ajuda: "POR FAVOR, AJUDE-A!",  # do Brasil: fica igual
+        },
+        revisao={fome: "ESTOU MORRENDO DE FOME.", cansado: "TODOS OS SENTIMENTOS A DESAPARECER."},
+    )
+    monkeypatch.setattr(motor, "chamar_modelo", falso)
+    configuracoes.salvar_chave(CHAVE_FALSA)
+    with TestClient(app) as client:
+        tarefa = _esperar(client, client.post(
+            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={}).json()["tarefa_id"])
+    assert tarefa["estado"] == "concluida", tarefa
+    assert "Traduzi 4 textos" in tarefa["etapa"]
+    assert "US$ 0.03" in tarefa["etapa"]  # os dois pedidos: 2 × (1000 × $4 + 500 × $20) por milhão
+
+    # Um pedido normal e um pedido de revisão só com as duas que o detector ainda marcou.
+    assert len(falso.pedidos) == 2
+    (contexto1, _), (contexto2, revisao) = falso.pedidos
+    assert contexto1 == contexto2  # mesmo "system": o cache continua valendo
+    assert set(map(int, re.findall(r"^\[(\d+)\]", revisao, flags=re.M))) == {fome, cansado}
+    assert "O que soou de Portugal" in revisao and "ESTOU COM FOME, A DESMAIAR." in revisao
+    assert all(f"[{tchau}]" not in pedido for _, pedido in falso.pedidos)
+
+    salvas = _traducoes(capitulo)
+    assert salvas[ola] == ("OLÁ, MINA! ESTÁ BEM?", False)
+    assert salvas[fome] == ("ESTOU MORRENDO DE FOME.", False)
+    assert salvas[cansado] == ("MEUS SENTIMENTOS A DESAPARECER.", False)  # fica a versão das regras
+    assert salvas[ajuda] == ("POR FAVOR, AJUDE-A!", False)
+    assert salvas[tchau] == ("TCHAUZINHO", True)  # corrigida à mão: nunca muda
+
+
+def test_sem_nada_de_portugal_nao_ha_pedido_extra(capitulo, claude_falso):
+    configuracoes.salvar_chave(CHAVE_FALSA)
+    with TestClient(app) as client:
+        tarefa = _esperar(client, client.post(
+            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={}).json()["tarefa_id"])
+    assert tarefa["estado"] == "concluida"
+    assert len(claude_falso.pedidos) == 1
+    assert "US$ 0.01" in tarefa["etapa"]
+
+
+def test_falha_no_pedido_de_revisao_mantem_a_traducao(capitulo, monkeypatch):
+    _ola, _vazio, fome, _tchau = capitulo["blocos"]
+    primeira = ClaudeComPortugal(primeira={fome: "ESTOU A MORRER DE FOME, A DESMAIAR."}, revisao={})
+
+    def falha_na_revisao(contexto, pedido):
+        if "soaram como português de Portugal" in pedido:
+            raise ErroImportacao("O serviço do Claude está com instabilidade.")
+        return primeira(contexto, pedido)
+
+    monkeypatch.setattr(motor, "chamar_modelo", falha_na_revisao)
+    configuracoes.salvar_chave(CHAVE_FALSA)
+    with TestClient(app) as client:
+        tarefa = _esperar(client, client.post(
+            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={}).json()["tarefa_id"])
+    assert tarefa["estado"] == "concluida", tarefa
+    assert _traducoes(capitulo)[fome] == ("ESTOU MORRENDO DE FOME, A DESMAIAR.", False)
+
+
+def test_regras_do_brasil_nao_mexem_no_glossario():
+    from app.services.traducao import _abrasileirar_do_claude
+
+    assert _abrasileirar_do_claude("Tu Ming chegou.", ["Tu Ming"]) == "Tu Ming chegou."
+    assert _abrasileirar_do_claude("Tu és o Ming?", ["Ming"]) == "Você é o Ming?"
+
+
+def test_pedido_de_revisao_explica_o_que_soou_de_portugal():
+    pedido = motor.montar_pedido_de_revisao(
+        [motor.TextoParaRevisar(7, "I'M EATING.", "ESTOU A COMER.", ["estar a + infinitivo"])]
+    )
+    assert "[7] Original: I'M EATING." in pedido
+    assert "Tradução: ESTOU A COMER." in pedido
+    assert "gerúndio" in pedido
+    assert "lista vazia" in pedido
+
+
 def test_erro_do_claude_aparece_na_tarefa(capitulo, monkeypatch):
     def sem_creditos(_contexto, _pedido):
         raise ErroImportacao("A conta da Anthropic está sem créditos.")
@@ -334,6 +458,7 @@ def test_chamar_modelo_usa_opus_com_fallback_cache_e_esquema(monkeypatch):
     assert a["fallbacks"] == "default" and a["betas"] == ["server-side-fallback-2026-07-01"]
     assert a["output_config"]["format"]["type"] == "json_schema"
     assert a["system"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert a["system"][0]["text"] == motor.INSTRUCOES  # texto fixo: o cache funciona
     assert "temperature" not in a and "thinking" not in a
 
 

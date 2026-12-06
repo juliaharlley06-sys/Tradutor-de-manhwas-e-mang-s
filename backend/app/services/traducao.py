@@ -200,6 +200,9 @@ def _traduzir_com_claude(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> 
         resultado = motor.interpretar_resposta(resposta, {t.id for t in parte}, glossario)
 
         glossario.extend(resultado.novos_termos)
+        resultado.traducoes = _no_portugues_do_brasil(
+            tarefa_id, parte, resultado.traducoes, contexto_da_obra, glossario, uso_total
+        )
         do_glossario = _palavras_do_glossario(glossario)
         originais = {t.id: t.texto for t in parte}
         # Para o Claude, só os sinais simples (sem a tradução de volta, que custaria outra chamada).
@@ -222,6 +225,61 @@ def _traduzir_com_claude(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> 
         etapa += f" e adicionei {plural(termos_novos, 'termo', 'termos')} ao glossário"
     etapa += f". Custo estimado: US$ {uso_total.custo_dolares:.2f}."
     return etapa, traduzidos
+
+
+def _abrasileirar_do_claude(traducao: str, termos: list[str]) -> str:
+    """Regras do Brasil no texto do Claude (só as que não estragam um sentido do Brasil). Se uma troca
+    mexer num termo do glossário, fica o texto do Claude."""
+    nova = local.abrasileirar(traducao, do_claude=True)
+    if any(termo in traducao and termo not in nova for termo in termos):
+        return traducao
+    return nova
+
+
+def _no_portugues_do_brasil(
+    tarefa_id: str,
+    parte: list[motor.TextoParaTraduzir],
+    traducoes: dict[int, str],
+    contexto_da_obra: str,
+    glossario: list[motor.TermoGlossario],
+    uso_total: motor.Uso,
+) -> dict[int, str]:
+    """Rede de segurança para o português do Brasil nas traduções do Claude:
+
+    1. cada tradução passa pelas regras do Brasil (as mesmas do tradutor gratuito);
+    2. o que o detector ainda marcar volta uma vez ao Claude, num pedido curto que diz o que soou de
+       Portugal; a resposta fica se o detector não a marcar (senão fica a versão do passo 1).
+
+    Marcas d'água e textos sem letras ficam como vieram. Se o pedido extra falhar, ficam as versões
+    do passo 1 (a tradução já está feita; não vale perder a parte por isso). O custo do pedido extra
+    entra em `uso_total`.
+    """
+    originais = {t.id: t.texto for t in parte}
+    termos = [t.traducao for t in glossario if t.traducao.strip()]
+    novas = dict(traducoes)
+    marcadas: list[motor.TextoParaRevisar] = []
+    for i, traducao in traducoes.items():
+        if i not in originais or local.deve_manter(originais[i]):
+            continue
+        novas[i] = _abrasileirar_do_claude(traducao, termos)
+        sinais = local.restos_de_portugal(novas[i])
+        if sinais:
+            marcadas.append(motor.TextoParaRevisar(i, originais[i], novas[i], sinais))
+    if not marcadas:
+        return novas
+
+    tarefas.atualizar(tarefa_id, etapa="Conferindo o português do Brasil…")
+    try:
+        resposta, uso = motor.chamar_modelo(contexto_da_obra, motor.montar_pedido_de_revisao(marcadas))
+    except ErroImportacao:
+        return novas
+    uso_total.somar(uso)
+    revisadas = motor.interpretar_resposta(resposta, {t.id for t in marcadas}, glossario).traducoes
+    for i, traducao in revisadas.items():
+        revisada = _abrasileirar_do_claude(traducao, termos)
+        if not local.restos_de_portugal(revisada):
+            novas[i] = revisada
+    return novas
 
 
 def _salvar_termos(

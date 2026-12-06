@@ -5,6 +5,9 @@
 - Resposta em JSON garantido por esquema (structured outputs).
 - As instruções fixas e o glossário vão no "system" com cache, para baratear os pedidos seguintes.
 - Os textos são mandados em partes (até TAMANHO_PARTE por pedido), na ordem de leitura.
+- As instruções explicam as armadilhas do português de Portugal; depois, o serviço passa cada
+  tradução pelas regras do Brasil (traducao_local.abrasileirar) e manda de volta, uma vez, só as que
+  o detector ainda marcar (montar_pedido_de_revisao).
 """
 
 import json
@@ -47,6 +50,41 @@ Como traduzir:
 - Textos que não fazem parte da história (marca d'água de site, endereço de internet, créditos de
   grupo de tradução) devem ser devolvidos exatamente como vieram, sem traduzir.
 - Uma fala pode continuar no balão seguinte: use os textos vizinhos como contexto.
+
+Português do Brasil, não de Portugal:
+O público é brasileiro e lê sem conferir o texto; qualquer marca de Portugal quebra a leitura.
+Estas são as armadilhas que mais aparecem:
+- Trate a pessoa por "você" (plural "vocês"), com o verbo na 3ª pessoa: "você é", "você foi",
+  "se você quiser", "não se preocupe", "fique aqui". Evite as formas de "tu" e "vós" ("tu és",
+  "foste", "fizeste", "estás", "queres", "não penses", "se quiseres", "contigo", "convosco",
+  "teu/tua", "vosso"). "Te" como objeto é natural no Brasil ("te amo", "vou te ajudar"), mas o
+  reflexivo de "você" é "se": "se acalme", não "te acalma".
+- Ação em andamento vai no gerúndio: "estou comendo", "estava esperando", nunca "estou a comer"
+  ou "continua a fazer". Também "acabei dormindo" (não "acabei por dormir").
+- Pronome na posição do Brasil: "me diga", "te amo", "não vai me beijar", "tinha me avisado",
+  "tem me ajudado" (não "amo-te", "diga-lhe", "não me vai beijar", "me tinha avisado"). Ênclise
+  com "o/a" ("ajude-a", "vou protegê-lo") e mesóclise ficam só em falas bem formais; na dúvida,
+  reescreva ("vou proteger ela" em fala informal, "vou protegê-la" em fala cuidadosa).
+- Vocabulário: banheiro (não casa de banho), tela (ecrã), garota (rapariga), garoto/criança
+  (miúdo), fofo/bonito (giro), demais (demasiado), celular (telemóvel), ônibus (autocarro), trem
+  (comboio), equipe (equipa), café da manhã (pequeno-almoço), suco (sumo), geladeira (frigorífico),
+  legal (fixe), todo mundo (toda a gente), entender (perceber no sentido de entender).
+- Expressões: "esperando por você" (não "à sua espera"), "por que" na pergunta e "por quê" no fim
+  (não "porquê"), "com você" (não "consigo" no sentido de "com você"), "é para eu…" ou "eu devia…"
+  (não "é suposto"), "até o/até a" (não "até ao/até à"), "acabamos", "chegamos" (sem o acento de
+  "acabámos"), "tenho que" (melhor que "tenho de"), "ter certeza" (não "ter a certeza"), "o que
+  está acontecendo?" (não "o que se passa?"), "sinto muito" (não "lamento imenso"), "neste
+  momento/naquela época" (não "nesta altura/naquela altura"), "chance" (não "hipótese" no sentido
+  de chance), "Meu Deus", "Minha mãe" no começo da frase (sem "O meu", "A minha" antes do nome).
+Algumas palavras dependem do contexto; escolha pelo sentido da cena em vez de trocar sempre:
+- "aborrecido": em Portugal costuma ser "entediado" (um dia aborrecido = um dia chato) e no Brasil
+  é "chateado/irritado"; use "entediado", "chato" ou "chateado" conforme o caso.
+- "secretária": no Brasil é a pessoa; o móvel é "escrivaninha" ou "mesa".
+- "adorava/gostava" pedindo algo é Portugal ("adorava ir" = "eu adoraria ir", "gostava que" =
+  "gostaria que"); no passado ("eu adorava aquele lugar") está certo.
+- "magoar": no Brasil é mais "machucar" para o corpo e "magoar" para sentimentos.
+- "percebeu" no sentido de "notou", "Vossa Majestade/Vossa Alteza" para falar com a realeza,
+  "consigo" de conseguir ("não consigo") e "consigo mesmo" são do Brasil e podem ficar.
 
 Glossário:
 - Em "novos_termos", sugira nomes próprios (personagens, lugares, organizações), títulos,
@@ -162,6 +200,50 @@ def montar_pedido(textos: list[TextoParaTraduzir], contexto_anterior: list[tuple
             partes.append(f"\nPágina {pagina_atual}")
         partes.append(f"[{texto.id}] {texto.texto}")
     return "\n".join(partes)
+
+
+# Explicação curta de cada sinal do detector de Portugal (traducao_local.restos_de_portugal), usada no
+# pedido de revisão das traduções que ainda soaram de Portugal.
+EXPLICACAO_DOS_SINAIS = {
+    "palavra de Portugal": "palavra ou forma de verbo de Portugal (ex.: tu, estás, rapariga, casa de banho, porquê)",
+    "ênclise de Portugal": "pronome depois do verbo com hífen (ex.: amo-te, diga-lhe)",
+    "mesóclise": "pronome no meio do verbo (ex.: fá-lo-ei)",
+    "estar a + infinitivo": "\"estar a + verbo\" no lugar do gerúndio (ex.: estou a comer)",
+    "expressão de Portugal": "expressão de Portugal (ex.: é suposto, até ao, à espera, demasiado, consigo = com você)",
+    "pronome antes do auxiliar": "pronome antes do verbo auxiliar (ex.: me vai beijar, me tinha dito)",
+    "pretérito com tu": "verbo no passado com \"tu\" (ex.: fizeste, saíste, leste o livro?)",
+    "artigo no gênero errado": "artigo que não combina com a palavra (ex.: a banheiro)",
+    "a + infinitivo": "\"a + verbo\" no lugar do gerúndio (ex.: os sentimentos a desaparecer)",
+    "verbo com tu": "verbo no presente com \"tu\" (ex.: treinas sempre?)",
+}
+
+
+@dataclass
+class TextoParaRevisar:
+    id: int
+    original: str
+    traducao: str
+    sinais: list[str]
+
+
+def montar_pedido_de_revisao(textos: list[TextoParaRevisar]) -> str:
+    """Pedido curto para o Claude reescrever só as traduções que ainda soaram de Portugal."""
+    partes = [
+        "Estas traduções ainda soaram como português de Portugal. Reescreva cada uma em português do "
+        "Brasil natural, com o mesmo sentido, tom e tamanho, seguindo o glossário. Se a forma marcada "
+        "estiver certa no Brasil neste contexto, devolva a mesma tradução. Em \"novos_termos\", devolva "
+        "uma lista vazia.",
+        "",
+    ]
+    for texto in textos:
+        motivos = "; ".join(EXPLICACAO_DOS_SINAIS.get(s, s) for s in texto.sinais)
+        partes += [
+            f"[{texto.id}] Original: {texto.original}",
+            f"Tradução: {texto.traducao}",
+            f"O que soou de Portugal: {motivos}",
+            "",
+        ]
+    return "\n".join(partes).rstrip()
 
 
 def dividir_em_partes(textos: list[TextoParaTraduzir], tamanho: int) -> list[list[TextoParaTraduzir]]:

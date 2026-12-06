@@ -171,7 +171,7 @@ _PALAVRAS_BR = {
     "vós": "vocês", "convosco": "com vocês",
     # vocabulário (alguns de Portugal soam errado ou ofensivo no Brasil: "puto", "bicha", "rapariga")
     "sarilho": "encrenca", "sarilhos": "encrenca", "ligeiramente": "um pouco",
-    "sumo": "suco", "chávena": "xícara", "talho": "açougue", "peúgas": "meias", "gajo": "cara",
+    "chávena": "xícara", "talho": "açougue", "peúgas": "meias", "gajo": "cara",
     "gaja": "garota", "gajos": "caras", "puto": "garoto", "putos": "garotos", "esquadra": "delegacia",
     "constipado": "resfriado", "constipada": "resfriada",
     "relva": "grama", "bicha": "fila", "camisola": "blusa",
@@ -191,6 +191,14 @@ _PALAVRAS_BR = {
     "quilómetros": "quilômetros", "anónimo": "anônimo", "anónima": "anônima", "cómico": "cômico",
     "insónia": "insônia", "matrimónio": "matrimônio", "património": "patrimônio", "demónio": "demônio",
     "demónios": "demônios", "antónia": "antônia", "antónio": "antônio",
+}
+# Palavras da lista acima que também existem no Brasil com outro sentido ("Ninguém percebeu" = notou,
+# "o sítio do meu avô", "ficou puto", "de camisola", "a esquadra inimiga", "isto é"). No texto do
+# tradutor gratuito elas são de Portugal e mudam; no texto do Claude, que já escreve como no Brasil,
+# ficam como estão. O detector não as marca: no tradutor gratuito elas já foram trocadas antes.
+_COM_SENTIDO_NO_BRASIL = {
+    "perceber", "percebo", "percebi", "percebeu", "percebe", "percebem", "sítio", "sítios", "isto", "nisto",
+    "disto", "puto", "putos", "camisola", "constipado", "constipada", "esquadra", "bicha", "talho",
 }
 # Palavras de Portugal cuja troca muda o gênero: o artigo antes delas muda junto
 # ("à casa de banho" → "ao banheiro", não "à banheiro").
@@ -309,6 +317,17 @@ def _mesmo_formato(modelo: str, troca: str) -> str:
     return troca
 
 
+_SO_NO_GRATUITO: set[re.Pattern] = set()
+
+
+def _so_gratuito(padrao: re.Pattern) -> re.Pattern:
+    """Troca que só vale no texto do tradutor gratuito: no Brasil a forma também existe com outro
+    sentido ("Vossa Majestade", "Você está bem?" = está machucado?, "Pois não?" do atendente,
+    "guardou para si", "nenhuma hipótese" do detetive), e o Claude escolhe pelo contexto."""
+    _SO_NO_GRATUITO.add(padrao)
+    return padrao
+
+
 # Frases prontas de Portugal → do Brasil.
 _EXPRESSOES_BR = [
     (re.compile(r"\bpára\b", re.IGNORECASE), "pare"),
@@ -317,26 +336,29 @@ _EXPRESSOES_BR = [
     (re.compile(r"\bme\s+vou\s+embora\b", re.IGNORECASE), "vou embora"),
     (re.compile(r"\bpeço\s+desculpa\b(?!s)", re.IGNORECASE), "peço desculpas"),
     (re.compile(r"\bpara\s+além\s+disso\b", re.IGNORECASE), "além disso"),
-    (re.compile(r"\bvossa\b", re.IGNORECASE), "sua"),
-    (re.compile(r"\bvosso\b", re.IGNORECASE), "seu"),
-    (re.compile(r"\bvossas\b", re.IGNORECASE), "suas"),
-    (re.compile(r"\bvossos\b", re.IGNORECASE), "seus"),
+    (_so_gratuito(re.compile(r"\bvossa\b", re.IGNORECASE)), "sua"),
+    (_so_gratuito(re.compile(r"\bvosso\b", re.IGNORECASE)), "seu"),
+    (_so_gratuito(re.compile(r"\bvossas\b", re.IGNORECASE)), "suas"),
+    (_so_gratuito(re.compile(r"\bvossos\b", re.IGNORECASE)), "seus"),
+    # "sumo" (Portugal) = "suco"; "Sumo Sacerdote", "sumo pontífice", "de suma importância" ficam
+    (re.compile(r"\bsumo(s?)\b(?!\s+(?:sacerdot\w*|pontíf\w*|grau|cuidado|import\w*))", re.IGNORECASE), r"suco\1"),
     (re.compile(r"\bnuma\s+altura\s+como\s+esta\b", re.IGNORECASE), "num momento como este"),
-    (re.compile(r"\bnesta\s+altura\b", re.IGNORECASE), "neste momento"),
+    # "nesta altura do campeonato" (expressão do Brasil) e "nesta altura do peito" ficam
+    (re.compile(r"\bnesta\s+altura\b(?!\s+(?:d[oae]s?|em)\b)", re.IGNORECASE), "neste momento"),
     (re.compile(r"\bnão\s+admira\s+que\b", re.IGNORECASE), "não é de admirar que"),
-    (re.compile(r",\s*está\s+bem\s*\?", re.IGNORECASE), ", certo?"),
-    (re.compile(r"^\s*está\s+bem\s*([.!]*)\s*$", re.IGNORECASE), r"Tudo bem\1"),
+    (_so_gratuito(re.compile(r",\s*está\s+bem\s*\?", re.IGNORECASE)), ", certo?"),
+    (_so_gratuito(re.compile(r"^\s*está\s+bem\s*([.!]*)\s*$", re.IGNORECASE)), r"Tudo bem\1"),
     # "Está bem?" / "Está bem, Luce?" / "Bem, está bem." no começo de uma parte da frase → "Tudo bem".
-    (re.compile(r"(^|[.!?…,]\s*)está\s+bem\b", re.IGNORECASE), r"\1tudo bem"),
+    (_so_gratuito(re.compile(r"(^|[.!?…,]\s*)está\s+bem\b", re.IGNORECASE)), r"\1tudo bem"),
     (re.compile(r"\b(?:l-)?lamento\s+(?:imenso|imensamente)\b", re.IGNORECASE), "sinto muito"),
     (re.compile(r"\b(gosto|gostei|gosta|gostava|agradeço|adoro|adorei|sofri|ri|rimos|chorei|ajudou|mudou)\s+"
                 r"(?:imenso|imensamente)\b", re.IGNORECASE), r"\1 muito"),
     (re.compile(r",\s*pois\s+não\b(?=\s*[,?])", re.IGNORECASE), ", né"),
-    (re.compile(r"^\s*pois\s+não\s*\?", re.IGNORECASE), "Não é?"),
+    (_so_gratuito(re.compile(r"^\s*pois\s+não\s*\?", re.IGNORECASE)), "Não é?"),
     (re.compile(r"\bpois\s+claro\b", re.IGNORECASE), "claro"),
     (re.compile(r"\b(é|são|era|eram|tão|mais|muito|bem|está|estava|parece|parecia|ser|fica|ficou|acho)\s+"
                 r"gir(o|a)(s?)\b", re.IGNORECASE), r"\1 fof\2\3"),
-    (re.compile(r"\b(para|por)\s+si\b(?!\s+(?:mesm|própri|só\b))", re.IGNORECASE), r"\1 você"),
+    (_so_gratuito(re.compile(r"\b(para|por)\s+si\b(?!\s+(?:mesm|própri|só\b))", re.IGNORECASE)), r"\1 você"),
     (re.compile(r"\bo\s+que\s+(?:é\s+que\s+)?se\s+passa\b", re.IGNORECASE), "o que está acontecendo"),
     (re.compile(r"\bque\s+raio\b", re.IGNORECASE), "que diabos"),
     (re.compile(r"\bsítio\s+web\b", re.IGNORECASE), "site"),
@@ -372,9 +394,9 @@ _EXPRESSOES_BR = [
     (re.compile(r"(^|[.!?…]\s+)na\s+altura(?=\s*,)", re.IGNORECASE), r"\1na época"),
     (re.compile(r"\b(nessa|naquela)\s+altura\b(?!\s+(?:d[oae]s?|em)\b)", re.IGNORECASE), r"\1 época"),
     # "hipótese" no sentido de chance ("não teremos hipótese", "perdeu a hipótese de") → "chance"
-    (re.compile(r"\b(não\s+(?:tem|têm|temos|teremos|terá|teria|tinha|tinham|tive|teve|tiver|ter|terão|há|haverá|"
-                r"houve)\s+(?:nenhuma\s+)?|(?:perdeu|perdi|perder|perdemos|perde|perderam|dar|dá|dou|deu|dei|daria|"
-                r"dê|deram|demos)\s+(?:a|uma|outra|nenhuma)\s+|\bsem\s+|\bnenhuma\s+)hipótese\b", re.IGNORECASE),
+    (_so_gratuito(re.compile(r"\b(não\s+(?:tem|têm|temos|teremos|terá|teria|tinha|tinham|tive|teve|tiver|ter|terão|"
+                r"há|haverá|houve)\s+(?:nenhuma\s+)?|(?:perdeu|perdi|perder|perdemos|perde|perderam|dar|dá|dou|deu|dei|"
+                r"daria|dê|deram|demos)\s+(?:a|uma|outra|nenhuma)\s+|\bsem\s+|\bnenhuma\s+)hipótese\b", re.IGNORECASE)),
      r"\1chance"),
     # "Como correu a noite?" → "Como foi a noite?" (não "Como correu tão rápido")
     (re.compile(r"\bcomo\s+(correu|correram)\b(?=\s*[?!.…]|\s+(?:a|o|as|os|tudo|isso|ontem|hoje)\b)", re.IGNORECASE),
@@ -443,11 +465,20 @@ _EXPRESSOES_BR = [
 # "porquê" (Portugal) → "por quê" no fim, "por que" antes de outra palavra; "o porquê" (o motivo) fica.
 _PORQUE_ACENTO = re.compile(r"(?<!\bo\s)(?<!\bos\s)(?<!\bum\s)(?<!\bdo\s)(?<!\bseu\s)\bporquê\b", re.IGNORECASE)
 # Pergunta com "porque" → "por que" ("Porque não ficam?" → "Por que não ficam?", "Então, porque não…?").
-_PORQUE_PERGUNTA = re.compile(r"(^|[.!?…]\s+)(porque)\b(?=[^.!?…]*\?)", re.IGNORECASE)
+# "Porque eu te amo, entendeu?" é resposta com uma perguntinha no fim: fica.
+_PORQUE_PERGUNTA = re.compile(
+    r"(^|[.!?…]\s+)(porque)\b(?=[^.!?…]*\?)(?![^.!?…]*,\s*(?:entendeu|entende|sabe|sabia|né|certo|viu|ok|tá|"
+    r"lembra|percebe|beleza)\s*\?)",
+    re.IGNORECASE,
+)
 _PORQUE_NAO = re.compile(r"(,\s*)(porque)(?=\s+não\b[^.!?…]*\?)", re.IGNORECASE)
 # "O meu adorável Arnolfo" → "Meu adorável Arnolfo" (no começo da frase, o Brasil tira o artigo).
+# Sem um nome depois, o artigo é obrigatório: "A minha é maior", "O meu ficou lá" ficam.
 _ARTIGO_POSSESSIVO = re.compile(
-    r"(^|[.!?…,]\s+)(?:o|a|os|as)\s+(meus?|minhas?|nossos?|nossas?)\b", re.IGNORECASE
+    r"(^|[.!?…,]\s+)(?:o|a|os|as)\s+(meus?|minhas?|nossos?|nossas?)\b(?!\s*(?:[.!?,;:…~]|$))"
+    r"(?!\s+(?:é|são|está|estão|era|eram|foi|foram|ficou|ficaram|fica|ficam|vai|vão|tem|têm|tinha|estava|será|"
+    r"seria|parece|não|também|já|ainda|e|ou|que|sim)\b)",
+    re.IGNORECASE,
 )
 # Pronome antes do auxiliar ("te está incomodando", "te tinha aborrecido") → depois dele, como no
 # Brasil ("está te incomodando", "tinha te aborrecido").
@@ -627,7 +658,13 @@ def _tu_para_voce(texto: str) -> str:
     return _IMPERATIVO_TU.sub(imperativo, texto)
 
 
-def abrasileirar(texto: str) -> str:
+def abrasileirar(texto: str, do_claude: bool = False) -> str:
+    """Troca as formas de Portugal pelas do Brasil.
+
+    `do_claude=True` é para texto que já veio escrito em português do Brasil (o Claude): as trocas
+    que estragariam um sentido que também existe no Brasil ficam de fora ("Ninguém percebeu",
+    "Vossa Majestade", "Por favor, ajude-a!"); o resto (formas de "tu", "estar a + infinitivo",
+    vocabulário de Portugal…) vale igual."""
     # "estou a comer" → "estou comendo"; "estava só a confortar" → "estava só confortando"
     def gerundio(m: re.Match) -> str:
         fim = _GERUNDIO[m.group(5).lower()]
@@ -658,6 +695,9 @@ def abrasileirar(texto: str) -> str:
     def inverter(m: re.Match) -> str:
         verbo, pronome = m.group(1), m.group(2)
         if pronome.lower().startswith(verbo.lower()):  # gagueira ("A-A LUCE?", "T-TE ACALMA"), não ênclise
+            return m.group(0)
+        # No texto do Claude, "ajude-a", "Diga-me", "Sente-se" são do Brasil; só "-te/-lhe" são de Portugal.
+        if do_claude and pronome.lower() not in {"te", "lhe", "lhes"}:
             return m.group(0)
         # "Disse-o você mesmo" no começo da frase fica: "O disse" soa errado, e a ênclise de
         # "o/a" no começo também é o certo no Brasil.
@@ -706,7 +746,8 @@ def abrasileirar(texto: str) -> str:
     texto = _trocar_com_genero(texto)
     texto = _PORQUE_ACENTO.sub(lambda m: _mesmo_formato(m.group(0), "por que" if re.match(
         r"\s+[^\W\d_]", texto[m.end():]) else "por quê"), texto)
-    texto = _PADRAO_BR.sub(lambda m: _mesmo_formato(m.group(1), _PALAVRAS_BR[m.group(1).lower()]), texto)
+    texto = _PADRAO_BR.sub(lambda m: m.group(1) if do_claude and m.group(1).lower() in _COM_SENTIDO_NO_BRASIL
+                           else _mesmo_formato(m.group(1), _PALAVRAS_BR[m.group(1).lower()]), texto)
     # Pronome para depois do auxiliar só agora, com "podes/estás" já trocados por "pode/está"
     # ("não me podes perdoar" → "não pode me perdoar").
     texto = _PRONOME_ANTES_DO_AUXILIAR.sub(depois_do_auxiliar, texto)
@@ -725,6 +766,8 @@ def abrasileirar(texto: str) -> str:
                               and m.group(2).lower() in {"lembrar", "esquecer", "lembre", "esqueça"}
                               else f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'se')} ", texto)
     for padrao, troca in _EXPRESSOES_BR:
+        if do_claude and padrao in _SO_NO_GRATUITO:
+            continue
         texto = padrao.sub(lambda m, t=troca: _como_o_original(m.group(0), t(m) if callable(t) else m.expand(t)), texto)
     texto = _PORQUE_PERGUNTA.sub(lambda m: m.group(1) + _mesmo_formato(m.group(2), "por que"), texto)
     texto = _PORQUE_NAO.sub(lambda m: m.group(1) + _mesmo_formato(m.group(2), "por que"), texto)
@@ -743,13 +786,15 @@ def abrasileirar(texto: str) -> str:
 # várias; fica a mais brasileira) e, nas traduções já feitas, faz o texto ser traduzido de novo.
 _SINAIS_DE_PORTUGAL = [
     ("palavra de Portugal", re.compile(
-        r"(?<!\w)(" + "|".join(sorted(map(re.escape, (k for k in _PALAVRAS_BR if k not in {"isto", "nisto", "disto"})),
+        r"(?<!\w)(" + "|".join(sorted(map(re.escape, (k for k in _PALAVRAS_BR if k not in _COM_SENTIDO_NO_BRASIL)),
                                       key=len, reverse=True)) + r")(?!\w)", re.IGNORECASE)),
+    ("palavra de Portugal", re.compile(r"\bsumos?\b(?!\s+(?:sacerdot\w*|pontíf\w*|grau|cuidado|import\w*))",
+                                       re.IGNORECASE)),
     ("ênclise de Portugal", re.compile(r"\b(?!(\w+)-\1)\w{2,}-(te|lhe|lhes|vos)\b", re.IGNORECASE)),
     ("mesóclise", re.compile(r"\b\w+-(me|te|se|lhe|nos|o|a|lo|la)-(ei|á|ás|emos|ão|ia|ias|íamos|iam)\b", re.IGNORECASE)),
     ("estar a + infinitivo", _ESTAR_A),
     ("expressão de Portugal", re.compile(
-        r"\blamento\s+imenso\b|\bpois\s+não\b(?=\s*[,?])|\b(?:para|por)\s+si\b(?!\s+(?:mesm|própri|só\b))"
+        r"\blamento\s+imenso\b|,\s*pois\s+não\b(?=\s*[,?])|\b(?:para|por)\s+si\b(?!\s+(?:mesm|própri|só\b))"
         r"|\bo\s+que\s+se\s+passa\b|\bque\s+raio\b|\b(?:é|tão|mais|muito)\s+gir[oa]s?\b|\bgostava\s+que\b"
         r"|\b(?:é|era|seria)\s+suposto\b|\b\w+ámos\b|\baté\s+(?:ao|à)\b|\bpequeno[\s-]almoço\b"
         r"|\bte\s+\w+\s+a\s+você\b"
