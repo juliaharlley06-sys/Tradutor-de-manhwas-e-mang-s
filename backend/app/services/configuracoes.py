@@ -3,6 +3,7 @@
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 from app.core.config import CONFIG_PATH
@@ -11,17 +12,30 @@ _trava = threading.Lock()
 
 
 def _ler() -> dict:
-    try:
-        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+    for tentativa in range(10):
+        try:
+            return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+        except PermissionError:  # no Windows: o arquivo está sendo trocado neste instante
+            if tentativa == 9:
+                raise
+            time.sleep(0.05)
+    return {}
 
 
 def _gravar(dados: dict) -> None:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporario = CONFIG_PATH.with_suffix(".tmp")
     temporario.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporario.replace(CONFIG_PATH)
+    for tentativa in range(10):
+        try:
+            temporario.replace(CONFIG_PATH)
+            return
+        except PermissionError:  # no Windows, o arquivo pode estar aberto por outro leitor por um instante
+            if tentativa == 9:
+                raise
+            time.sleep(0.05)
 
 
 def chave_salva() -> str | None:
@@ -39,6 +53,18 @@ def remover_chave() -> None:
     with _trava:
         dados = _ler()
         dados.pop("chave_claude", None)
+        _gravar(dados)
+
+
+def versao_feita(nome: str) -> int:
+    """Versão de um ajuste automático já aplicado aos dados (0 = nunca)."""
+    return int(_ler().get("versoes", {}).get(nome, 0))
+
+
+def marcar_versao_feita(nome: str, versao: int) -> None:
+    with _trava:
+        dados = _ler()
+        dados.setdefault("versoes", {})[nome] = versao
         _gravar(dados)
 
 

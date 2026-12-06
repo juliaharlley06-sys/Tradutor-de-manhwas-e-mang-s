@@ -85,7 +85,8 @@ def frases_candidatas(palavra: str, textos: list[str]) -> list[str]:
                 for inicio in range(max(0, i - MAXIMO_DE_PALAVRAS + 1), i + 1):
                     for fim in range(i + 1, min(len(tokens), inicio + MAXIMO_DE_PALAVRAS) + 1):
                         grupo = tuple(tokens[inicio:fim])
-                        if grupo[0] in FUNCIONAIS or grupo[-1] in FUNCIONAIS:
+                        # Nem no meio: "kind of timing" é uma frase comum, não um termo.
+                        if any(t in FUNCIONAIS for t in grupo):
                             continue
                         vistas.add(grupo)
                 contagem.update(vistas)

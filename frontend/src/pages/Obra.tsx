@@ -1,9 +1,10 @@
 import { useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ErroApi } from "../api/cliente";
+import { ErroApi, mensagemDeErro } from "../api/cliente";
 import {
   chaves,
+  useAdicionarNaFila,
   useApagarCapitulo,
   useApagarObra,
   useFila,
@@ -35,6 +36,7 @@ import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { Capa } from "../components/Capa";
 import { ColocarTraducao, type PedidoColocar } from "../components/ColocarTraducao";
+import { AvisoErro } from "../components/Dialogo";
 import { DialogoConfirmar } from "../components/DialogoConfirmar";
 import { DialogoTitulo } from "../components/DialogoTitulo";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
@@ -105,6 +107,8 @@ export function Obra() {
   const itensFila = (fila.data?.itens ?? []).filter((item) => item.obra_id === id);
   const processandoNaFila = itensFila.find((item) => item.estado === "processando");
   const tarefaFila = useTarefa(processandoNaFila?.tarefa_id ?? null);
+  const processarFaltam = useAdicionarNaFila();
+  const [enfileirados, setEnfileirados] = useState<number | null>(null);
   useTituloDaAba(obra.data?.titulo);
 
   const atualizar = () => {
@@ -148,6 +152,31 @@ export function Obra() {
 
   const dados = obra.data;
   const capitulos = dados.capitulos;
+  // "Processar todos os que faltam": com páginas, ainda não prontos, fora da fila e sem nada rodando agora.
+  const idsNaFila = new Set(itensFila.map((item) => item.capitulo_id));
+  const faltam = capitulos.filter(
+    (c) =>
+      c.total_paginas > 0 &&
+      !capituloPronto(estadoDoCapitulo(c)) &&
+      !idsNaFila.has(c.id) &&
+      !processamentoEmAndamento(processamentos[c.id]) &&
+      !leituraEmAndamento(leituras[c.id]) &&
+      !traducaoEmAndamento(traducoes[c.id]) &&
+      !limpezaEmAndamento(limpezas[c.id]) &&
+      !insercaoEmAndamento(insercoes[c.id]),
+  );
+  const processarTodos = () => {
+    setEnfileirados(null);
+    processarFaltam.mutate(
+      faltam.map((c) => c.id),
+      {
+        onSuccess: ({ adicionados }) => {
+          setEnfileirados(adicionados);
+          atualizar();
+        },
+      },
+    );
+  };
   const naFilaDoCapitulo = (capituloId: number): NaFila | undefined => {
     const item = itensFila.find((i) => i.capitulo_id === capituloId);
     if (!item) return undefined;
@@ -251,9 +280,51 @@ export function Obra() {
 
       {/* Capítulos */}
       <section className="mt-10" aria-labelledby="titulo-capitulos">
-        <div id="titulo-capitulos">
-          <TituloSecao>Capítulos</TituloSecao>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div id="titulo-capitulos">
+            <TituloSecao>Capítulos</TituloSecao>
+          </div>
+          {faltam.length > 0 && (
+            <Botao
+              variante="secundario"
+              tamanho="sm"
+              onClick={processarTodos}
+              disabled={processarFaltam.isPending}
+              title="Eles entram na fila e são processados um de cada vez, com o tradutor escolhido nas Configurações."
+            >
+              <IconeFila tamanho={17} />
+              {processarFaltam.isPending
+                ? "Pondo na fila…"
+                : faltam.length === 1
+                  ? "Processar o que falta"
+                  : `Processar os ${faltam.length} que faltam`}
+            </Botao>
+          )}
         </div>
+
+        {processarFaltam.isError && <AvisoErro>{mensagemDeErro(processarFaltam.error)}</AvisoErro>}
+
+        {enfileirados !== null && (
+          <div
+            role="status"
+            className="mt-4 flex animate-aparecer flex-wrap items-center gap-3 rounded-cartao border border-lavanda bg-lavanda/60 px-4 py-3"
+          >
+            <span aria-hidden="true" className="text-lg">
+              ✦
+            </span>
+            <p className="flex-1 text-espresso">
+              {enfileirados === 0
+                ? "Esses capítulos já estavam na fila ♡"
+                : `${enfileirados === 1 ? "1 capítulo entrou" : `${enfileirados} capítulos entraram`} na fila. Eu processo um de cada vez ♡`}
+            </p>
+            <Link to="/fila" className={classesBotao("secundario", "sm")}>
+              Ver a fila
+            </Link>
+            <BotaoIcone aria-label="Fechar aviso" onClick={() => setEnfileirados(null)} className="size-9">
+              <IconeFechar tamanho={16} />
+            </BotaoIcone>
+          </div>
+        )}
 
         {capitulos.length === 0 ? (
           <div className="mt-6">

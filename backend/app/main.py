@@ -1,3 +1,4 @@
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -5,8 +6,7 @@ from fastapi import FastAPI
 from app.api import biblioteca, fila, insercao, limpeza, processamento, textos, traducao
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
-from app.services import fila as servico_fila
-from app.services.manutencao import rever_paginas_limpas_com_regra_antiga
+from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
 
 
 @asynccontextmanager
@@ -14,7 +14,8 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     migrar()
     rever_paginas_limpas_com_regra_antiga()
-    servico_fila.retomar()  # a fila que ficou de quando o app foi fechado continua
+    # Propaganda repetida, traduções antigas e a fila que ficou: numa thread, sem atrasar a abertura.
+    threading.Thread(target=ajustes_em_segundo_plano, daemon=True).start()
     yield
 
 

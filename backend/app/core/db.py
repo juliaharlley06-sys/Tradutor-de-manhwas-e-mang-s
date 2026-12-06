@@ -7,13 +7,17 @@ from app.core.config import DATA_DIR, DB_PATH
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-engine = create_engine(f"sqlite:///{DB_PATH}", connect_args={"check_same_thread": False})
+# timeout: com a fila processando e a importação gravando ao mesmo tempo, um espera o outro (até
+# 30 s) em vez de dar erro de "banco ocupado".
+engine = create_engine(f"sqlite:///{DB_PATH}", connect_args={"check_same_thread": False, "timeout": 30})
 
 
 @event.listens_for(engine, "connect")
 def _ativar_chaves_estrangeiras(conexao, _registro) -> None:
     # Necessário no SQLite para que apagar uma obra apague seus capítulos e páginas.
     conexao.execute("PRAGMA foreign_keys=ON")
+    # Modo WAL: ler e gravar ao mesmo tempo sem travar (a fila grava enquanto a tela consulta).
+    conexao.execute("PRAGMA journal_mode=WAL")
 
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -38,6 +42,8 @@ def migrar() -> None:
             "insercao_feita_em": "DATETIME",
             "insercao_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
             "regra_limpeza": "INTEGER NOT NULL DEFAULT 1",
+            "hash_imagem": "VARCHAR(64)",
+            "propaganda": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "blocos": {
             "traducao": "TEXT",

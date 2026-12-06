@@ -5,7 +5,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { adicionarNaFila, definirIdiomaObra, importarCapitulo, mensagemDeErro, planejarLote } from "../api/cliente";
+import {
+  ErroApi,
+  adicionarNaFila,
+  definirIdiomaObra,
+  importarCapitulo,
+  mensagemDeErro,
+  planejarLote,
+} from "../api/cliente";
 import { chaves } from "../api/consultas";
 import type { ArquivoParaEnviar, Idioma } from "../api/tipos";
 import { EXTENSOES_ACEITAS, EXTENSOES_CAPITULO, EXTENSOES_IMAGEM, extensao, oculto } from "../utils/arquivos";
@@ -161,6 +168,7 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
     }
 
     const fila = itens.filter((item) => !item.repetido);
+    const faltouNaFila: { nome: string; id: number }[] = [];
     for (let i = 0; i < fila.length; i++) {
       const item = fila[i];
       if (ctrl.signal.aborted) break;
@@ -183,9 +191,14 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
             mudarItem(item.nome, { naFila: true });
             cliente.invalidateQueries({ queryKey: chaves.fila });
           } catch (e) {
-            // Ex.: falta a chave do Claude. Avisa uma vez e continua só importando.
-            setAvisoFila(mensagemDeErro(e));
-            enfileirar = false;
+            if (e instanceof ErroApi && e.status === 422) {
+              // Falta a chave do Claude ou o idioma: avisa uma vez e continua só importando.
+              setAvisoFila(mensagemDeErro(e));
+              enfileirar = false;
+            } else {
+              // Falha passageira (ex.: o app ocupado): tenta de novo no fim, junto com os outros.
+              faltouNaFila.push({ nome: item.nome, id: capitulo.id });
+            }
           }
         }
       } catch (e) {
@@ -194,6 +207,30 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
           break;
         }
         mudarItem(item.nome, { estado: "erro", mensagem: mensagemDeErro(e) });
+      }
+    }
+
+    // Os que não entraram na fila por uma falha passageira: mais algumas tentativas, todos juntos.
+    if (enfileirar && faltouNaFila.length > 0) {
+      let entrou = false;
+      for (let tentativa = 0; tentativa < 3 && !entrou; tentativa++) {
+        try {
+          await adicionarNaFila(faltouNaFila.map((c) => c.id));
+          entrou = true;
+        } catch (e) {
+          if (tentativa === 2 || (e instanceof ErroApi && e.status === 422)) {
+            setAvisoFila(
+              `${faltouNaFila.length === 1 ? "Um capítulo não entrou" : `${faltouNaFila.length} capítulos não entraram`} na fila. ` +
+                `Use "Processar" na página da obra. (${mensagemDeErro(e)})`,
+            );
+            break;
+          }
+          await new Promise((resolver) => setTimeout(resolver, 2000));
+        }
+      }
+      if (entrou) {
+        for (const c of faltouNaFila) mudarItem(c.nome, { naFila: true });
+        cliente.invalidateQueries({ queryKey: chaves.fila });
       }
     }
 

@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   adicionarBloco,
+  adicionarNaFila,
   apagarBloco,
   apagarCapitulo,
   apagarObra,
@@ -314,6 +315,15 @@ export function useFila() {
     queryFn: buscarFila,
     staleTime: 2_000,
     refetchInterval: (consulta) => ((consulta.state.data?.itens.length ?? 0) > 0 ? 3_000 : 15_000),
+  });
+}
+
+/** Põe capítulos na fila (422 = falta o idioma da obra ou a chave do Claude: a mensagem explica). */
+export function useAdicionarNaFila() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: adicionarNaFila,
+    onSuccess: () => cliente.invalidateQueries({ queryKey: chaves.fila }),
   });
 }
 

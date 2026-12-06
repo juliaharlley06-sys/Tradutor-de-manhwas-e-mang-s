@@ -437,6 +437,7 @@ def _traduzir_textos(
             if not saida:
                 continue
             saida = falas_curtas.gaguejar(saida, textos[i])
+            saida = conferencia.sem_o_inventado(preparado, saida, idioma) or saida
             final = saida.upper() if caixa_alta else saida
             resultado[i] = (final, conferencia.alertas(preparado, final, idioma, volta, do_glossario))
     return resultado

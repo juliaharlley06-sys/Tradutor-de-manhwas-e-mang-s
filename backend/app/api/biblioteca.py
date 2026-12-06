@@ -86,6 +86,7 @@ def pagina_out(pagina: Pagina, sites: frozenset[str] | None = None) -> schemas.P
         limpeza=_estado_limpeza(pagina),
         imagem_traduzida_url=_url_imagem_traduzida(pagina),
         insercao=_estado_insercao(pagina),
+        propaganda=pagina.propaganda,
         blocos=[bloco_out(b, sites) for b in pagina.blocos],
     )
 

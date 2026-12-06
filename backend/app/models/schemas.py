@@ -116,6 +116,9 @@ class PaginaOut(BaseModel):
     # Imagem final, com a tradução nos balões (None = ainda não feita).
     imagem_traduzida_url: str | None
     insercao: Literal["nao_feita", "feita", "desatualizada"]
+    # Página de propaganda repetida em vários capítulos (capa de outra obra, créditos do grupo):
+    # não é lida, traduzida nem limpa.
+    propaganda: bool = False
     blocos: list[BlocoOut]
 
 

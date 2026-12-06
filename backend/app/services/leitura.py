@@ -63,19 +63,43 @@ def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:
 
 
 def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -> None:
-    """Lê o texto de todas as páginas do capítulo (pulando as já lidas, se refazer=False)."""
+    """Lê o texto de todas as páginas do capítulo (pulando as já lidas, se refazer=False, e as
+    páginas de propaganda repetidas)."""
+    from app.services.propaganda import marcar_propaganda
+
+    with SessionLocal() as db:
+        capitulo = db.get(Capitulo, capitulo_id)
+        if capitulo is None:
+            raise ErroImportacao("O capítulo não existe mais.")
+        obra_id = capitulo.obra_id
+    tarefas.atualizar(tarefa_id, etapa="Procurando páginas de propaganda repetidas…")
+    marcar_propaganda(obra_id, capitulo_liberado=capitulo_id)
     with SessionLocal() as db:
         capitulo = db.scalar(
             select(Capitulo).where(Capitulo.id == capitulo_id).options(selectinload(Capitulo.paginas))
         )
         if capitulo is None:
             raise ErroImportacao("O capítulo não existe mais.")
-        paginas = [(p.id, p.arquivo) for p in capitulo.paginas if refazer or p.ocr_feito_em is None]
+        paginas = [
+            (p.id, p.arquivo)
+            for p in capitulo.paginas
+            if not p.propaganda and (refazer or p.ocr_feito_em is None)
+        ]
         total = len(capitulo.paginas)
+        propagandas = sum(1 for p in capitulo.paginas if p.propaganda)
+    pulei = (
+        f" Pulei {plural(propagandas, 'página de propaganda repetida', 'páginas de propaganda repetidas')}."
+        if propagandas
+        else ""
+    )
 
     if not paginas:
         tarefas.atualizar(
-            tarefa_id, estado="concluida", etapa="O texto deste capítulo já foi lido.", feito=total, total=total
+            tarefa_id,
+            estado="concluida",
+            etapa=f"O texto deste capítulo já foi lido.{pulei}",
+            feito=total,
+            total=total,
         )
         return
 
@@ -116,7 +140,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
         tarefa_id,
         estado="concluida",
         etapa=f"Pronto! Encontrei {plural(textos_encontrados, 'texto', 'textos')} em "
-        f"{plural(len(paginas), 'página', 'páginas')}.",
+        f"{plural(len(paginas), 'página', 'páginas')}.{pulei}",
         feito=len(paginas),
         total=len(paginas),
         capitulo_id=capitulo_id,

@@ -1,5 +1,6 @@
 """Gravação de capítulos importados (usada pela importação por arquivo e por link)."""
 
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -80,6 +81,7 @@ def salvar_capitulo(
                     arquivo=caminho.relative_to(DATA_DIR).as_posix(),
                     largura=pagina.largura,
                     altura=pagina.altura,
+                    hash_imagem=hashlib.sha1(pagina.dados).hexdigest(),
                 )
             )
         db.commit()

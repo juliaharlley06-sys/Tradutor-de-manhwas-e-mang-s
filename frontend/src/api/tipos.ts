@@ -116,6 +116,9 @@ export interface Pagina {
   /** Imagem com a tradução nos balões (já com "?versao=traduzida&v=…"); null enquanto não foi feita. */
   imagem_traduzida_url: string | null;
   insercao: EstadoInsercao;
+  /** Página repetida igualzinha em 3+ capítulos da obra (capa de outra série, créditos do grupo):
+   * o app não lê, não traduz e não limpa; a imagem original fica. */
+  propaganda: boolean;
   blocos: Bloco[];
 }
 

@@ -76,6 +76,29 @@ def coisa_a_mais(original: str, traducao: str, idioma: str) -> bool:
     return idioma == "en" and n_original <= 4 and _frases(traducao) > max(1, _frases(original))
 
 
+_PEDACO_DE_FRASE = re.compile(r"[^.!?…]+[.!?…]*")
+
+
+def sem_o_inventado(original: str, traducao: str, idioma: str) -> str | None:
+    """Corta as frases que o tradutor inventou no fim ("ARE YOU ALRIGHT?" → "ESTÁ BEM? - SIM."
+    vira "ESTÁ BEM?"; "SOPHIA!" → "SOPHIA! NÃO!" vira "SOPHIA!"). Fica com o mesmo número de frases
+    do original. None se não dá para cortar sem perder o sentido."""
+    if not coisa_a_mais(original, traducao, idioma):
+        return None
+    pedacos = []
+    for frase in _PEDACO_DE_FRASE.findall(traducao):
+        # Um travessão no meio também começa outra fala ("ESTÁ BEM? - SIM.").
+        pedacos += [p for p in re.split(r"\s+[-–—]\s+", frase) if p.strip()]
+    pedacos = [p.strip() for p in pedacos if palavras(p)]
+    manter = max(1, _frases(original))
+    if len(pedacos) <= manter:
+        return None
+    cortada = " ".join(pedacos[:manter])
+    if coisa_a_mais(original, cortada, idioma) or coisa_a_menos(original, cortada, idioma):
+        return None
+    return cortada
+
+
 def coisa_a_menos(original: str, traducao: str, idioma: str) -> bool:
     n_original = _tamanho_original(original, idioma)
     return n_original >= 4 and len(palavras(traducao)) < 0.5 * n_original

@@ -97,6 +97,11 @@ class Pagina(Base):
     insercao_feita_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # True quando a tradução, os textos ou a limpeza mudaram depois (vale colocar de novo).
     insercao_desatualizada: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Impressão digital do arquivo original (para achar páginas iguais em vários capítulos).
+    hash_imagem: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Página de propaganda repetida (capa de outra obra, créditos do grupo): não é lida, traduzida
+    # nem limpa; fica como o original. Ver services/propaganda.py.
+    propaganda: Mapped[bool] = mapped_column(Boolean, default=False)
 
     capitulo: Mapped[Capitulo] = relationship(back_populates="paginas")
     blocos: Mapped[list["Bloco"]] = relationship(
