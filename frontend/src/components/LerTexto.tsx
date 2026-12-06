@@ -1,7 +1,6 @@
 // Diálogo "Ler texto": pede o idioma (se faltar), confirma o "Ler de novo"
 // e mostra o andamento da leitura (OCR) de um capítulo.
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { capituloOcupado, ErroApi, mensagemDeErro } from "../api/cliente";
 import {
@@ -16,7 +15,7 @@ import {
 import type { Idioma } from "../api/tipos";
 import { formatarNumero } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
-import { Botao, classesBotao } from "./Botao";
+import { Botao } from "./Botao";
 import { CapituloOcupado } from "./CapituloOcupado";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
 import { IconeBalao, IconeRecomecar } from "./Icones";
@@ -26,7 +25,7 @@ import { Mascote } from "./Mascote";
 export interface PedidoLeitura {
   capituloId: number;
   numero: number;
-  /** true = "Ler de novo" (apaga as correções feitas à mão). */
+  /** true = "Ler de novo" (lê todas as páginas outra vez, do zero). */
   refazer: boolean;
 }
 
@@ -36,8 +35,6 @@ interface PropsLerTexto {
   obraId: number;
   idiomaObra: Idioma | null;
   aoFechar: () => void;
-  /** Mostra o botão "Revisar textos" no fim (não faz sentido dentro da própria revisão). */
-  oferecerRevisao?: boolean;
 }
 
 export function LerTexto({ pedido, ...resto }: PropsLerTexto) {
@@ -52,7 +49,6 @@ function JanelaLerTexto({
   obraId,
   idiomaObra,
   aoFechar,
-  oferecerRevisao = true,
 }: PropsLerTexto & { pedido: PedidoLeitura }) {
   const { capituloId, numero, refazer } = pedido;
   const cliente = useQueryClient();
@@ -156,7 +152,7 @@ function JanelaLerTexto({
           <p className="text-[0.95rem] leading-relaxed text-cacau">
             Vou ler todas as páginas do {capituloTexto.toLowerCase()} outra vez, do zero.{" "}
             <strong className="font-medium text-espresso">
-              As correções que você fez à mão e as áreas que você marcou serão apagadas.
+              Os textos lidos antes serão apagados e trocados pelos novos.
             </strong>
           </p>
           <RodapeDialogo>
@@ -195,20 +191,9 @@ function JanelaLerTexto({
           <>
             <Concluido leitura={atual} />
             <RodapeDialogo>
-              <Botao variante="secundario" onClick={fechar} data-autofocus={oferecerRevisao ? undefined : true}>
-                {oferecerRevisao ? "Fechar" : "Pronto"}
+              <Botao variante="primario" onClick={fechar} data-autofocus>
+                Pronto
               </Botao>
-              {oferecerRevisao && (
-                <Link
-                  to={`/capitulos/${capituloId}/textos`}
-                  onClick={() => esquecerLeitura(capituloId)}
-                  className={classesBotao("primario")}
-                  autoFocus
-                >
-                  <IconeBalao tamanho={18} />
-                  Revisar textos
-                </Link>
-              )}
             </RodapeDialogo>
           </>
         ) : (
@@ -272,7 +257,7 @@ function Concluido({ leitura }: { leitura: Leitura }) {
         </span>
       </p>
       {etapa && <p className="mt-1 text-[0.95rem] text-cacau">{etapa}</p>}
-      <p className="mt-3 text-[0.8rem] text-cacau">Se quiser, dá para conferir e corrigir cada texto.</p>
+      <p className="mt-3 text-[0.8rem] text-cacau">Agora é só traduzir: eu cuido do resto ♡</p>
     </div>
   );
 }

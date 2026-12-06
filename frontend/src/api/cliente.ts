@@ -1,15 +1,13 @@
 // Cliente da API do backend (rotas em /api, encaminhadas pelo Vite).
 import type {
   AdicionadosNaFila,
-  AreaNova,
   ArquivoParaEnviar,
-  Bloco,
   CapituloDetalhe,
   CapituloDoLote,
   CapituloResumo,
   ConfiguracaoIA,
-  CorrecaoBloco,
   CorrecaoTermo,
+  EdicaoCapitulo,
   Fila,
   FormatoExportacao,
   GlossarioDaObra,
@@ -124,6 +122,13 @@ export const apagarObra = (id: number) =>
 
 export const buscarCapitulo = (id: number) =>
   requisitar<CapituloDetalhe>(`/api/capitulos/${id}`);
+
+/**
+ * Corrige o número e/ou o título do capítulo (só muda o que for enviado; título vazio ou null tira o título).
+ * 409 = a obra já tem um capítulo com esse número.
+ */
+export const atualizarCapitulo = (id: number, dados: EdicaoCapitulo) =>
+  enviarJson<CapituloResumo>(`/api/capitulos/${id}`, "PATCH", dados);
 
 export const apagarCapitulo = (id: number) =>
   requisitar<void>(`/api/capitulos/${id}`, { method: "DELETE" });
@@ -256,21 +261,11 @@ export async function acompanharTarefa(
   }
 }
 
-// ---------- Leitura do texto (OCR) e revisão ----------
+// ---------- Leitura do texto (OCR) ----------
 
 /** Começa a ler o texto do capítulo. Responde na hora com o id da tarefa (acompanhe com acompanharTarefa). */
 export const lerTextoDoCapitulo = (capituloId: number, pedido: PedidoLerTexto) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/ler-texto`, "POST", pedido);
-
-/** Lê o texto de uma área desenhada pela usuária e cria um bloco com ela. */
-export const adicionarBloco = (paginaId: number, area: AreaNova) =>
-  enviarJson<Bloco>(`/api/paginas/${paginaId}/blocos`, "POST", area);
-
-export const corrigirBloco = (blocoId: number, correcao: CorrecaoBloco) =>
-  enviarJson<Bloco>(`/api/blocos/${blocoId}`, "PATCH", correcao);
-
-export const apagarBloco = (blocoId: number) =>
-  requisitar<void>(`/api/blocos/${blocoId}`, { method: "DELETE" });
 
 // ---------- Tradução com IA ----------
 
@@ -309,10 +304,6 @@ export const limparCapitulo = (capituloId: number, pedido: PedidoLimpar) =>
 export const processarCapitulo = (capituloId: number, pedido: PedidoProcessar) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/processar`, "POST", pedido);
 
-/** Limpa (de novo) só uma página. Responde na hora com o id da tarefa. */
-export const limparPagina = (paginaId: number) =>
-  requisitar<TarefaCriada>(`/api/paginas/${paginaId}/limpar`, { method: "POST" });
-
 /** Se o modelo de limpeza já foi baixado (na primeira vez são cerca de 200 MB). */
 export const buscarModeloLimpeza = () => requisitar<ModeloLimpeza>("/api/limpeza/modelo");
 
@@ -321,10 +312,6 @@ export const buscarModeloLimpeza = () => requisitar<ModeloLimpeza>("/api/limpeza
 /** Escreve a tradução nas páginas já limpas. Responde na hora com o id da tarefa. */
 export const colocarTraducaoNoCapitulo = (capituloId: number, pedido: PedidoColocarTraducao) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/colocar-traducao`, "POST", pedido);
-
-/** Escreve (de novo) a tradução só numa página. Responde na hora com o id da tarefa. */
-export const colocarTraducaoNaPagina = (paginaId: number) =>
-  requisitar<TarefaCriada>(`/api/paginas/${paginaId}/colocar-traducao`, { method: "POST" });
 
 // ---------- Exportação (CBZ ou PDF) ----------
 // São endereços para o navegador baixar direto, com a barra de download dele (os arquivos podem ter

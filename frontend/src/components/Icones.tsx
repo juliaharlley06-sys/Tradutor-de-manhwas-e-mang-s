@@ -101,7 +101,7 @@ export const IconeCoracao = (p: PropsIcone) => (
   </Icone>
 );
 
-/** Balão de fala com linhas de texto: "Ler texto" e "Revisar textos". */
+/** Balão de fala com linhas de texto: "Ler texto". */
 export const IconeBalao = (p: PropsIcone) => (
   <Icone {...p}>
     <path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
@@ -131,11 +131,11 @@ export const IconeIdioma = (p: PropsIcone) => (
   </Icone>
 );
 
-/** Retângulo tracejado com "+": marcar uma área nova na página. */
-export const IconeArea = (p: PropsIcone) => (
+/** Uma seta para cima e outra para baixo: trocar a ordem da lista. */
+export const IconeOrdem = (p: PropsIcone) => (
   <Icone {...p}>
-    <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
-    <path d="M12 9v6M9 12h6" />
+    <path d="M8 19V5M4.5 8.5 8 5l3.5 3.5" />
+    <path d="M16 5v14M12.5 15.5 16 19l3.5-3.5" />
   </Icone>
 );
 

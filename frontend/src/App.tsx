@@ -11,7 +11,6 @@ import { Glossario } from "./pages/Glossario";
 import { Glossarios } from "./pages/Glossarios";
 import { Leitor } from "./pages/Leitor";
 import { Obra } from "./pages/Obra";
-import { RevisarTextos } from "./pages/RevisarTextos";
 
 export default function App() {
   const { pathname } = useLocation();
@@ -31,7 +30,6 @@ export default function App() {
       <Route path="/configuracoes" element={<Configuracoes />} />
       <Route path="/fila" element={<Fila />} />
       <Route path="/capitulos/:id" element={<Leitor />} />
-      <Route path="/capitulos/:id/textos" element={<RevisarTextos />} />
       <Route path="*" element={<PaginaNaoEncontrada />} />
     </Routes>
   );

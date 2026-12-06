@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { capituloOcupado, mensagemDeErro } from "../api/cliente";
-import { useConfiguracaoIA, useObra } from "../api/consultas";
+import { useConfiguracaoIA } from "../api/consultas";
 import {
   erroDaTraducao,
   esquecerTraducao,
@@ -17,20 +17,20 @@ import {
   type Traducao,
 } from "../api/traducoes";
 import type { ConfiguracaoIA, Motor } from "../api/tipos";
-import { formatarNumero, plural } from "../utils/formatar";
+import { formatarNumero } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
 import { CapituloOcupado } from "./CapituloOcupado";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
 import { EscolhaMotor, nomeDoMotor } from "./EscolhaMotor";
 import { Carregando } from "./Estados";
-import { IconeBaixar, IconeBalao, IconeEngrenagem, IconeRecomecar, IconeTraduzir } from "./Icones";
+import { IconeBaixar, IconeEngrenagem, IconeLivro, IconeRecomecar, IconeTraduzir, IconeVisto } from "./Icones";
 import { Mascote } from "./Mascote";
 
 export interface PedidoTraducao {
   capituloId: number;
   numero: number;
-  /** true = "Traduzir de novo" (refaz o que foi traduzido automaticamente; as correções à mão ficam). */
+  /** true = "Traduzir de novo" (refaz o que já foi traduzido). */
   refazer: boolean;
 }
 
@@ -39,8 +39,6 @@ interface PropsTraduzir {
   pedido: PedidoTraducao | null;
   obraId: number;
   aoFechar: () => void;
-  /** Mostra o botão "Revisar tradução" no fim (não faz sentido dentro da própria revisão). */
-  oferecerRevisao?: boolean;
 }
 
 export function TraduzirCapitulo({ pedido, ...resto }: PropsTraduzir) {
@@ -54,7 +52,6 @@ function JanelaTraduzir({
   pedido,
   obraId,
   aoFechar,
-  oferecerRevisao = true,
 }: PropsTraduzir & { pedido: PedidoTraducao }) {
   const { capituloId, numero, refazer } = pedido;
   const cliente = useQueryClient();
@@ -160,20 +157,18 @@ function JanelaTraduzir({
                   Traduzir o que faltou
                 </Botao>
               )}
-              <Botao variante="secundario" onClick={fechar} data-autofocus={oferecerRevisao ? undefined : true}>
-                {oferecerRevisao ? "Fechar" : "Pronto"}
+              <Botao variante="secundario" onClick={fechar}>
+                Fechar
               </Botao>
-              {oferecerRevisao && (
-                <Link
-                  to={`/capitulos/${capituloId}/textos`}
-                  onClick={() => esquecerTraducao(capituloId)}
-                  className={classesBotao("primario")}
-                  autoFocus
-                >
-                  <IconeBalao tamanho={18} />
-                  Revisar tradução
-                </Link>
-              )}
+              <Link
+                to={`/capitulos/${capituloId}`}
+                onClick={() => esquecerTraducao(capituloId)}
+                className={classesBotao("primario")}
+                autoFocus
+              >
+                <IconeLivro tamanho={18} />
+                Ver o capítulo
+              </Link>
             </RodapeDialogo>
           </>
         ) : (
@@ -218,8 +213,7 @@ function Preparar({
     <>
       {refazer && (
         <p className="mb-4 text-[0.95rem] leading-relaxed text-cacau">
-          Vou traduzir outra vez os textos do {capituloTexto.toLowerCase()} que já tinham sido traduzidos.{" "}
-          <strong className="font-medium text-espresso">As traduções que você corrigiu à mão ficam como estão ♡</strong>
+          Vou traduzir outra vez os textos do {capituloTexto.toLowerCase()} que já tinham sido traduzidos.
         </p>
       )}
 
@@ -281,8 +275,8 @@ function Preparar({
       ) : motor === "local" ? (
         <p className="mt-4 rounded-2xl bg-menta/50 px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
           <span aria-hidden="true">♡ </span>
-          Grátis. Ele traduz balão por balão e vai aprendendo sozinho os nomes da obra. Se ficar em dúvida em algum
-          texto, ele avisa com “Conferir”.
+          Grátis. Ele traduz balão por balão, vai aprendendo sozinho os nomes da obra e confere cada tradução
+          sozinho.
         </p>
       ) : null}
 
@@ -395,30 +389,17 @@ function Concluido({ traducao }: { traducao: Traducao }) {
           {aviso}
         </p>
       )}
-      <RecadoConferir obraId={traducao.obraId} capituloId={traducao.capituloId} />
+      <RecadoConfereSozinho />
     </div>
   );
 }
 
-/**
- * Recado do fim (traduzir ou processar): o app cuida de tudo; só os textos em que ele ficou em dúvida
- * ganham o aviso "Conferir". Usa a contagem do capítulo na página da obra.
- */
-export function RecadoConferir({ obraId, capituloId }: { obraId: number; capituloId: number }) {
-  const obra = useObra(obraId);
-  const capitulo = obra.data?.capitulos.find((c) => c.id === capituloId);
-  // Enquanto a contagem atualiza, um recado que vale para qualquer caso.
-  const quantos = obra.isFetching ? undefined : capitulo?.textos_para_conferir;
+/** Recado do fim (traduzir ou processar): o app confere as traduções sozinho, não precisa revisar nada. */
+export function RecadoConfereSozinho() {
   return (
     <p className="mt-3 inline-flex items-start gap-1.5 text-left text-[0.8rem] leading-relaxed text-cacau">
-      <IconeTraduzir tamanho={15} className="mt-0.5 shrink-0 text-rosa-escuro" />
-      <span>
-        {quantos === undefined
-          ? "Se eu ficar em dúvida em alguma tradução, ela aparece com o aviso “Conferir” na revisão. O resto já está pronto."
-          : quantos === 0
-            ? "Não fiquei em dúvida em nenhuma tradução: não precisa conferir nada ♡"
-            : `Fiquei em dúvida em ${plural(quantos, "texto", "textos")}: ${quantos === 1 ? "ele está" : "eles estão"} com o aviso “Conferir” na revisão. O resto já está pronto.`}
-      </span>
+      <IconeVisto tamanho={15} className="mt-0.5 shrink-0 text-rosa-escuro" />
+      <span>Eu confiro cada tradução e corrijo o que precisar: não precisa revisar nada ♡</span>
     </p>
   );
 }

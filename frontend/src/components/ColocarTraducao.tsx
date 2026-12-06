@@ -21,8 +21,8 @@ import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
 import { IconeEscrever, IconeLivro, IconeRecomecar } from "./Icones";
 import { Mascote } from "./Mascote";
 
-/** Explicação de uma linha, usada também nas telas. */
-export const EXPLICACAO_COLOCAR =
+/** Explicação de uma linha do que "Colocar a tradução" faz. */
+const EXPLICACAO_COLOCAR =
   "Escreve a tradução nos balões das páginas limpas, no tamanho que cabe em cada um. A imagem original fica guardada.";
 
 export interface PedidoColocar {
@@ -37,8 +37,6 @@ interface PropsColocar {
   pedido: PedidoColocar | null;
   obraId: number;
   aoFechar: () => void;
-  /** Mostra o botão "Ver páginas traduzidas" no fim (leva ao leitor). */
-  oferecerLeitor?: boolean;
 }
 
 export function ColocarTraducao({ pedido, ...resto }: PropsColocar) {
@@ -48,7 +46,7 @@ export function ColocarTraducao({ pedido, ...resto }: PropsColocar) {
 
 type Fase = "preparar" | "acompanhar";
 
-function JanelaColocar({ pedido, obraId, aoFechar, oferecerLeitor = true }: PropsColocar & { pedido: PedidoColocar }) {
+function JanelaColocar({ pedido, obraId, aoFechar }: PropsColocar & { pedido: PedidoColocar }) {
   const { capituloId, numero, refazer } = pedido;
   const cliente = useQueryClient();
   const insercao = useInsercao(capituloId);
@@ -149,20 +147,18 @@ function JanelaColocar({ pedido, obraId, aoFechar, oferecerLeitor = true }: Prop
           <>
             <Concluido insercao={atual} />
             <RodapeDialogo>
-              <Botao variante="secundario" onClick={fechar} data-autofocus={oferecerLeitor ? undefined : true}>
-                {oferecerLeitor ? "Fechar" : "Pronto"}
+              <Botao variante="secundario" onClick={fechar}>
+                Fechar
               </Botao>
-              {oferecerLeitor && (
-                <Link
-                  to={`/capitulos/${capituloId}?versao=traduzida`}
-                  onClick={() => esquecerInsercao(capituloId)}
-                  className={classesBotao("primario")}
-                  autoFocus
-                >
-                  <IconeLivro tamanho={18} />
-                  Ver páginas traduzidas
-                </Link>
-              )}
+              <Link
+                to={`/capitulos/${capituloId}?versao=traduzida`}
+                onClick={() => esquecerInsercao(capituloId)}
+                className={classesBotao("primario")}
+                autoFocus
+              >
+                <IconeLivro tamanho={18} />
+                Ver páginas traduzidas
+              </Link>
             </RodapeDialogo>
           </>
         ) : (
@@ -208,8 +204,7 @@ function Concluido({ insercao }: { insercao: Insercao }) {
     <div className="flex flex-col items-center py-2 text-center">
       <Mascote humor="feliz" tamanho={84} />
       <p role="status" className="mt-3 font-titulo text-[1.7rem] leading-tight font-semibold text-espresso italic">
-        {/* Só limpou (atualização de uma página feita na revisão, que ainda não tinha a tradução) */}
-        {insercao.fase === "limpar" ? "Página limpa!" : "Tradução nos balões!"}{" "}
+        Tradução nos balões!{" "}
         {/* Kaomoji na fonte arredondada: na serifada itálica os sinais ficam tortos */}
         <span aria-hidden="true" className="font-sans text-xl not-italic">
           ( ˶ᵔ ᵕ ᵔ˶ )

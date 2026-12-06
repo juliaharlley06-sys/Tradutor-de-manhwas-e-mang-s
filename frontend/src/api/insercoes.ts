@@ -1,35 +1,16 @@
 // "Colocar a tradução" em andamento (escrever o texto traduzido nos balões da página limpa),
 // guardado fora das telas igual às leituras, traduções e limpezas: continua sendo acompanhado
 // mesmo com o diálogo fechado, e as listas se atualizam a cada página pronta.
-//
-// Também faz o "Atualizar esta página" da revisão: se a limpeza da página ficou desatualizada,
-// limpa primeiro e só depois coloca a tradução (as duas tarefas, uma depois da outra). Se a tradução
-// ainda não tinha sido colocada naquela página, só limpa.
 import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import {
-  acompanharTarefa,
-  colocarTraducaoNaPagina,
-  colocarTraducaoNoCapitulo,
-  ErroApi,
-  limparPagina,
-  mensagemDeErro,
-} from "./cliente";
+import { acompanharTarefa, colocarTraducaoNoCapitulo, ErroApi, mensagemDeErro } from "./cliente";
 import { chaves } from "./consultas";
 import type { Tarefa } from "./tipos";
-
-/** Em que parte está: limpando a página antes (só no "Atualizar esta página") ou escrevendo a tradução. */
-export type FaseInsercao = "limpar" | "colocar";
 
 export interface Insercao {
   capituloId: number;
   obraId: number;
-  /** Página feita sozinha; null = o capítulo inteiro. */
-  paginaId: number | null;
-  fase: FaseInsercao;
-  /** Na fase "limpar": depois vem a fase "colocar"? */
-  colocarDepois: boolean;
-  /** null logo no começo de cada fase, antes da primeira resposta do servidor. */
+  /** null logo no começo, antes da primeira resposta do servidor. */
   tarefa: Tarefa | null;
   /** Erro ao acompanhar (ex.: o app foi desligado no meio). */
   erro: string | null;
@@ -61,11 +42,7 @@ export function useInsercao(capituloId: number): Insercao | null {
 }
 
 export function insercaoTerminou(insercao: Insercao): boolean {
-  if (insercao.erro != null) return true;
-  const tarefa = insercao.tarefa;
-  if (tarefa == null || tarefa.estado === "em_andamento") return false;
-  // A limpeza que vem antes terminou bem: ainda falta colocar a tradução.
-  return !(insercao.fase === "limpar" && insercao.colocarDepois && tarefa.estado === "concluida");
+  return insercao.erro != null || (insercao.tarefa != null && insercao.tarefa.estado !== "em_andamento");
 }
 
 export function insercaoEmAndamento(insercao: Insercao | null | undefined): insercao is Insercao {
@@ -75,12 +52,7 @@ export function insercaoEmAndamento(insercao: Insercao | null | undefined): inse
 /** Mensagem de erro de uma inserção que parou, ou null se não houve erro. */
 export function erroDaInsercao(insercao: Insercao): string | null {
   if (insercao.erro) return insercao.erro;
-  if (insercao.tarefa?.estado === "erro") {
-    return (
-      insercao.tarefa.erro ||
-      (insercao.fase === "limpar" ? "Não consegui limpar a página." : "Não consegui colocar a tradução.")
-    );
-  }
+  if (insercao.tarefa?.estado === "erro") return insercao.tarefa.erro || "Não consegui colocar a tradução.";
   return null;
 }
 
@@ -91,34 +63,15 @@ export function esquecerInsercao(capituloId: number) {
 }
 
 /**
- * Pede ao servidor para colocar a tradução (no capítulo ou só numa página) e acompanha até o fim.
- * Com `limparAntes` (só para uma página), limpa a página primeiro e espera terminar;
- * com `colocar: false` também, só limpa.
+ * Pede ao servidor para colocar a tradução no capítulo e acompanha até o fim.
  * Se o pedido for recusado (ex.: 409 capítulo ocupado), o erro volta para quem chamou.
  */
 export async function iniciarInsercao(
   cliente: QueryClient,
-  {
-    capituloId,
-    obraId,
-    refazer = false,
-    paginaId = null,
-    limparAntes = false,
-    colocar = true,
-  }: {
-    capituloId: number;
-    obraId: number;
-    refazer?: boolean;
-    paginaId?: number | null;
-    limparAntes?: boolean;
-    colocar?: boolean;
-  },
+  { capituloId, obraId, refazer = false }: { capituloId: number; obraId: number; refazer?: boolean },
 ): Promise<void> {
   const atual = insercoes[capituloId];
   if (atual && !insercaoTerminou(atual)) return; // já está colocando
-
-  const limpar = paginaId != null && limparAntes;
-  const colocarDepois = limpar && colocar;
 
   /** Pede as listas de novo; a promessa termina quando os dados novos chegaram. */
   const atualizarListas = () =>
@@ -127,61 +80,38 @@ export async function iniciarInsercao(
       cliente.invalidateQueries({ queryKey: chaves.capitulo(capituloId) }),
     ]);
 
-  /** Uma fase: pede a tarefa e acompanha. Devolve false se parou com erro. */
-  async function rodar(fase: FaseInsercao, pedir: () => Promise<{ tarefa_id: string }>): Promise<boolean> {
-    // Marca na hora (evita pedir duas vezes se o botão for clicado de novo).
-    definir(capituloId, { capituloId, obraId, paginaId, fase, colocarDepois, tarefa: null, erro: null });
-    let tarefaId: string;
-    try {
-      ({ tarefa_id: tarefaId } = await pedir());
-    } catch (erro) {
-      definir(capituloId, null);
-      throw erro;
-    }
-    let feitoAntes: number | null = null;
-    try {
-      const fim = await acompanharTarefa(tarefaId, {
-        intervaloMs: 1000,
-        aoAtualizar: (tarefa) => {
-          if (tarefa.estado !== "em_andamento") return; // o fim só é mostrado com os dados novos (abaixo)
-          definir(capituloId, { capituloId, obraId, paginaId, fase, colocarDepois, tarefa, erro: null });
-          // A cada página pronta, a lista mostra "X de Y páginas prontas".
-          if (feitoAntes !== null && tarefa.feito !== feitoAntes) atualizarListas();
-          feitoAntes = tarefa.feito;
-        },
-      });
-      // Espera a página nova chegar antes de dizer que terminou (senão o recado
-      // "esta página mudou" pisca de volta por um instante).
-      await atualizarListas();
-      definir(capituloId, { capituloId, obraId, paginaId, fase, colocarDepois, tarefa: fim, erro: null });
-      return fim.estado === "concluida";
-    } catch (erro) {
-      const mensagem =
-        erro instanceof ErroApi && erro.status === 404
-          ? "O trabalho foi interrompido (talvez o app tenha sido fechado). Tente de novo."
-          : mensagemDeErro(erro);
-      const anterior = insercoes[capituloId];
-      definir(capituloId, {
-        capituloId,
-        obraId,
-        paginaId,
-        fase,
-        colocarDepois,
-        tarefa: anterior?.tarefa ?? null,
-        erro: mensagem,
-      });
-      return false;
-    }
+  // Marca na hora (evita pedir duas vezes se o botão for clicado de novo).
+  definir(capituloId, { capituloId, obraId, tarefa: null, erro: null });
+  let tarefaId: string;
+  try {
+    ({ tarefa_id: tarefaId } = await colocarTraducaoNoCapitulo(capituloId, { refazer }));
+  } catch (erro) {
+    definir(capituloId, null);
+    throw erro;
   }
 
+  let feitoAntes: number | null = null;
   try {
-    if (limpar) {
-      const limpou = await rodar("limpar", () => limparPagina(paginaId));
-      if (!limpou || !colocar) return;
-    }
-    await rodar("colocar", () =>
-      paginaId != null ? colocarTraducaoNaPagina(paginaId) : colocarTraducaoNoCapitulo(capituloId, { refazer }),
-    );
+    const fim = await acompanharTarefa(tarefaId, {
+      intervaloMs: 1000,
+      aoAtualizar: (tarefa) => {
+        if (tarefa.estado !== "em_andamento") return; // o fim só é mostrado com os dados novos (abaixo)
+        definir(capituloId, { capituloId, obraId, tarefa, erro: null });
+        // A cada página pronta, a lista mostra "X de Y páginas prontas".
+        if (feitoAntes !== null && tarefa.feito !== feitoAntes) atualizarListas();
+        feitoAntes = tarefa.feito;
+      },
+    });
+    // Espera os dados novos chegarem antes de dizer que terminou.
+    await atualizarListas();
+    definir(capituloId, { capituloId, obraId, tarefa: fim, erro: null });
+  } catch (erro) {
+    const mensagem =
+      erro instanceof ErroApi && erro.status === 404
+        ? "O trabalho foi interrompido (talvez o app tenha sido fechado). Tente de novo."
+        : mensagemDeErro(erro);
+    const anterior = insercoes[capituloId];
+    definir(capituloId, { capituloId, obraId, tarefa: anterior?.tarefa ?? null, erro: mensagem });
   } finally {
     void atualizarListas();
   }

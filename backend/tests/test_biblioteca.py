@@ -131,6 +131,16 @@ def test_capitulos_numeracao_navegacao_e_capa(client):
     assert meio["proximo_capitulo_id"] == c2["id"]
     assert meio["obra_titulo"] == "Navegação"
 
+    # Corrigir o número de um capítulo importado errado (e dar um título).
+    assert client.patch(f"/api/capitulos/{c15['id']}", json={"numero": 2}).status_code == 409
+    resposta = client.patch(f"/api/capitulos/{c15['id']}", json={"numero": 3, "titulo": "  O fim  "})
+    assert resposta.status_code == 200, resposta.text
+    assert (resposta.json()["numero"], resposta.json()["titulo"]) == (3, "O fim")
+    obra = client.get(f"/api/obras/{obra_id}").json()
+    assert [c["numero"] for c in obra["capitulos"]] == [1, 2, 3]
+    assert client.patch(f"/api/capitulos/{c15['id']}", json={"titulo": ""}).json()["titulo"] is None
+    assert client.patch("/api/capitulos/999999", json={"numero": 5}).status_code == 404
+
 
 def test_arquivo_invalido_retorna_mensagem_amigavel(client):
     obra_id = _criar_obra(client)

@@ -3,15 +3,13 @@
 // e as listas se atualizam a cada página pronta.
 import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { acompanharTarefa, ErroApi, limparCapitulo, limparPagina, mensagemDeErro } from "./cliente";
+import { acompanharTarefa, ErroApi, limparCapitulo, mensagemDeErro } from "./cliente";
 import { chaves } from "./consultas";
 import type { Tarefa } from "./tipos";
 
 export interface Limpeza {
   capituloId: number;
   obraId: number;
-  /** Página limpa sozinha; null = o capítulo inteiro. */
-  paginaId: number | null;
   /** null logo no começo, antes da primeira resposta do servidor. */
   tarefa: Tarefa | null;
   /** Erro ao acompanhar (ex.: o app foi desligado no meio). */
@@ -65,7 +63,7 @@ export function esquecerLimpeza(capituloId: number) {
 }
 
 /**
- * Pede ao servidor para limpar o capítulo (ou só uma página) e acompanha a tarefa até o fim.
+ * Pede ao servidor para limpar o capítulo e acompanha a tarefa até o fim.
  * Se o pedido for recusado, o erro volta para quem chamou.
  */
 export async function iniciarLimpeza(
@@ -74,20 +72,17 @@ export async function iniciarLimpeza(
     capituloId,
     obraId,
     refazer = false,
-    paginaId = null,
-  }: { capituloId: number; obraId: number; refazer?: boolean; paginaId?: number | null },
+  }: { capituloId: number; obraId: number; refazer?: boolean },
 ): Promise<void> {
   const atual = limpezas[capituloId];
   if (atual && !limpezaTerminou(atual)) return; // já está limpando
 
   // Marca na hora (evita pedir duas vezes se o botão for clicado de novo).
-  definir(capituloId, { capituloId, obraId, paginaId, tarefa: null, erro: null });
+  definir(capituloId, { capituloId, obraId, tarefa: null, erro: null });
 
   let tarefaId: string;
   try {
-    ({ tarefa_id: tarefaId } = await (paginaId != null
-      ? limparPagina(paginaId)
-      : limparCapitulo(capituloId, { refazer })));
+    ({ tarefa_id: tarefaId } = await limparCapitulo(capituloId, { refazer }));
   } catch (erro) {
     definir(capituloId, null);
     throw erro;
@@ -103,7 +98,7 @@ export async function iniciarLimpeza(
     await acompanharTarefa(tarefaId, {
       intervaloMs: 1000,
       aoAtualizar: (tarefa) => {
-        definir(capituloId, { capituloId, obraId, paginaId, tarefa, erro: null });
+        definir(capituloId, { capituloId, obraId, tarefa, erro: null });
         // A cada página pronta, a lista mostra "X de Y páginas limpas".
         if (feitoAntes !== null && tarefa.feito !== feitoAntes) atualizarListas();
         feitoAntes = tarefa.feito;
@@ -115,7 +110,7 @@ export async function iniciarLimpeza(
         ? "A limpeza foi interrompida (talvez o app tenha sido fechado). Tente de novo."
         : mensagemDeErro(erro);
     const anterior = limpezas[capituloId];
-    definir(capituloId, { capituloId, obraId, paginaId, tarefa: anterior?.tarefa ?? null, erro: mensagem });
+    definir(capituloId, { capituloId, obraId, tarefa: anterior?.tarefa ?? null, erro: mensagem });
   }
   atualizarListas();
   // O modelo de limpeza pode ter sido baixado agora.

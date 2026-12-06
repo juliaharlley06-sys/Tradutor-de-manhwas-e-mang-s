@@ -343,6 +343,23 @@ def detalhar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
     )
 
 
+@router.patch("/capitulos/{capitulo_id}", response_model=schemas.CapituloResumo)
+def atualizar_capitulo(capitulo_id: int, dados: schemas.CapituloAtualizar, db: Session = Depends(get_db)):
+    """Corrige o número (ou o título) de um capítulo importado com o número errado. Os arquivos
+    ficam na pasta pelo id, então nada muda no disco."""
+    capitulo = _carregar_capitulo(db, capitulo_id)
+    if dados.numero is not None and dados.numero != capitulo.numero:
+        if any(c.numero == dados.numero for c in capitulo.obra.capitulos if c.id != capitulo.id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"Já existe o capítulo {dados.numero:g} nesta obra."
+            )
+        capitulo.numero = dados.numero
+    if "titulo" in dados.model_fields_set:
+        capitulo.titulo = (dados.titulo or "").strip() or None
+    db.commit()
+    return _capitulo_resumo(_carregar_capitulo(db, capitulo_id))
+
+
 @router.delete("/capitulos/{capitulo_id}", status_code=status.HTTP_204_NO_CONTENT)
 def apagar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
     capitulo = _carregar_capitulo(db, capitulo_id)

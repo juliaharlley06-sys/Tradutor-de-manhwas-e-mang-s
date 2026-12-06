@@ -39,6 +39,7 @@ import { ColocarTraducao, type PedidoColocar } from "../components/ColocarTraduc
 import { AvisoErro } from "../components/Dialogo";
 import { DialogoConfirmar } from "../components/DialogoConfirmar";
 import { DialogoTitulo } from "../components/DialogoTitulo";
+import { EditarCapitulo } from "../components/EditarCapitulo";
 import { ExportarCapitulos } from "../components/ExportarCapitulos";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import {
@@ -53,6 +54,7 @@ import {
   IconeLixeira,
   IconeMais,
   IconeMaisAcoes,
+  IconeOrdem,
   IconeProcessar,
   IconeRecomecar,
   IconeTraduzir,
@@ -74,6 +76,7 @@ import {
 } from "../components/ProcessarCapitulo";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { formatarNumero, plural } from "../utils/formatar";
+import { useOrdemCapitulos } from "../utils/useOrdemCapitulos";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
 export function Obra() {
@@ -92,6 +95,9 @@ export function Obra() {
   const [renomeando, setRenomeando] = useState(false);
   const [confirmarApagarObra, setConfirmarApagarObra] = useState(false);
   const [capituloParaApagar, setCapituloParaApagar] = useState<CapituloResumo | null>(null);
+  const [capituloParaEditar, setCapituloParaEditar] = useState<CapituloResumo | null>(null);
+  // Do 1º ao último ou do último ao 1º (escolha guardada no navegador, vale para todas as obras).
+  const [ordem, trocarOrdem] = useOrdemCapitulos();
   const [importando, setImportando] = useState(false);
   // Exportar: a obra (escolhe os capítulos) ou um capítulo só (pelo menu "⋯").
   const [exportando, setExportando] = useState<{ capitulo: CapituloResumo | null } | null>(null);
@@ -189,6 +195,8 @@ export function Obra() {
       : { estado: "esperando", tarefa: null };
   };
   const importado = capitulos.find((c) => c.id === importadoId);
+  // A API manda do 1º ao último.
+  const capitulosNaOrdem = ordem === "decrescente" ? [...capitulos].reverse() : capitulos;
 
   return (
     <Layout>
@@ -300,8 +308,25 @@ export function Obra() {
       {/* Capítulos */}
       <section className="mt-10" aria-labelledby="titulo-capitulos">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div id="titulo-capitulos">
-            <TituloSecao>Capítulos</TituloSecao>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div id="titulo-capitulos">
+              <TituloSecao>Capítulos</TituloSecao>
+            </div>
+            {capitulos.length > 1 && (
+              <Botao
+                variante="fantasma"
+                tamanho="sm"
+                onClick={trocarOrdem}
+                className="-ml-1 gap-1.5"
+                title={ordem === "crescente" ? "Clique para mostrar do último ao 1º" : "Clique para mostrar do 1º ao último"}
+              >
+                <IconeOrdem tamanho={16} />
+                <span>
+                  <span className="font-normal">Ordem:</span>{" "}
+                  {ordem === "crescente" ? "do 1º ao último" : "do último ao 1º"}
+                </span>
+              </Botao>
+            )}
           </div>
           {faltam.length > 0 && (
             <Botao
@@ -363,7 +388,7 @@ export function Obra() {
           </div>
         ) : (
           <ol className="mt-5 grid gap-3">
-            {capitulos.map((capitulo) => (
+            {capitulosNaOrdem.map((capitulo) => (
               <LinhaCapitulo
                 key={capitulo.id}
                 capitulo={capitulo}
@@ -394,6 +419,7 @@ export function Obra() {
                   setPedidoColocar({ capituloId: capitulo.id, numero: capitulo.numero, refazer })
                 }
                 aoExportar={() => setExportando({ capitulo })}
+                aoEditar={() => setCapituloParaEditar(capitulo)}
                 aoApagar={() => {
                   apagarCapitulo.reset();
                   setCapituloParaApagar(capitulo);
@@ -483,6 +509,13 @@ export function Obra() {
         aoSalvar={(titulo) => renomear.mutate(titulo, { onSuccess: () => setRenomeando(false) })}
       />
 
+      <EditarCapitulo
+        capitulo={capituloParaEditar}
+        obraId={id}
+        numerosExistentes={capitulos.map((c) => c.numero)}
+        aoFechar={() => setCapituloParaEditar(null)}
+      />
+
       <DialogoConfirmar
         aberto={confirmarApagarObra}
         aoFechar={() => setConfirmarApagarObra(false)}
@@ -547,9 +580,6 @@ type Rodando = {
   tarefa: Tarefa | null;
 } | null;
 
-/** Etapa da trilha de uma inserção: a limpeza que vem antes (página avulsa) conta como "Limpeza". */
-const etapaDaInsercao = (insercao: Insercao) => (insercao.fase === "limpar" ? 2 : 3);
-
 function LinhaCapitulo({
   capitulo,
   destacado,
@@ -565,6 +595,7 @@ function LinhaCapitulo({
   aoLimpar,
   aoColocar,
   aoExportar,
+  aoEditar,
   aoApagar,
 }: {
   capitulo: CapituloResumo;
@@ -581,6 +612,7 @@ function LinhaCapitulo({
   aoLimpar: (refazer: boolean) => void;
   aoColocar: (refazer: boolean) => void;
   aoExportar: () => void;
+  aoEditar: () => void;
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
@@ -588,7 +620,6 @@ function LinhaCapitulo({
   const temPaginas = capitulo.total_paginas > 0;
   const feito = estadoDoCapitulo(capitulo);
   const pronto = capituloPronto(feito);
-  const linkRevisar = `/capitulos/${capitulo.id}/textos`;
 
   // O que está rodando agora (só uma tarefa por capítulo de cada vez).
   const rodando: Rodando = processamentoEmAndamento(processamento)
@@ -602,7 +633,7 @@ function LinhaCapitulo({
         : limpezaEmAndamento(limpeza)
           ? { tipo: "limpar", etapa: 2, tarefa: limpeza.tarefa }
           : insercaoEmAndamento(insercao)
-            ? { tipo: "colocar", etapa: etapaDaInsercao(insercao), tarefa: insercao.tarefa }
+            ? { tipo: "colocar", etapa: 3, tarefa: insercao.tarefa }
             : null;
 
   // Onde parou, se a última tarefa deu erro.
@@ -619,7 +650,7 @@ function LinhaCapitulo({
           : limpeza && limpezaTerminou(limpeza) && erroDaLimpeza(limpeza)
             ? { etapa: 2, mensagem: erroDaLimpeza(limpeza) ?? "" }
             : insercao && insercaoTerminou(insercao) && erroDaInsercao(insercao)
-              ? { etapa: etapaDaInsercao(insercao), mensagem: erroDaInsercao(insercao) ?? "" }
+              ? { etapa: 3, mensagem: erroDaInsercao(insercao) ?? "" }
               : null;
 
   function verAndamento() {
@@ -628,7 +659,6 @@ function LinhaCapitulo({
     else if (rodando.tipo === "ler") aoLerTexto(false);
     else if (rodando.tipo === "traduzir") aoTraduzir(false);
     else if (rodando.tipo === "limpar") aoLimpar(false);
-    // A atualização de uma página só (feita na revisão) não tem janela própria: abre a do capítulo.
     else aoColocar(false);
   }
 
@@ -651,7 +681,7 @@ function LinhaCapitulo({
             icone: <IconeBalao tamanho={17} />,
             aoEscolher: () => aoLerTexto(feito.texto),
             desabilitado: ocupado,
-            dica: dicaOcupado ?? (feito.texto ? "Apaga as correções feitas à mão." : undefined),
+            dica: dicaOcupado ?? (feito.texto ? "Lê todas as páginas de novo, do zero." : undefined),
           },
           {
             rotulo: tudoTraduzido ? "Traduzir de novo" : traduzidos > 0 ? "Traduzir o resto" : "Traduzir",
@@ -662,9 +692,7 @@ function LinhaCapitulo({
               dicaOcupado ??
               (totalBlocos === 0
                 ? "Depois de ler o texto."
-                : tudoTraduzido
-                  ? "As traduções corrigidas à mão ficam."
-                  : undefined),
+                : undefined),
           },
           {
             rotulo: tudoLimpo ? "Limpar de novo" : limpas > 0 ? "Limpar o resto" : "Limpar as páginas",
@@ -704,6 +732,13 @@ function LinhaCapitulo({
           { tipo: "separador" },
         ] satisfies ItemMenu[])
       : []),
+    {
+      rotulo: "Editar número e título",
+      icone: <IconeLapis tamanho={17} />,
+      aoEscolher: aoEditar,
+      dica: "Para corrigir o número do capítulo.",
+    },
+    { tipo: "separador" },
     {
       rotulo: "Apagar capítulo",
       icone: <IconeLixeira tamanho={17} />,
@@ -761,35 +796,8 @@ function LinhaCapitulo({
         </span>
       </Link>
 
-      {/* Ação principal (Processar / Continuar / Ver andamento), Revisar e o menu das etapas avulsas */}
+      {/* Ação principal (Processar / Continuar / Ver andamento) e o menu das outras ações */}
       <div className="flex items-center justify-end gap-1.5 sm:flex-nowrap">
-        {/* Traduções com aviso "Conferir": leva direto ao primeiro texto na revisão */}
-        {capitulo.textos_para_conferir > 0 && !rodando && (
-          <Link
-            to={`${linkRevisar}?conferir`}
-            title="Fiquei em dúvida em algumas traduções. Clique para ver na revisão."
-            aria-label={`Capítulo ${numero}: ${plural(capitulo.textos_para_conferir, "texto", "textos")} para conferir`}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-peonia-forte/60 bg-rosa-bebe py-0.5 pr-2.5 pl-1 text-xs font-medium text-espresso transition-colors hover:bg-peonia"
-          >
-            <span
-              aria-hidden="true"
-              className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rosa-escuro px-1 text-[0.7rem] font-bold text-white tabular-nums"
-            >
-              {capitulo.textos_para_conferir}
-            </span>
-            para conferir
-          </Link>
-        )}
-        {capitulo.paginas_lidas > 0 && !rodando && (
-          <Link
-            to={linkRevisar}
-            className={classesBotao(pronto ? "secundario" : "fantasma", "sm")}
-            aria-label={`Revisar o capítulo ${numero}`}
-          >
-            <IconeBalao tamanho={17} />
-            Revisar
-          </Link>
-        )}
         {temPaginas &&
           (rodando?.tipo === "fila" ? (
             <Link
@@ -838,7 +846,7 @@ function LinhaCapitulo({
           ) : null)}
         <Menu
           rotulo={`Mais ações do capítulo ${numero}`}
-          title="Fazer uma etapa só, baixar ou apagar"
+          title="Fazer uma etapa só, baixar, editar ou apagar"
           conteudo={<IconeMaisAcoes tamanho={20} />}
           classeBotao="w-9"
           itens={itensMenu}

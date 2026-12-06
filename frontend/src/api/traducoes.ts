@@ -80,14 +80,11 @@ export async function iniciarTraducao(
     obraId,
     refazer = false,
     motor = null,
-    blocos,
   }: {
     capituloId: number;
     obraId: number;
     refazer?: boolean;
     motor?: Motor | null;
-    /** Só estes textos (ex.: depois de ensinar uma palavra no glossário). */
-    blocos?: number[];
   },
 ): Promise<void> {
   const atual = traducoes[capituloId];
@@ -101,7 +98,6 @@ export async function iniciarTraducao(
     ({ tarefa_id: tarefaId } = await traduzirCapitulo(capituloId, {
       refazer,
       ...(motor ? { motor } : {}),
-      ...(blocos ? { blocos } : {}),
     }));
   } catch (erro) {
     definir(capituloId, null);

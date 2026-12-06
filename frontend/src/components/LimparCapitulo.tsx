@@ -24,8 +24,8 @@ import { Carregando } from "./Estados";
 import { IconeBaixar, IconeBorracha, IconeLivro, IconeRecomecar } from "./Icones";
 import { Mascote } from "./Mascote";
 
-/** Explicação de uma linha, usada também nas telas. */
-export const EXPLICACAO_LIMPEZA =
+/** Explicação de uma linha do que a limpeza faz. */
+const EXPLICACAO_LIMPEZA =
   "A limpeza apaga o texto original da página e reconstrói o desenho por trás. A imagem original fica guardada.";
 
 export interface PedidoLimpeza {
@@ -33,8 +33,6 @@ export interface PedidoLimpeza {
   numero: number;
   /** true = "Limpar de novo" (todas as páginas lidas, do zero). */
   refazer: boolean;
-  /** Limpar só esta página (ex.: ela mudou depois da limpeza). */
-  pagina?: { id: number; numero: number };
 }
 
 interface PropsLimpar {
@@ -42,8 +40,6 @@ interface PropsLimpar {
   pedido: PedidoLimpeza | null;
   obraId: number;
   aoFechar: () => void;
-  /** Mostra o botão "Ver páginas limpas" no fim (leva ao leitor). */
-  oferecerLeitor?: boolean;
 }
 
 export function LimparCapitulo({ pedido, ...resto }: PropsLimpar) {
@@ -53,8 +49,8 @@ export function LimparCapitulo({ pedido, ...resto }: PropsLimpar) {
 
 type Fase = "preparar" | "acompanhar";
 
-function JanelaLimpar({ pedido, obraId, aoFechar, oferecerLeitor = true }: PropsLimpar & { pedido: PedidoLimpeza }) {
-  const { capituloId, numero, refazer, pagina } = pedido;
+function JanelaLimpar({ pedido, obraId, aoFechar }: PropsLimpar & { pedido: PedidoLimpeza }) {
+  const { capituloId, numero, refazer } = pedido;
   const cliente = useQueryClient();
   const modelo = useModeloLimpeza();
   const limpeza = useLimpeza(capituloId);
@@ -78,13 +74,11 @@ function JanelaLimpar({ pedido, obraId, aoFechar, oferecerLeitor = true }: Props
     setFase("acompanhar");
     setAcompanhando(true);
     esquecerLimpeza(capituloId); // tira da memória uma limpeza antiga que já terminou
-    iniciarLimpeza(cliente, { capituloId, obraId, refazer: refazerAgora, paginaId: pagina?.id ?? null }).catch(
-      (erro) => {
-        setAcompanhando(false);
-        setOcupado(capituloOcupado(erro));
-        setErroInicio(mensagemDeErro(erro));
-      },
-    );
+    iniciarLimpeza(cliente, { capituloId, obraId, refazer: refazerAgora }).catch((erro) => {
+      setAcompanhando(false);
+      setOcupado(capituloOcupado(erro));
+      setErroInicio(mensagemDeErro(erro));
+    });
   }
 
   useEffect(() => {
@@ -110,8 +104,8 @@ function JanelaLimpar({ pedido, obraId, aoFechar, oferecerLeitor = true }: Props
     <Dialogo
       aberto
       aoFechar={fechar}
-      titulo={pagina ? "Limpar esta página" : refazer ? "Limpar de novo" : "Limpar as páginas"}
-      descricao={pagina ? `${capituloTexto} · Página ${pagina.numero}` : capituloTexto}
+      titulo={refazer ? "Limpar de novo" : "Limpar as páginas"}
+      descricao={capituloTexto}
     >
       {fase === "preparar" &&
         (modelo.isPending || !precisaConfirmar ? (
@@ -119,10 +113,9 @@ function JanelaLimpar({ pedido, obraId, aoFechar, oferecerLeitor = true }: Props
         ) : (
           <>
             <p className="text-[0.95rem] leading-relaxed text-cacau">{EXPLICACAO_LIMPEZA}</p>
-            {refazer && !pagina && (
+            {refazer && (
               <p className="mt-3 text-[0.95rem] leading-relaxed text-cacau">
-                Vou limpar outra vez todas as páginas lidas do {capituloTexto.toLowerCase()}, do zero. Vale a pena
-                quando você mudou os textos ou as escolhas de apagar e manter.
+                Vou limpar outra vez todas as páginas lidas do {capituloTexto.toLowerCase()}, do zero.
               </p>
             )}
             {vaiBaixar && modelo.data && (
@@ -154,7 +147,7 @@ function JanelaLimpar({ pedido, obraId, aoFechar, oferecerLeitor = true }: Props
                 ) : (
                   <IconeBorracha tamanho={18} />
                 )}
-                {vaiBaixar ? "Baixar e limpar" : refazer && !pagina ? "Limpar de novo" : "Limpar"}
+                {vaiBaixar ? "Baixar e limpar" : refazer ? "Limpar de novo" : "Limpar"}
               </Botao>
             </RodapeDialogo>
           </>
@@ -189,20 +182,18 @@ function JanelaLimpar({ pedido, obraId, aoFechar, oferecerLeitor = true }: Props
                   Limpar o que faltou
                 </Botao>
               )}
-              <Botao variante="secundario" onClick={fechar} data-autofocus={oferecerLeitor ? undefined : true}>
-                {oferecerLeitor ? "Fechar" : "Pronto"}
+              <Botao variante="secundario" onClick={fechar}>
+                Fechar
               </Botao>
-              {oferecerLeitor && (
-                <Link
-                  to={`/capitulos/${capituloId}?versao=limpa`}
-                  onClick={() => esquecerLimpeza(capituloId)}
-                  className={classesBotao("primario")}
-                  autoFocus
-                >
-                  <IconeLivro tamanho={18} />
-                  Ver páginas limpas
-                </Link>
-              )}
+              <Link
+                to={`/capitulos/${capituloId}?versao=limpa`}
+                onClick={() => esquecerLimpeza(capituloId)}
+                className={classesBotao("primario")}
+                autoFocus
+              >
+                <IconeLivro tamanho={18} />
+                Ver páginas limpas
+              </Link>
             </RodapeDialogo>
           </>
         ) : (
@@ -257,7 +248,7 @@ function Concluido({ limpeza }: { limpeza: Limpeza }) {
     <div className="flex flex-col items-center py-2 text-center">
       <Mascote humor="feliz" tamanho={84} />
       <p role="status" className="mt-3 font-titulo text-[1.7rem] leading-tight font-semibold text-espresso italic">
-        {limpeza.paginaId != null ? "Página limpa!" : "Páginas limpas!"}{" "}
+        Páginas limpas!{" "}
         {/* Kaomoji na fonte arredondada: na serifada itálica os sinais ficam tortos */}
         <span aria-hidden="true" className="font-sans text-xl not-italic">
           ( ˶ᵔ ᵕ ᵔ˶ )

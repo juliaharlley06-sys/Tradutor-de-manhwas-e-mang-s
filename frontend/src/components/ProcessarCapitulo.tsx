@@ -30,7 +30,7 @@ import { Carregando } from "./Estados";
 import { IconeBaixar, IconeLivro, IconeProcessar, IconeRecomecar, IconeVisto } from "./Icones";
 import { EscolhaIdioma } from "./Idioma";
 import { Mascote } from "./Mascote";
-import { RecadoConferir, SemChave } from "./TraduzirCapitulo";
+import { RecadoConfereSozinho, SemChave } from "./TraduzirCapitulo";
 
 /** Nomes curtos dos 4 passos, para a linha "Ler → Traduzir → Limpar → Escrever". */
 const NOMES_CURTOS = ["Ler", "Traduzir", "Limpar", "Escrever"] as const;
@@ -84,8 +84,6 @@ interface PropsProcessar {
   obraId: number;
   idiomaObra: Idioma | null;
   aoFechar: () => void;
-  /** Mostra o botão "Revisar" no fim (não faz sentido dentro da própria revisão). */
-  oferecerRevisao?: boolean;
 }
 
 export function ProcessarCapitulo({ pedido, ...resto }: PropsProcessar) {
@@ -101,7 +99,6 @@ function JanelaProcessar({
   obraId,
   idiomaObra,
   aoFechar,
-  oferecerRevisao = true,
 }: PropsProcessar & { pedido: PedidoProcessamento }) {
   const { capituloId, numero, feito, iniciarJa = false } = pedido;
   const cliente = useQueryClient();
@@ -301,17 +298,8 @@ function JanelaProcessar({
             <Concluido processamento={atual} />
             <RodapeDialogo>
               <Botao variante="secundario" onClick={fechar}>
-                {oferecerRevisao ? "Fechar" : "Pronto"}
+                Fechar
               </Botao>
-              {oferecerRevisao && (
-                <Link
-                  to={`/capitulos/${capituloId}/textos`}
-                  onClick={() => esquecerProcessamento(capituloId)}
-                  className={classesBotao("secundario")}
-                >
-                  Revisar
-                </Link>
-              )}
               <Link
                 to={`/capitulos/${capituloId}?versao=traduzida`}
                 onClick={() => esquecerProcessamento(capituloId)}
@@ -608,7 +596,7 @@ function Concluido({ processamento }: { processamento: Processamento }) {
           {aviso}
         </p>
       )}
-      <RecadoConferir obraId={processamento.obraId} capituloId={processamento.capituloId} />
+      <RecadoConfereSozinho />
     </div>
   );
 }

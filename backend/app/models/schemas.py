@@ -20,6 +20,13 @@ class ObraAtualizar(BaseModel):
     idioma_original: Idioma | None = None
 
 
+class CapituloAtualizar(BaseModel):
+    """Só os campos enviados são alterados. `titulo` vazio ou null tira o título."""
+
+    numero: float | None = Field(default=None, ge=0, le=100000)
+    titulo: str | None = Field(default=None, max_length=300)
+
+
 class ObraResumo(BaseModel):
     """Obra como aparece na biblioteca."""
 

@@ -1,20 +1,18 @@
 // Ganchos do TanStack Query: buscam e guardam em memória os dados da API.
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  adicionarBloco,
   adicionarNaFila,
-  apagarBloco,
   apagarCapitulo,
   apagarObra,
   apagarTermo,
+  atualizarCapitulo,
   buscarCapitulo,
   buscarConfiguracaoIA,
   buscarFila,
   buscarModeloLimpeza,
   buscarObra,
   buscarTarefa,
-  corrigirBloco,
   corrigirTermo,
   criarObra,
   criarTermo,
@@ -30,12 +28,9 @@ import {
   tirarDaFila,
 } from "./cliente";
 import type {
-  AreaNova,
-  Bloco,
-  CapituloDetalhe,
   ConfiguracaoIA,
-  CorrecaoBloco,
   CorrecaoTermo,
+  EdicaoCapitulo,
   Fila,
   Idioma,
   ObraDetalhe,
@@ -127,6 +122,21 @@ export function useApagarCapitulo(obraId: number) {
   });
 }
 
+/** Corrige o número e/ou o título de um capítulo; a lista da obra se reorganiza sozinha. */
+export function useEditarCapitulo(obraId: number) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, dados }: { id: number; dados: EdicaoCapitulo }) => atualizarCapitulo(id, dados),
+    onSuccess: () => {
+      cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
+      cliente.invalidateQueries({ queryKey: chaves.obras });
+      // O número e o título aparecem no leitor (e nos vizinhos "anterior/próximo") e na fila.
+      cliente.invalidateQueries({ queryKey: ["capitulo"] });
+      cliente.invalidateQueries({ queryKey: chaves.fila });
+    },
+  });
+}
+
 export function useDefinirIdioma(obraId: number) {
   const cliente = useQueryClient();
   return useMutation({
@@ -137,90 +147,6 @@ export function useDefinirIdioma(obraId: number) {
         antiga ? { ...antiga, idioma_original: obra.idioma_original } : antiga,
       );
       cliente.invalidateQueries({ queryKey: chaves.obras });
-    },
-  });
-}
-
-// ---------- Textos (blocos) da revisão ----------
-
-/** Troca os blocos de uma página no capítulo guardado em memória. */
-function mudarBlocos(
-  cliente: QueryClient,
-  capituloId: number,
-  paginaId: number,
-  mudar: (blocos: Bloco[]) => Bloco[],
-) {
-  cliente.setQueryData<CapituloDetalhe>(chaves.capitulo(capituloId), (capitulo) =>
-    capitulo
-      ? {
-          ...capitulo,
-          paginas: capitulo.paginas.map((p) => (p.id === paginaId ? { ...p, blocos: mudar(p.blocos) } : p)),
-        }
-      : capitulo,
-  );
-}
-
-/**
- * A página tinha a tradução nos balões: passa a mostrar na hora que a imagem precisa ser atualizada.
- * Devolve true se a página estava em dia (e agora ficou desatualizada).
- */
-function marcarInsercaoDesatualizada(cliente: QueryClient, capituloId: number, paginaId: number): boolean {
-  const capitulo = cliente.getQueryData<CapituloDetalhe>(chaves.capitulo(capituloId));
-  if (!capitulo?.paginas.some((p) => p.id === paginaId && p.insercao === "feita")) return false;
-  cliente.setQueryData<CapituloDetalhe>(chaves.capitulo(capituloId), {
-    ...capitulo,
-    paginas: capitulo.paginas.map((p) => (p.id === paginaId ? { ...p, insercao: "desatualizada" } : p)),
-  });
-  return true;
-}
-
-/** Recarrega o capítulo (a ordem dos textos pode ter mudado) e a contagem de textos na obra. */
-function recarregarDepoisDeMudar(cliente: QueryClient, capituloId: number) {
-  cliente.invalidateQueries({ queryKey: chaves.capitulo(capituloId) });
-  cliente.invalidateQueries({ queryKey: ["obra"] });
-}
-
-export function useCorrigirBloco(capituloId: number) {
-  const cliente = useQueryClient();
-  return useMutation({
-    mutationFn: ({ bloco, correcao }: { bloco: Bloco; correcao: CorrecaoBloco }) => corrigirBloco(bloco.id, correcao),
-    onSuccess: (novo, { bloco, correcao }) => {
-      mudarBlocos(cliente, capituloId, novo.pagina_id, (blocos) => blocos.map((b) => (b.id === novo.id ? novo : b)));
-      // A tradução mudou numa página que já tinha a tradução nos balões: a imagem ficou desatualizada
-      // (mostra o aviso "Atualizar esta página" na hora, sem esperar recarregar).
-      const imagemMudou =
-        novo.traducao !== bloco.traducao && marcarInsercaoDesatualizada(cliente, capituloId, novo.pagina_id);
-      // Mudou o texto, a área ou o apagar/manter: a limpeza da página pode ter ficado desatualizada.
-      const soTraducao = Object.keys(correcao).every((campo) => campo === "traducao" || campo === "conferido");
-      // Um texto passou a ter (ou deixou de ter) tradução ou aviso "Conferir": atualiza as contagens
-      // ("X de Y traduzidos", "N para conferir").
-      const mudouContagem =
-        Boolean(bloco.traducao) !== Boolean(novo.traducao) ||
-        (bloco.alertas?.length ?? 0) > 0 !== (novo.alertas?.length ?? 0) > 0;
-      // (Imagem desatualizada também muda a contagem de páginas prontas.)
-      if (!soTraducao || mudouContagem || imagemMudou) recarregarDepoisDeMudar(cliente, capituloId);
-    },
-  });
-}
-
-export function useApagarBloco(capituloId: number) {
-  const cliente = useQueryClient();
-  return useMutation({
-    mutationFn: (bloco: Bloco) => apagarBloco(bloco.id),
-    onSuccess: (_resultado, bloco) => {
-      mudarBlocos(cliente, capituloId, bloco.pagina_id, (blocos) => blocos.filter((b) => b.id !== bloco.id));
-      recarregarDepoisDeMudar(cliente, capituloId);
-    },
-  });
-}
-
-export function useAdicionarBloco(capituloId: number) {
-  const cliente = useQueryClient();
-  return useMutation({
-    mutationFn: ({ paginaId, area }: { paginaId: number; area: AreaNova }) => adicionarBloco(paginaId, area),
-    onSuccess: (novo) => {
-      mudarBlocos(cliente, capituloId, novo.pagina_id, (blocos) => [...blocos, novo]);
-      recarregarDepoisDeMudar(cliente, capituloId);
     },
   });
 }

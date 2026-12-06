@@ -28,69 +28,19 @@ export interface CapituloResumo {
   paginas_limpas: number;
   /** Páginas com a tradução colocada nos balões e em dia (as "desatualizadas" não contam). */
   paginas_prontas: number;
-  /** Traduções com o aviso "Conferir" que a usuária ainda não conferiu. */
-  textos_para_conferir: number;
   capa_url: string | null;
   criado_em: string;
 }
 
+/** Correção de um capítulo (PATCH /api/capitulos/{id}): só o que for enviado muda. */
+export interface EdicaoCapitulo {
+  numero?: number;
+  /** Vazio ou null tira o título. */
+  titulo?: string | null;
+}
+
 export interface ObraDetalhe extends ObraResumo {
   capitulos: CapituloResumo[];
-}
-
-/**
- * Por que vale conferir uma tradução:
- * "ingles" = alguma palavra ficou em inglês; "sobra" = um pedaço ficou sem traduzir;
- * "a_mais" = a tradução tem coisa que não está no original; "a_menos" = pulou um pedaço;
- * "sentido" = traduzindo de volta, o sentido ficou diferente.
- */
-export type TipoAlerta = "ingles" | "sobra" | "a_mais" | "a_menos" | "sentido";
-
-/** Um aviso "Conferir" de uma tradução. */
-export interface Alerta {
-  tipo: TipoAlerta;
-  /** Frase pronta, em português, para mostrar. */
-  mensagem: string;
-  /** Só no "ingles": as palavras que ficaram em inglês, como aparecem na tradução (ex.: ["REAPER"]). */
-  palavras: string[];
-}
-
-/**
- * Uma área de texto encontrada numa página (normalmente um balão).
- * Coordenadas em pixels da imagem original.
- */
-export interface Bloco {
-  id: number;
-  pagina_id: number;
-  /** Ordem de leitura na página (começa em 1). */
-  ordem: number;
-  x: number;
-  y: number;
-  largura: number;
-  altura: number;
-  texto_original: string;
-  /** De 0 a 1; abaixo de 0.8 vale conferir. */
-  confianca: number;
-  vertical: boolean;
-  /** true quando a usuária corrigiu ou desenhou a área. */
-  editado: boolean;
-  /** null = ainda não traduzido. */
-  traducao: string | null;
-  /** true quando a usuária corrigiu a tradução à mão (a IA nunca sobrescreve). */
-  traducao_editada: boolean;
-  /** Escolha da usuária para a limpeza: apagar do desenho (true), manter (false) ou automático (null). */
-  apagar: boolean | null;
-  /** O app acha que é um pedaço do desenho lido por engano (ex.: "公", "000"): o automático não apaga. */
-  parece_desenho: boolean;
-  /** Marca d'água, endereço de site ou crédito do grupo (ex.: "VISIT OUR WEBSITE"): nunca é traduzido;
-   * o automático apaga da imagem e não escreve nada no lugar. */
-  marca_dagua: boolean;
-  /** Decisão final: este texto vai ser apagado na limpeza? */
-  sera_apagado: boolean;
-  /** Avisos "Conferir" da tradução. Vem vazio se já foi conferida, se não tem tradução ou se fica no desenho. */
-  alertas: Alerta[];
-  /** A usuária disse que a tradução "Está certa". */
-  conferido: boolean;
 }
 
 /** Limpeza de uma página: não feita, feita, ou feita mas os textos mudaram depois ("desatualizada"). */
@@ -116,7 +66,6 @@ export interface Pagina {
   /** Imagem com a tradução nos balões (já com "?versao=traduzida&v=…"); null enquanto não foi feita. */
   imagem_traduzida_url: string | null;
   insercao: EstadoInsercao;
-  blocos: Bloco[];
 }
 
 export interface CapituloDetalhe extends CapituloResumo {
@@ -141,35 +90,9 @@ export interface PedidoImportacaoUrl {
 export interface PedidoLerTexto {
   /** Se vier, também vira o idioma da obra. */
   idioma?: Idioma | null;
-  /** true = lê de novo as páginas já lidas (apaga as correções feitas à mão). */
+  /** true = lê de novo as páginas já lidas, do zero. */
   refazer?: boolean;
 }
-
-/** Retângulo desenhado pela usuária, em pixels da imagem original. */
-export interface AreaNova {
-  x: number;
-  y: number;
-  largura: number;
-  altura: number;
-}
-
-/** Correção de um bloco: só o que for enviado muda. */
-export interface CorrecaoBloco {
-  texto_original?: string;
-  /** Tradução corrigida à mão (marca `traducao_editada`). */
-  traducao?: string;
-  /** Na limpeza: "sim" = apagar do desenho, "nao" = manter, "auto" = o app decide. */
-  apagar?: EscolhaApagar;
-  /** true = "Está certo" (o aviso "Conferir" some); false = volta a mostrar o aviso. */
-  conferido?: boolean;
-  x?: number;
-  y?: number;
-  largura?: number;
-  altura?: number;
-}
-
-/** Escolha de apagar ou manter um texto na limpeza. */
-export type EscolhaApagar = "sim" | "nao" | "auto";
 
 /** Pedido do "Processar capítulo" (ler → traduzir → limpar → colocar a tradução, numa tarefa só). */
 export interface PedidoProcessar {
@@ -266,12 +189,10 @@ export interface ResultadoTesteIA {
 
 /** Pedido para traduzir um capítulo (POST /api/capitulos/{id}/traduzir). */
 export interface PedidoTraduzir {
-  /** true = traduz de novo o que já foi traduzido automaticamente (as correções feitas à mão ficam). */
+  /** true = traduz de novo o que já foi traduzido automaticamente. */
   refazer?: boolean;
   /** Tradutor desta vez; vazio = o padrão das Configurações. */
   motor?: Motor;
-  /** Só estes textos (ex.: depois de ensinar uma palavra no glossário), menos os corrigidos à mão. */
-  blocos?: number[];
 }
 
 // ---------- Glossário da obra ----------
