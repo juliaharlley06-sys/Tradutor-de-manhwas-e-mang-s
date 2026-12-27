@@ -41,6 +41,7 @@ class Tarefa:
 _tarefas: dict[str, Tarefa] = {}
 _trava = threading.Lock()
 _capitulos_ocupados: set[int] = set()
+_rodando = 0  # tarefas rodando agora (em `executar`)
 
 
 def obter(tarefa_id: str) -> dict | None:
@@ -61,6 +62,12 @@ def atualizar(tarefa_id: str, **campos) -> None:
                 tarefa.avisos.append(aviso)
         for nome, valor in campos.items():
             setattr(tarefa, nome, valor)
+
+
+def em_andamento() -> int:
+    """Quantas tarefas estão trabalhando agora (o ícone do Mochi pergunta antes de fechar o app)."""
+    with _trava:
+        return _rodando
 
 
 def capitulo_ocupado(capitulo_id: int) -> bool:
@@ -84,6 +91,9 @@ def criar(capitulo_id: int | None = None) -> str:
 def executar(tarefa_id: str, trabalho: Callable[[str], None], capitulo_id: int | None = None) -> None:
     """Roda `trabalho(tarefa_id)` aqui mesmo. Erros do tipo ErroImportacao viram mensagem amigável;
     outros viram uma mensagem genérica (e seguem adiante)."""
+    global _rodando
+    with _trava:
+        _rodando += 1
     try:
         trabalho(tarefa_id)
     except ErroImportacao as erro:
@@ -92,8 +102,9 @@ def executar(tarefa_id: str, trabalho: Callable[[str], None], capitulo_id: int |
         atualizar(tarefa_id, estado="erro", erro="Aconteceu um erro inesperado. Tente de novo.")
         raise
     finally:
-        if capitulo_id is not None:
-            with _trava:
+        with _trava:
+            _rodando -= 1
+            if capitulo_id is not None:
                 _capitulos_ocupados.discard(capitulo_id)
 
 

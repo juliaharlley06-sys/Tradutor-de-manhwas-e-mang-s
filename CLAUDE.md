@@ -119,6 +119,12 @@ Frontend (dentro de `frontend/`):
 - Rodar (http://localhost:5173): `npm run dev` — o Vite encaminha `/api` para o backend.
 - Build e checagem de tipos: `npm run build`
 
+Como a usuária abre o app (ela não quer janelas pretas):
+- **Atalho da Área de Trabalho** ("Tradutor de Manhwas") → `backend\.venv\Scripts\pythonw.exe Tradutor.pyw`. Sem janela nenhuma: prepara as peças só quando `requirements.txt`/`package*.json` mudam (marca em `data/lancador.json`), liga o backend (127.0.0.1:8000) e o Vite (localhost:5173, `node node_modules/vite/bin/vite.js`) escondidos, espera os dois responderem e abre o navegador. O Mochi fica na área de notificação (pystray): clique = abrir; botão direito → "Fechar o Tradutor" (pergunta antes se `GET /api/ocupado` diz que algo está rodando; a fila continua na próxima vez). Um só por vez (mutex); abrir de novo só abre o navegador. Se o app parar sozinho, o Mochi avisa e clicar nele liga de novo. Registros em `data/logs/` (backend, interface, preparar-*), erros em caixa de mensagem.
+- `Abrir Tradutor.bat`: o mesmo com as janelas à vista (primeira vez, quando o venv ainda não existe, e para consertos).
+- Testar o lançador só em outras portas: `TRADUTOR_PORTA_BACKEND`, `TRADUTOR_PORTA_INTERFACE` (o `vite.config.ts` lê a do backend), `TRADUTOR_DATA_DIR` temporária e `TRADUTOR_SEM_NAVEGADOR=1`.
+- O app abre **só no próprio computador** (acesso pelo iPad/rede e site na internet foram desfeitos a pedido dela; não propor de novo sem ela pedir).
+
 ## Como as partes já prontas funcionam
 
 - **Biblioteca:** obras → capítulos → páginas, no SQLite em `data/biblioteca.db`. As imagens originais ficam em `data/obras/<obra>/capitulos/<capitulo>/originais/0001.png…`, com os mesmos bytes recebidos (nunca recomprimir). Rotas em `backend/app/api/biblioteca.py`. `PATCH /api/capitulos/{id}` corrige número/título (409 se o número já existe; os arquivos ficam na pasta pelo id, nada muda no disco). A ordem dos capítulos (crescente/decrescente) é só da interface, guardada no navegador.

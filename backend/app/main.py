@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from app.api import biblioteca, exportacao, fila, insercao, limpeza, processamento, textos, traducao
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
-from app.services import capas
+from app.services import capas, tarefas
 from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
 
 
@@ -36,3 +36,10 @@ app.include_router(exportacao.router)
 def health() -> dict[str, str]:
     """Verifica se o backend está no ar."""
     return {"status": "ok", "mensagem": "Backend do tradutor funcionando"}
+
+
+@app.get("/api/ocupado")
+def ocupado() -> dict[str, bool]:
+    """Se o app está trabalhando agora (lendo, traduzindo, limpando…). O ícone do Mochi, perto do
+    relógio, pergunta antes de fechar o app no meio de um capítulo."""
+    return {"trabalhando": tarefas.em_andamento() > 0}
