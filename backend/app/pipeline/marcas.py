@@ -83,3 +83,47 @@ def e_anuncio(texto: str) -> bool:
     """Propaganda do grupo ("READ MORE CHAPTERS ON…", "SUPPORT US…"): o painel inteiro em volta
     pode ser apagado (ver limpeza.limpar_pagina)."""
     return bool(_ANUNCIO.search(texto))
+
+
+# ---------- Texto de outra escrita ----------
+# Numa obra em inglês feita de um mangá japonês, sobra japonês desenhado: o título na capa, placas,
+# sons. Ele é parte da arte: não é traduzido nem apagado. (O tradutor devolvia o japonês com um
+# pedaço em português no fim, e a fonte não tem essas letras: saíam quadradinhos na capa.)
+
+_KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]")
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_HANGUL = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
+
+
+class ContextoDoCapitulo(frozenset):
+    """Os nomes de site do capítulo (continua sendo o frozenset de antes) e o idioma da obra, que
+    decide o que é texto de outra escrita. Vem de `services.capitulos.sites_do_capitulo`."""
+
+    idioma: str | None
+
+    def __new__(cls, sites: Iterable[str] = (), idioma: str | None = None):
+        contexto = super().__new__(cls, sites)
+        contexto.idioma = idioma
+        return contexto
+
+
+def idioma_do_contexto(sites: frozenset[str]) -> str | None:
+    return getattr(sites, "idioma", None)
+
+
+def de_outra_escrita(texto: str, idioma: str | None) -> bool:
+    """O texto está (mais da metade das letras) numa escrita que não é a da obra: japonês, chinês ou
+    coreano numa obra em inglês, coreano numa japonesa ou chinesa, japonês numa coreana."""
+    if not idioma:
+        return False
+    letras = sum(1 for c in texto if c.isalpha())
+    if not letras:
+        return False
+    kana, han, hangul = (len(r.findall(texto)) for r in (_KANA, _HAN, _HANGUL))
+    if idioma in ("ja", "zh"):
+        estrangeiras = hangul
+    elif idioma == "ko":
+        estrangeiras = kana
+    else:
+        estrangeiras = kana + han + hangul
+    return estrangeiras >= 0.5 * letras

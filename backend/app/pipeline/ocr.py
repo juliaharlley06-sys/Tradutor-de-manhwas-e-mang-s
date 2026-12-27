@@ -119,8 +119,115 @@ def agrupar_em_blocos(linhas: list[Linha], idioma: str) -> list[BlocoDetectado]:
     for i, linha in enumerate(linhas):
         grupos.setdefault(raiz(i), []).append(linha)
 
-    blocos = [_montar_bloco(grupo, idioma) for grupo in grupos.values()]
+    blocos = [_montar_bloco(parte, idioma) for grupo in grupos.values() for parte in separar_colunas(grupo)]
     return ordenar_blocos(blocos, idioma)
+
+
+# ---------- Balões encostados ----------
+# No mangá, dois balões vizinhos ficam a poucos pixels um do outro (às vezes grudados, dividindo a
+# borda). Pela distância, as linhas dos dois viravam um bloco só e o texto saía misturado ("You
+# Sus- should picious probably be people?"). Mas num balão o texto fica empilhado (centralizado ou
+# alinhado), então todas as linhas têm alguma largura em comum; duas colunas lado a lado, sem
+# nenhuma largura em comum, são dois balões.
+
+# Os blocos já lidos antes disso são separados ao abrir o app (manutencao.rever_textos_lidos).
+
+
+def separar_colunas(linhas: list[Linha]) -> list[list[Linha]]:
+    """Separa um grupo de linhas em colunas lado a lado (balões encostados), quantas houver."""
+    partes = _dividir_em_duas_colunas(linhas)
+    if partes is None:
+        return [linhas]
+    esquerda, direita = partes
+    return separar_colunas(esquerda) + separar_colunas(direita)
+
+
+def _dividir_em_duas_colunas(linhas: list[Linha]) -> tuple[list[Linha], list[Linha]] | None:
+    """Duas colunas de pelo menos 2 linhas cada, lado a lado (mesma altura na página), sem largura
+    em comum. Uma linha que o OCR leu atravessando os dois balões ("away such a you wore", quando
+    as frases ficam na mesma altura) é cortada no espaço entre as palavras mais perto do vão."""
+    if len(linhas) < 4 or sum(1 for l in linhas if l.vertical) > len(linhas) / 2:
+        return None
+    espessura = sorted(l.espessura for l in linhas)[len(linhas) // 2]
+    folga = 0.25 * espessura
+    melhor: tuple[int, float, float, list[Linha], list[Linha], list[Linha]] | None = None
+    for limite in sorted({l.x1 for l in linhas}):
+        esquerda = [l for l in linhas if l.x1 <= limite + folga]
+        corte_esq = max(l.x1 for l in esquerda)
+        resto = [l for l in linhas if l.x1 > limite + folga]
+        direita = [l for l in resto if l.x0 >= corte_esq - folga]
+        meio = [l for l in resto if l.x0 < corte_esq - folga]
+        if len(esquerda) < 2 or len(direita) < 2:
+            continue
+        corte_dir = min(l.x0 for l in direita)
+        if not _lado_a_lado(esquerda, direita):
+            continue
+        # Balões em diagonal: a linha comprida do pé (ou do topo) de um balão passa por baixo do
+        # outro, mas fica fora da altura dele. Vai para o lado onde está o meio dela.
+        sobra = []
+        for linha in meio:
+            centro = (linha.x0 + linha.x1) / 2
+            if centro > corte_esq and _fora_da_altura(linha, esquerda, folga):
+                direita.append(linha)
+            elif centro < corte_dir and _fora_da_altura(linha, direita, folga):
+                esquerda.append(linha)
+            else:
+                sobra.append(linha)
+        meio = sobra
+        if meio:
+            # Só com um vão de verdade entre as colunas, e cada linha do meio passando de um lado
+            # ao outro do vão (senão não é o caso dos balões grudados).
+            if corte_dir - corte_esq < 0.5 * espessura or len(meio) > (len(esquerda) + len(direita)) / 2:
+                continue
+            if any(l.x0 >= corte_esq or l.x1 <= corte_dir for l in meio):
+                continue
+        # Melhor: sem linha para cortar e com o maior vão entre as colunas.
+        nota = (0 if meio else 1, corte_dir - corte_esq)
+        if melhor is None or nota > melhor[:2]:
+            melhor = (*nota, (corte_esq + corte_dir) / 2, esquerda, direita, meio)
+    if melhor is None:
+        return None
+    _, _, corte, esquerda, direita, meio = melhor
+    for linha in meio:
+        pedacos = _cortar_linha(linha, corte)
+        if pedacos is None:
+            return None
+        esquerda.append(pedacos[0])
+        direita.append(pedacos[1])
+    return esquerda, direita
+
+
+def _lado_a_lado(a: list[Linha], b: list[Linha]) -> bool:
+    """As duas colunas ocupam a mesma altura da página (pelo menos metade da menor)."""
+    ay0, ay1 = min(l.y0 for l in a), max(l.y1 for l in a)
+    by0, by1 = min(l.y0 for l in b), max(l.y1 for l in b)
+    return min(ay1, by1) - max(ay0, by0) >= 0.5 * min(ay1 - ay0, by1 - by0)
+
+
+def _fora_da_altura(linha: Linha, coluna: list[Linha], folga: float) -> bool:
+    """A linha fica toda abaixo ou toda acima da coluna."""
+    return linha.y0 >= max(l.y1 for l in coluna) - folga or linha.y1 <= min(l.y0 for l in coluna) + folga
+
+
+def _cortar_linha(linha: Linha, x: float) -> tuple[Linha, Linha] | None:
+    """Corta uma linha horizontal em x, no espaço entre palavras mais perto da posição
+    proporcional (as letras têm larguras parecidas). None se não houver espaço por perto."""
+    texto = linha.texto
+    posicao = (x - linha.x0) / linha.largura * len(texto)
+    espacos = [i for i, c in enumerate(texto) if c == " "]
+    if not espacos:
+        return None
+    i = min(espacos, key=lambda e: abs(e - posicao))
+    if abs(i - posicao) > max(2.0, 0.15 * len(texto)):
+        return None
+    antes, depois = texto[:i].strip(), texto[i + 1 :].strip()
+    if not antes or not depois:
+        return None
+    y0, y1 = linha.y0, linha.y1
+    return (
+        Linha(antes, linha.confianca, [[linha.x0, y0], [x, y0], [x, y1], [linha.x0, y1]]),
+        Linha(depois, linha.confianca, [[x, y0], [linha.x1, y0], [linha.x1, y1], [x, y1]]),
+    )
 
 
 def _montar_bloco(linhas: list[Linha], idioma: str) -> BlocoDetectado:

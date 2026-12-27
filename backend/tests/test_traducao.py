@@ -608,7 +608,7 @@ def test_preparar_texto_para_o_tradutor_gratuito():
 
 def test_abrasileirar_troca_formas_de_portugal():
     casos = {
-        "Se não queres morrer, afasta-te.": "Se não quer morrer, te afasta.",
+        "Se não queres morrer, afasta-te.": "Se não quer morrer, se afaste.",
         "Não te metas comigo, miúdo.": "Não se meta comigo, garoto.",
         "O que é que estás a fazer aqui?": "O que está fazendo aqui?",
         "QUEM PENSAS QUE ÉS?!": "QUEM PENSA QUE É?!",

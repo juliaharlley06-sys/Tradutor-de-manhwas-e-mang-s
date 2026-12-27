@@ -35,11 +35,37 @@ _EN = {
     "not really": "Na verdade, não", "maybe": "Talvez", "probably": "Provavelmente",
     "never": "Nunca", "never mind": "Deixa pra lá", "forget it": "Esquece", "enough": "Chega",
     "shut up": "Cala a boca", "get out": "Sai daqui", "welcome": "Bem-vindo", "congratulations": "Parabéns",
+    "woah": "Opa", "welcome back": "Bem-vindo de volta", "welcome home": "Bem-vindo de volta",
+}
+# Onomatopeias e ações desenhadas ("CLICK", "Yawn", "Ding dong"). O tradutor trocava por frases
+# ("CLICK" → "CLIQUE NELES.", "Ding dong" → "O quê?", "THROW" → "ATIRA."). Repetidas ("CLICK CLICK",
+# "Beep beep") viram a tradução repetida; sem ponto final inventado.
+_SONS_EN = {
+    "click": "Clic", "clack": "Clac", "clink": "Tlim", "beep": "Bip", "bip": "Bip", "ding": "Dim",
+    "dong": "Dom", "ding dong": "Ding-dong", "ring": "Trim", "knock": "Toc", "tap": "Tap", "pat": "Tap",
+    "thud": "Tum", "thump": "Tum", "bam": "Bam", "bang": "Bang", "boom": "Bum", "crash": "Crash",
+    "slam": "Pá", "smack": "Paf", "slap": "Paf", "whack": "Pá", "pow": "Pow", "punch": "Soco",
+    "kick": "Chute", "splash": "Splash", "drip": "Pinga", "drop": "Cai", "rustle": "Farfalha",
+    "rattle": "Chacoalha", "creak": "Rangido", "squeak": "Rangido", "zip": "Zip", "whoosh": "Vush",
+    "swish": "Vush", "flap": "Flap", "flutter": "Esvoaça", "buzz": "Bzz", "vibrate": "Vibra",
+    "yawn": "Bocejo", "sniff": "Fungada", "sob": "Soluço", "sniffle": "Fungada", "cough": "Cof",
+    "gulp": "Glup", "gasp": "Arfa", "pant": "Arfa", "giggle": "Risadinha", "chuckle": "Risadinha",
+    "smile": "Sorriso", "grin": "Sorriso", "smirk": "Sorrisinho", "blush": "Cora", "nod": "Acena",
+    "shake": "Treme", "shiver": "Treme", "tremble": "Treme", "twitch": "Treme", "flinch": "Estremece",
+    "shock": "Choque", "stare": "Encara", "glare": "Encara", "glance": "Olha", "peek": "Espia",
+    "grab": "Agarra", "grip": "Agarra", "squeeze": "Aperta", "hug": "Abraça", "pull": "Puxa",
+    "push": "Empurra", "tug": "Puxa", "throw": "Joga", "toss": "Joga", "dash": "Corre", "rush": "Corre",
+    "sneak": "Esgueira", "tiptoe": "Pé ante pé", "step": "Passo", "stomp": "Pisa", "thrust": "Estoca",
+    "turn": "Vira", "spin": "Gira", "lick": "Lambe", "kiss": "Beijo", "suck": "Chupa", "slurp": "Slurp",
+    "chu": "Chu", "throb": "Pulsa", "pulse": "Pulsa", "squish": "Esmaga", "rub": "Esfrega",
+    "stroke": "Acaricia", "stir": "Mexe", "drag": "Arrasta", "fall": "Cai", "thrash": "Debate-se",
+    "jolt": "Sobressalto", "startle": "Sobressalto", "stiff": "Trava", "freeze": "Congela",
+    "pop": "Pop", "snap": "Estalo", "crack": "Crack", "tick": "Tique", "tock": "Taque", "ding ding": "Dim-dim",
 }
 # Sons e interjeições que funcionam iguais em português.
 _SONS = re.compile(
     r"^(a+h+|o+h+|u+h+|e+h+|h+m+|h+u+h*|u+g+h+|h+u+f+|p+h+e+w+|t+s+k+|a+r+g+h+|g+r+|h+e+(h+e+)*h*|"
-    r"h+a+(h+a+)*h*|k+y+a+|e+k+|m+m+|u+m+|s+i+g+h+|g+a+s+p+|g+u+l+p+|w+a+h+|a+a+h+|n+g+h+)$",
+    r"a?h+a+(h+a+)*h*|e?h+e+(h+e+)*h*|k+y+a+|e+k+|m+m+|u+m+|s+i+g+h+|g+a+s+p+|g+u+l+p+|w+a+h+|a+a+h+|n+g+h+)$",
     re.IGNORECASE,
 )
 _JA = {
@@ -90,7 +116,41 @@ def traducao_pronta(texto: str, idioma: str) -> str | None:
     if idioma == "en" and _SONS.match(nucleo):
         return limpo  # interjeição ou som: fica igual
     traducao = _LISTAS.get(idioma, {}).get(nucleo.lower().replace("’", "'"))
+    if traducao is None and idioma == "en":
+        som = _som_desenhado(nucleo)
+        if som is not None:
+            return inicio + som + pontuacao
     if traducao is None:
         return None
     pontuacao = pontuacao.translate(str.maketrans({"。": ".", "！": "!", "？": "?", "、": ","}))
     return inicio + gaguejar(traducao, miolo) + pontuacao
+
+
+def e_som(palavra: str) -> bool:
+    """Interjeição ou som ("Ahaha", "Argh", "Hmm") que fica igual em português."""
+    return bool(_SONS.match(palavra.strip()))
+
+
+def _som_desenhado(nucleo: str) -> str | None:
+    """"CLICK" → "CLIC", "Beep beep" → "Bip bip", "ding dong" → "Ding-dong", "beep CLICK" → "bip
+    CLIC" (None se alguma palavra não for um som da lista). Mantém a caixa de cada palavra."""
+    junto = " ".join(nucleo.lower().replace("-", " ").split())
+    if junto in _SONS_EN:
+        return _mesma_caixa(_SONS_EN[junto], nucleo)
+    originais = nucleo.replace("-", " ").split()
+    if not originais or any(o.lower() not in _SONS_EN for o in originais):
+        return None
+    traduzidas = [_mesma_caixa(_SONS_EN[o.lower()], o) for o in originais]
+    # Som repetido sem caixa alta: só o primeiro com maiúscula ("Beep beep" → "Bip bip").
+    for i in range(1, len(traduzidas)):
+        if not originais[i].isupper():
+            traduzidas[i] = traduzidas[i].lower()
+    return " ".join(traduzidas)
+
+
+def _mesma_caixa(traducao: str, original: str) -> str:
+    if original.isupper():
+        return traducao.upper()
+    if original.islower():
+        return traducao.lower()
+    return traducao

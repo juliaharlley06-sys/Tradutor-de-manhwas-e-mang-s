@@ -23,7 +23,7 @@ from PIL import Image
 
 from app.core.config import MODELOS_DIR
 from app.pipeline.importacao import ErroImportacao
-from app.pipeline.marcas import e_marca_dagua
+from app.pipeline.marcas import de_outra_escrita, e_marca_dagua, idioma_do_contexto
 
 REPOSITORIO = "ogkalu/lama-manga-onnx-dynamic"
 REVISAO = "ee4ed4a8447b6730fc41d34f90876b6c48af925a"  # versão fixa, conferida (licença Apache 2.0)
@@ -108,11 +108,14 @@ def sera_apagado(
 ) -> bool:
     """A escolha da usuária vale mais. No automático: marcas d'água, endereços de site e créditos
     são sempre apagados (`sites` = nomes de site do capítulo, ver `marcas.sites_nos_textos`); os
-    pedaços do desenho lidos por engano ficam."""
+    pedaços do desenho lidos por engano ficam, e o texto de outra escrita também (japonês numa obra
+    em inglês: o título da capa, placas; o idioma vem com `sites`, ver `marcas.ContextoDoCapitulo`)."""
     if apagar is not None:
         return apagar
     if e_marca_dagua(texto, sites):
         return True
+    if not editado and de_outra_escrita(texto, idioma_do_contexto(sites)):
+        return False
     return not parece_desenho(texto, confianca, editado)
 
 

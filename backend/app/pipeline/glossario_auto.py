@@ -105,3 +105,71 @@ def forma_de_exibir(termo: str) -> str:
 def contem_termo(texto: str, termo: str) -> bool:
     """O texto tem o termo (palavra inteira, sem ligar para acentos e maiúsculas)?"""
     return re.search(rf"(?<!\w){re.escape(_normal(termo))}(?!\w)", _normal(texto)) is not None
+
+
+# ---------- O que pode virar termo traduzido ----------
+# O tradutor gratuito deixa em inglês sobretudo nomes, siglas, erros de leitura, marcas ("Discord") e
+# sons desenhados ("Click", "Flap"), não substantivos que ele não conhece. Traduzir esses sozinhos dava
+# termos errados que valiam para a obra toda: "Moving" → "Movendo" ("I'm moving" → "sou Movendo"),
+# "Click" → "Clique em", "Yabai Soggy Loaf" → "Pão de Açúcar Yabai". Por isso só vira termo o que
+# passa nestas provas.
+
+# Mais comum que isso é palavra do dia a dia, que muda com a frase ("moving", "click", "timing");
+# menos comum (ou desconhecida) é nome, sigla ou erro de leitura ("Fwin", "Yabai").
+FREQUENCIA_MAXIMA_DE_TERMO = 4.0
+FREQUENCIA_MINIMA_DE_TERMO = 2.0
+_PRONOMES_NO_COMECO = {"se", "me", "te", "lhe", "nos", "vos"}
+_PREPOSICOES_NO_FIM = {"de", "em", "a", "para", "por", "com", "do", "da", "no", "na", "ao", "o", "um", "uma"}
+_GERUNDIO = re.compile(r"(?:ando|endo|indo)$")
+
+
+def parece_som(palavra: str) -> bool:
+    """Interjeição ou som ("Ahaha", "Aaa", "Argh"): fica igual e não é nome."""
+    from app.pipeline.falas_curtas import e_som
+
+    normal = _normal(palavra)
+    return len(set(normal)) <= 2 or e_som(normal)
+
+
+def termo_aceitavel(termo: str, textos: list[str]) -> bool:
+    """O termo (em inglês) pode virar um termo traduzido fixo do glossário da obra? Toda palavra
+    dele tem que ser inglês conhecido mas pouco comum, sem ser som; e o termo tem que aparecer dentro
+    de frases (som desenhado aparece sozinho: "Click", "Beep beep")."""
+    partes = [_normal(p) for p in palavras(termo)]
+    if not partes:
+        return False
+    for parte in partes:
+        if parece_som(parte):
+            return False
+        if not FREQUENCIA_MINIMA_DE_TERMO <= frequencia(parte, "en") <= FREQUENCIA_MAXIMA_DE_TERMO:
+            return False
+    com_termo = [t for t in textos if contem_termo(t, termo)]
+    sozinho = sum(1 for t in com_termo if len([p for p in palavras(t) if _normal(p) not in partes]) < 2)
+    return not com_termo or sozinho < len(com_termo) / 2
+
+
+def traducao_aceitavel(termo: str, traducao: str) -> bool:
+    """A tradução do termo tem cara de termo em português do Brasil? Recusa pedaço sem traduzir
+    ("Fwin Twin" → "Gémeo Fwin"), verbo ("Se esgueirar", "Movendo"), preposição no fim ("Clique em")
+    e o que soa de Portugal."""
+    from app.pipeline.traducao_local import restos_de_portugal
+
+    pt = [_normal(p) for p in palavras(traducao)]
+    en = {_normal(p) for p in palavras(termo)}
+    if not pt:
+        return False
+    if _normal(traducao) != _normal(termo) and any(p in en for p in pt):
+        return False
+    if pt[0] in _PRONOMES_NO_COMECO or pt[-1] in _PREPOSICOES_NO_FIM or _GERUNDIO.search(pt[-1]):
+        return False
+    return not restos_de_portugal(traducao)
+
+
+def termo_automatico_ruim(original: str, traducao: str, textos: list[str]) -> bool:
+    """Termo aprendido sozinho (com uma regra antiga) que as regras de agora recusam."""
+    partes = original.split()
+    if len(partes) > 1 and any(p.lower() in FUNCIONAIS for p in partes):
+        return True  # expressão com palavra funcional ("Kind Of Timing")
+    if _normal(original) == _normal(traducao):
+        return False  # fica igual (nome, som): protege a palavra dentro das frases
+    return not termo_aceitavel(original, textos) or not traducao_aceitavel(original, traducao)

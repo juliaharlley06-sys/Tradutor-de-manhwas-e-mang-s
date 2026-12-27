@@ -422,7 +422,11 @@ def _aprender_termos(
     tentativas: list[str] = []
     # As palavras que mais aparecem primeiro.
     for palavra in sorted(em_ingles, key=lambda p: -em_ingles[p]):
-        frases = [f for f in glossario_auto.frases_candidatas(palavra, textos) if f not in ja_tem]
+        frases = [
+            f
+            for f in glossario_auto.frases_candidatas(palavra, textos)
+            if f not in ja_tem and glossario_auto.termo_aceitavel(f, textos)
+        ]
         candidatas[palavra] = frases
         for frase in frases:
             if frase not in tentativas and len(tentativas) < MAXIMO_DE_TERMOS_TENTADOS:
@@ -436,7 +440,7 @@ def _aprender_termos(
             continue
         for frase in frases:
             traducao = traduzidas.get(glossario_auto.forma_de_exibir(frase))
-            if traducao:
+            if traducao and glossario_auto.traducao_aceitavel(frase, traducao):
                 novos.append(
                     motor.TermoGlossario(glossario_auto.forma_de_exibir(frase), traducao, "Aprendido sozinho.")
                 )
@@ -498,6 +502,7 @@ def _traduzir_textos(
                 continue
             saida = falas_curtas.gaguejar(saida, textos[i])
             saida = conferencia.sem_o_inventado(preparado, saida, idioma) or saida
+            saida = conferencia.sem_ponto_inventado(preparado, conferencia.sem_parenteses_inventados(preparado, saida))
             final = saida.upper() if caixa_alta else saida
             resultado[i] = (final, conferencia.alertas(preparado, final, idioma, volta, do_glossario))
     return resultado

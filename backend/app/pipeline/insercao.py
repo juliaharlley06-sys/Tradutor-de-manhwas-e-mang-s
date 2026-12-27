@@ -130,13 +130,21 @@ def _desenho_do_glifo(fonte: ImageFont.FreeTypeFont, caractere: str) -> tuple:
     return mascara.size, bytes(mascara)
 
 
+# Um "não caractere" do Unicode: nenhuma fonte o tem, então sai o desenho de "letra que falta" (o
+# quadradinho). Não pode ser de uso privado (U+E000): a Segoe UI Symbol tem desenhos ali, e aí toda
+# letra que faltava (o japonês da capa) parecia existir e saía como quadradinho.
+_CARACTERE_QUE_FALTA = "\U0010ffff"
+
+
 @lru_cache(maxsize=8192)
 def _qual_fonte(caractere: str, fonte: str = "normal") -> int | None:
     """0 = a principal tem o caractere; 1 = só a reserva; None = nenhuma (é omitido)."""
     if caractere.isspace():
         return 0
     for indice, opcao in enumerate(_fontes(40, fonte)):
-        if opcao is not None and _desenho_do_glifo(opcao, caractere) != _desenho_do_glifo(opcao, "\ue000"):
+        if opcao is not None and _desenho_do_glifo(opcao, caractere) != _desenho_do_glifo(
+            opcao, _CARACTERE_QUE_FALTA
+        ):
             return indice
     return None
 

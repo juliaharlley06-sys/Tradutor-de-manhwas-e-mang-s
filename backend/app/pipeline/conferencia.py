@@ -79,6 +79,28 @@ def coisa_a_mais(original: str, traducao: str, idioma: str) -> bool:
 _PEDACO_DE_FRASE = re.compile(r"[^.!?…]+[.!?…]*")
 
 
+_PARENTESES = re.compile(r"\s*\([^()]*\)")
+
+
+def sem_parenteses_inventados(original: str, traducao: str) -> str:
+    """O tradutor explica entre parênteses o que não entendeu ("Dash" → "Dash (Dash)", "号の隣人は"
+    → "号の隣人は (o número do vizinho)"). Se o original não tem parênteses, eles saem."""
+    if "(" in original:
+        return traducao
+    return _PARENTESES.sub("", traducao).strip() or traducao
+
+
+_PONTUACAO_NO_FIM = re.compile(r"[.!?…。！？~～\-—–,:;\"'”’)\]]\s*$")
+
+
+def sem_ponto_inventado(original: str, traducao: str) -> str:
+    """O tradutor põe ponto final em tudo ("FLINCH" → "FLINCH.", "SMA" → "SMA."); no balão, o
+    original sem pontuação no fim fica sem ponto também. Reticências ficam."""
+    if _PONTUACAO_NO_FIM.search(original) or not traducao.endswith(".") or traducao.endswith(".."):
+        return traducao
+    return traducao[:-1].rstrip() or traducao
+
+
 def sem_o_inventado(original: str, traducao: str, idioma: str) -> str | None:
     """Corta as frases que o tradutor inventou no fim ("ARE YOU ALRIGHT?" → "ESTÁ BEM? - SIM."
     vira "ESTÁ BEM?"; "SOPHIA!" → "SOPHIA! NÃO!" vira "SOPHIA!"). Fica com o mesmo número de frases

@@ -10,7 +10,13 @@ from sqlalchemy.orm import Session
 from app.core.config import DATA_DIR, OBRAS_DIR
 from app.models.tabelas import Capitulo, Pagina
 from app.pipeline.importacao import PaginaExtraida
-from app.pipeline.marcas import e_marca_dagua, sites_nos_textos
+from app.pipeline.marcas import (
+    ContextoDoCapitulo,
+    de_outra_escrita,
+    e_marca_dagua,
+    idioma_do_contexto,
+    sites_nos_textos,
+)
 
 
 class NumeroRepetido(Exception):
@@ -23,13 +29,20 @@ def formatar_numero(numero: float) -> str:
 
 
 def sites_do_capitulo(capitulo: Capitulo) -> frozenset[str]:
-    """Nomes de sites citados no capítulo ("ezmanga"), para reconhecer pedaços soltos de marca d'água."""
-    return sites_nos_textos(b.texto_original for p in capitulo.paginas for b in p.blocos)
+    """Nomes de sites citados no capítulo ("ezmanga"), para reconhecer pedaços soltos de marca d'água,
+    junto com o idioma da obra (para o texto de outra escrita, ver `marcas.de_outra_escrita`)."""
+    sites = sites_nos_textos(b.texto_original for p in capitulo.paginas for b in p.blocos)
+    return ContextoDoCapitulo(sites, capitulo.obra.idioma_original if capitulo.obra else None)
 
 
 def precisa_traduzir(texto: str, sites: frozenset[str]) -> bool:
-    """Textos que vão para a tradução: com algo escrito e que não são marca d'água / créditos."""
-    return bool(texto.strip()) and not e_marca_dagua(texto, sites)
+    """Textos que vão para a tradução: com algo escrito, que não são marca d'água / créditos nem
+    texto de outra escrita desenhado na página (japonês numa obra em inglês)."""
+    return (
+        bool(texto.strip())
+        and not e_marca_dagua(texto, sites)
+        and not de_outra_escrita(texto, idioma_do_contexto(sites))
+    )
 
 
 def paginas_da_historia(capitulo: Capitulo) -> list[Pagina]:
