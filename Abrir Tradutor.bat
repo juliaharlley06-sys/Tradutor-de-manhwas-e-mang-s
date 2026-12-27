@@ -20,8 +20,6 @@ rem --- Prepara a interface ---
 echo Conferindo as pecas da interface...
 pushd frontend
 call npm install --no-audit --no-fund --loglevel=error || (popd & goto erro)
-rem Versao montada da interface, que vai para o site na internet (se falhar, o app abre mesmo assim)
-call npm run build >nul 2>&1 || echo Aviso: nao deu para montar a versao do site; o app abre normalmente.
 popd
 
 echo Ligando o backend...

@@ -11,8 +11,6 @@ interface PropsConfirmar {
   children: ReactNode;
   textoConfirmar: string;
   ocupado?: boolean;
-  /** Texto do botão enquanto trabalha (padrão: "Apagando…"). */
-  textoOcupado?: string;
   erro?: unknown;
 }
 
@@ -25,7 +23,6 @@ export function DialogoConfirmar({
   children,
   textoConfirmar,
   ocupado = false,
-  textoOcupado = "Apagando…",
   erro,
 }: PropsConfirmar) {
   return (
@@ -37,7 +34,7 @@ export function DialogoConfirmar({
           Cancelar
         </Botao>
         <Botao variante="perigo" onClick={aoConfirmar} disabled={ocupado}>
-          {ocupado ? textoOcupado : textoConfirmar}
+          {ocupado ? "Apagando…" : textoConfirmar}
         </Botao>
       </RodapeDialogo>
     </Dialogo>
