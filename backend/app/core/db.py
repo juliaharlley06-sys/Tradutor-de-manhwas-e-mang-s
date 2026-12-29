@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -27,49 +27,56 @@ class Base(DeclarativeBase):
     pass
 
 
+# Colunas que versões novas do app criaram em tabelas que já existiam.
+COLUNAS_NOVAS = {
+    "obras": {
+        "idioma_original": "VARCHAR(5)",
+        "capa_arquivo": "VARCHAR(500)",
+        "grupo_json": "TEXT NOT NULL DEFAULT '{}'",
+    },
+    "termos": {"criado_em": "DATETIME"},
+    "capitulos": {
+        "fila_ordem": "INTEGER",
+        "capa_arquivo": "VARCHAR(500)",
+        "capa_pagina_id": "INTEGER",
+        "capa_regra": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "paginas": {
+        "ocr_feito_em": "DATETIME",
+        "regra_leitura": "INTEGER NOT NULL DEFAULT 0",
+        "arquivo_limpo": "VARCHAR(500)",
+        "limpeza_feita_em": "DATETIME",
+        "limpeza_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
+        "arquivo_traduzido": "VARCHAR(500)",
+        "insercao_feita_em": "DATETIME",
+        "insercao_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
+        "regra_limpeza": "INTEGER NOT NULL DEFAULT 1",
+        "hash_imagem": "VARCHAR(64)",
+        "propaganda": "BOOLEAN NOT NULL DEFAULT 0",
+    },
+    "blocos": {
+        "traducao": "TEXT",
+        "traducao_editada": "BOOLEAN NOT NULL DEFAULT 0",
+        "apagar": "BOOLEAN",
+        "alertas_json": "TEXT NOT NULL DEFAULT '[]'",
+        "conferido": "BOOLEAN NOT NULL DEFAULT 0",
+        "motor_traducao": "VARCHAR(10)",
+    },
+}
+
+
+def por_colunas_novas(executar: Callable, banco: str = "main") -> None:
+    for tabela, colunas in COLUNAS_NOVAS.items():
+        existentes = {linha[1] for linha in executar(f"PRAGMA {banco}.table_info({tabela})")}
+        for coluna, tipo in colunas.items():
+            if existentes and coluna not in existentes:
+                executar(f"ALTER TABLE {banco}.{tabela} ADD COLUMN {coluna} {tipo}")
+
+
 def migrar() -> None:
     """Adiciona colunas novas em bancos criados por versões anteriores do app."""
-    colunas_novas = {
-        "obras": {
-            "idioma_original": "VARCHAR(5)",
-            "capa_arquivo": "VARCHAR(500)",
-            "grupo_json": "TEXT NOT NULL DEFAULT '{}'",
-        },
-        "termos": {"criado_em": "DATETIME"},
-        "capitulos": {
-            "fila_ordem": "INTEGER",
-            "capa_arquivo": "VARCHAR(500)",
-            "capa_pagina_id": "INTEGER",
-            "capa_regra": "INTEGER NOT NULL DEFAULT 0",
-        },
-        "paginas": {
-            "ocr_feito_em": "DATETIME",
-            "regra_leitura": "INTEGER NOT NULL DEFAULT 0",
-            "arquivo_limpo": "VARCHAR(500)",
-            "limpeza_feita_em": "DATETIME",
-            "limpeza_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
-            "arquivo_traduzido": "VARCHAR(500)",
-            "insercao_feita_em": "DATETIME",
-            "insercao_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",
-            "regra_limpeza": "INTEGER NOT NULL DEFAULT 1",
-            "hash_imagem": "VARCHAR(64)",
-            "propaganda": "BOOLEAN NOT NULL DEFAULT 0",
-        },
-        "blocos": {
-            "traducao": "TEXT",
-            "traducao_editada": "BOOLEAN NOT NULL DEFAULT 0",
-            "apagar": "BOOLEAN",
-            "alertas_json": "TEXT NOT NULL DEFAULT '[]'",
-            "conferido": "BOOLEAN NOT NULL DEFAULT 0",
-            "motor_traducao": "VARCHAR(10)",
-        },
-    }
     with engine.begin() as conexao:
-        for tabela, colunas in colunas_novas.items():
-            existentes = {linha[1] for linha in conexao.exec_driver_sql(f"PRAGMA table_info({tabela})")}
-            for coluna, tipo in colunas.items():
-                if existentes and coluna not in existentes:
-                    conexao.exec_driver_sql(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+        por_colunas_novas(conexao.exec_driver_sql)
 
 
 def get_db() -> Iterator[Session]:

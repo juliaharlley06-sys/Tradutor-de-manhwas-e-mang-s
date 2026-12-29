@@ -32,6 +32,7 @@ import {
   type Traducao,
 } from "../api/traducoes";
 import type { CapituloResumo, Tarefa } from "../api/tipos";
+import { avisarApagado } from "../components/AvisoApagado";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
 import { Capa } from "../components/Capa";
@@ -68,6 +69,7 @@ import { ImportarCapitulo } from "../components/ImportarCapitulo";
 import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
 import { Layout, TituloSecao } from "../components/Layout";
 import { LimparCapitulo, type PedidoLimpeza } from "../components/LimparCapitulo";
+import { LinkApagados } from "../components/LinkApagados";
 import { Menu, type ItemMenu } from "../components/Menu";
 import { OrganizarPaginas } from "../components/OrganizarPaginas";
 import {
@@ -159,7 +161,13 @@ export function Obra() {
                 </Link>
               }
             >
-              <p>Talvez ela tenha sido apagada.</p>
+              <p>
+                Talvez ela tenha sido apagada. Se foi sem querer, procure nos{" "}
+                <Link to="/apagados" className="font-medium text-rosa-escuro underline underline-offset-2">
+                  apagados
+                </Link>
+                .
+              </p>
             </EstadoComMascote>
           ) : (
             <EstadoErro erro={obra.error} aoTentarDeNovo={() => obra.refetch()} />
@@ -420,7 +428,7 @@ export function Obra() {
             </EstadoComMascote>
           </div>
         ) : (
-          <ol className="mt-5 grid gap-3">
+          <ol className="mt-5 grid grid-cols-1 gap-3">
             {capitulosNaOrdem.map((capitulo) => (
               <LinhaCapitulo
                 key={capitulo.id}
@@ -465,11 +473,13 @@ export function Obra() {
         )}
       </section>
 
-      {/* Zona de apagar a obra, discreta, no fim da página */}
-      <div className="mt-14 flex justify-end border-t border-borda pt-5">
+      {/* Zona de apagar a obra (e de achar o que foi apagado dela), discreta, no fim da página */}
+      <div className="mt-14 flex flex-wrap items-center gap-2 border-t border-borda pt-5">
+        <LinkApagados obraId={id} />
         <Botao
           variante="fantasma"
           tamanho="sm"
+          className="ml-auto"
           onClick={() => {
             apagarObra.reset();
             setConfirmarApagarObra(true);
@@ -570,17 +580,18 @@ export function Obra() {
         erro={apagarObra.error}
         aoConfirmar={() =>
           apagarObra.mutate(id, {
-            onSuccess: () => {
+            onSuccess: ({ apagado_id }) => {
               setConfirmarApagarObra(false);
+              avisarApagado({ apagadoId: apagado_id, obraId: id, obraTitulo: dados.titulo });
               navegar("/");
             },
           })
         }
       >
         <p>
-          <strong className="font-medium text-espresso">{dados.titulo}</strong> e{" "}
-          {capitulos.length === 0 ? "tudo dela" : `os ${plural(capitulos.length, "capítulo", "capítulos")} dela`} vão
-          sair da biblioteca. Não dá para desfazer.
+          <strong className="font-medium text-espresso">{dados.titulo}</strong>
+          {capitulos.length > 0 && `, com ${plural(capitulos.length, "capítulo", "capítulos")},`} vai sair da biblioteca.
+          Ela fica guardada por 30 dias, caso você mude de ideia.
         </p>
       </DialogoConfirmar>
 
@@ -593,20 +604,22 @@ export function Obra() {
         erro={apagarCapitulo.error}
         aoConfirmar={() => {
           if (!capituloParaApagar) return;
-          const apagadoId = capituloParaApagar.id;
-          apagarCapitulo.mutate(apagadoId, {
-            onSuccess: () => {
+          const { id: capituloId, numero } = capituloParaApagar;
+          apagarCapitulo.mutate(capituloId, {
+            onSuccess: ({ apagado_id }) => {
               setCapituloParaApagar(null);
-              if (importadoId === apagadoId) setImportadoId(null);
+              if (importadoId === capituloId) setImportadoId(null);
+              avisarApagado({ apagadoId: apagado_id, obraId: id, obraTitulo: dados.titulo, capitulo: numero });
             },
           });
         }}
       >
         {capituloParaApagar && (
           <p>
-            O <strong className="font-medium text-espresso">capítulo {formatarNumero(capituloParaApagar.numero)}</strong>{" "}
-            e as {plural(capituloParaApagar.total_paginas, "página", "páginas")} dele vão sair da biblioteca. Não dá
-            para desfazer.
+            O <strong className="font-medium text-espresso">capítulo {formatarNumero(capituloParaApagar.numero)}</strong>
+            {capituloParaApagar.total_paginas > 0 &&
+              `, com ${plural(capituloParaApagar.total_paginas, "página", "páginas")},`}{" "}
+            vai sair da biblioteca. Ele fica guardado por 30 dias, caso você mude de ideia.
           </p>
         )}
       </DialogoConfirmar>

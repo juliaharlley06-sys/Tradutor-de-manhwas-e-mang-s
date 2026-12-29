@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { mensagemDeErro } from "../api/cliente";
-import { Botao } from "./Botao";
+import { Botao, type VarianteBotao } from "./Botao";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
 
 interface PropsConfirmar {
@@ -10,11 +10,15 @@ interface PropsConfirmar {
   titulo: string;
   children: ReactNode;
   textoConfirmar: string;
+  /** O botão enquanto trabalha. */
+  textoOcupado?: string;
+  /** Sem ela, o rosa escuro de quem vai apagar. */
+  variante?: VarianteBotao;
   ocupado?: boolean;
   erro?: unknown;
 }
 
-/** Pergunta antes de apagar algo. O botão de apagar fica em rosa escuro, bem diferente do resto. */
+/** Pergunta antes de fazer algo sério. O botão de apagar fica em rosa escuro, bem diferente do resto. */
 export function DialogoConfirmar({
   aberto,
   aoFechar,
@@ -22,6 +26,8 @@ export function DialogoConfirmar({
   titulo,
   children,
   textoConfirmar,
+  textoOcupado = "Apagando…",
+  variante = "perigo",
   ocupado = false,
   erro,
 }: PropsConfirmar) {
@@ -33,8 +39,8 @@ export function DialogoConfirmar({
         <Botao variante="secundario" onClick={aoFechar} disabled={ocupado} data-autofocus>
           Cancelar
         </Botao>
-        <Botao variante="perigo" onClick={aoConfirmar} disabled={ocupado}>
-          {ocupado ? "Apagando…" : textoConfirmar}
+        <Botao variante={variante} onClick={aoConfirmar} disabled={ocupado}>
+          {ocupado ? textoOcupado : textoConfirmar}
         </Botao>
       </RodapeDialogo>
     </Dialogo>

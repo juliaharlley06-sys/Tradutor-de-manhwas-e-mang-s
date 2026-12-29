@@ -304,3 +304,46 @@ class FilaOut(BaseModel):
     itens: list[ItemDaFila]  # o que está sendo processado primeiro, depois a ordem da fila
     recentes: list[ResultadoDaFila]  # últimos capítulos terminados, o mais novo primeiro
     segundos_total: int = 0  # tempo estimado para a fila toda terminar
+
+
+class CopiaOut(BaseModel):
+    """Uma cópia de segurança da biblioteca."""
+
+    nome: str
+    quando: datetime
+    obras: int
+    capitulos: int
+
+
+class BibliotecaRecuperada(BaseModel):
+    """O banco estava estragado ao abrir, e o app voltou sozinho para uma cópia."""
+
+    quando: datetime
+    copia: datetime  # de quando era a cópia
+
+
+class CopiasOut(BaseModel):
+    copias: list[CopiaOut]  # da mais nova para a mais antiga
+    recuperada: BibliotecaRecuperada | None  # até ela ler o aviso
+
+
+class Apagou(BaseModel):
+    apagado_id: str  # para "Desfazer"
+
+
+class ApagadoOut(BaseModel):
+    """Um capítulo (ou uma obra inteira) apagado que ainda dá para devolver."""
+
+    id: str
+    quando: datetime
+    some_em: datetime  # quando o app apaga de vez
+    obra_id: int
+    obra_titulo: str
+    obra_inteira: bool
+    numeros: list[float]  # dos capítulos
+    titulo: str | None  # do capítulo, quando é um só
+    megabytes: int
+
+
+class Devolveu(BaseModel):
+    obra_id: int

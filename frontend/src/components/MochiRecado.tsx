@@ -3,9 +3,13 @@
 // capítulo que acabou de ficar pronto ou um "bom dia". Clicar nele mostra outra dica.
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useFila } from "../api/consultas";
+import { mensagemDeErro } from "../api/cliente";
+import { useFila, useMarcarAvisoLido } from "../api/consultas";
 import type { Fila } from "../api/tipos";
-import { formatarNumero, horaPrevista, plural, textoFalta } from "../utils/formatar";
+import { ignorarCliqueDuplo } from "../utils/cliqueDuplo";
+import { diaEHora, formatarNumero, horaPrevista, plural, textoFalta } from "../utils/formatar";
+import { Botao } from "./Botao";
+import { AvisoErro } from "./Dialogo";
 import { Estrelinha, Mascote, type HumorMascote } from "./Mascote";
 
 const DICAS: ReactNode[] = [
@@ -13,6 +17,7 @@ const DICAS: ReactNode[] = [
   <>Quer uma capa mais bonita? Na página da obra, clique em <strong className="font-medium">Trocar capa</strong> ♡</>,
   <>Para trazer vários capítulos de uma vez, use <strong className="font-medium">Importar capítulo</strong> e escolha <strong className="font-medium">Vários capítulos</strong>.</>,
   <>Pode fechar o app no meio: a fila continua de onde parou quando você abrir de novo.</>,
+  <>Apagou algo sem querer? Fica guardado por 30 dias: dá para devolver em <strong className="font-medium">Configurações</strong>.</>,
   <>Estou torcendo pela sua leitura de hoje ( ˶ᵔ ᵕ ᵔ˶ )</>,
 ];
 
@@ -76,6 +81,66 @@ function recadoDaFila(fila: Fila | undefined): Recado | null {
   return null;
 }
 
+/** O adesivo com o nome, embaixo dele. */
+const NomeDoMochi = () => (
+  <span
+    aria-hidden="true"
+    className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 -rotate-3 rounded-lg border-2 border-white bg-pessego px-2 font-fofa text-sm leading-tight font-bold text-espresso shadow-suave lg:text-base"
+  >
+    Mochi
+  </span>
+);
+
+/**
+ * A biblioteca estava danificada quando o app abriu, e ele voltou sozinho para uma cópia de segurança (feita em `copia`).
+ * O Mochi sai do cantinho dele para contar, até ela clicar em "Entendi".
+ */
+export function MochiRecuperou({ copia }: { copia: string }) {
+  const lido = useMarcarAvisoLido();
+  return (
+    <section aria-labelledby="titulo-recuperada" className="flex max-w-3xl items-start gap-3 max-sm:flex-col sm:items-center sm:gap-6">
+      <div className="relative shrink-0 max-sm:self-center">
+        <Mascote tamanho={112} />
+        <NomeDoMochi />
+      </div>
+      <div className="relative min-w-0 flex-1 rounded-[1.25rem] border border-borda bg-white px-5 pt-4 pb-5 shadow-suave sm:px-6">
+        {/* A ponta do balão aponta para o Mochi (em cima no celular, à esquerda no computador) */}
+        <span
+          aria-hidden="true"
+          className="absolute -top-[7px] left-1/2 size-3 -translate-x-1/2 rotate-45 border-t border-l border-borda bg-white sm:hidden"
+        />
+        <span
+          aria-hidden="true"
+          className="absolute top-1/2 -left-[7px] hidden size-3 -translate-y-1/2 rotate-45 border-b border-l border-borda bg-white sm:block"
+        />
+        <h2 id="titulo-recuperada" className="font-titulo text-[1.7rem] leading-tight font-semibold text-espresso italic">
+          Sua biblioteca está a salvo{" "}
+          <span aria-hidden="true" className="font-sans text-lg font-normal text-rosa-escuro not-italic">
+            ♡
+          </span>
+        </h2>
+        <p className="mt-2 leading-relaxed text-cacau">
+          Quando o app abriu, ela estava danificada (acontece quando o computador desliga de repente). Voltei sozinho para
+          a cópia de <strong className="font-medium text-espresso">{diaEHora(copia)}</strong>, e vou refazer o que estava
+          sendo processado.
+        </p>
+        <p className="mt-2 leading-relaxed text-espresso">
+          Se você colocou algum capítulo depois desse horário, precisa colocar de novo.
+        </p>
+        <Botao
+          variante="primario"
+          className="mt-4"
+          disabled={lido.isPending}
+          onClick={() => lido.mutate(undefined, { onSuccess: ignorarCliqueDuplo })}
+        >
+          Entendi
+        </Botao>
+        {lido.isError && <AvisoErro>{mensagemDeErro(lido.error)}</AvisoErro>}
+      </div>
+    </section>
+  );
+}
+
 export function MochiRecado() {
   const fila = useFila();
   // null = o recado do momento; um número = a dica escolhida ao clicar no Mochi.
@@ -115,12 +180,7 @@ export function MochiRecado() {
         {recado.humor !== "dormindo" && (
           <Estrelinha tamanho={16} className="pointer-events-none absolute -top-0.5 -right-1.5 lg:top-1 lg:right-0" />
         )}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 -rotate-3 rounded-lg border-2 border-white bg-pessego px-2 font-fofa text-sm leading-tight font-bold text-espresso shadow-suave lg:text-base"
-        >
-          Mochi
-        </span>
+        <NomeDoMochi />
       </div>
 
       {/* Balão de fala: a ponta aponta para o Mochi (à esquerda no celular, embaixo no computador) */}

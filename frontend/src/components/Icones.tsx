@@ -205,6 +205,14 @@ export const IconeOlhoFechado = (p: PropsIcone) => (
   </Icone>
 );
 
+/** Escudo com um visto: a cópia de segurança. */
+export const IconeEscudo = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M12 3.2 5 5.8v5.4c0 4.5 2.9 7.9 7 9.6 4.1-1.7 7-5.1 7-9.6V5.8l-7-2.6Z" />
+    <path d="m9 12 2.2 2.2 4-4.2" />
+  </Icone>
+);
+
 /** Visto: aprovar. */
 export const IconeVisto = (p: PropsIcone) => (
   <Icone {...p}>

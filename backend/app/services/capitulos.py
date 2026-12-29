@@ -3,13 +3,14 @@
 import hashlib
 import json
 import shutil
+import threading
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import DATA_DIR, OBRAS_DIR
-from app.models.tabelas import Bloco, Capitulo, Pagina
+from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline import ia_local
 from app.pipeline.importacao import PaginaExtraida
 from app.pipeline.marcas import (
@@ -104,6 +105,20 @@ def pasta_capitulo(obra_id: int, capitulo_id: int) -> Path:
     return pasta_obra(obra_id) / "capitulos" / str(capitulo_id)
 
 
+_trava_das_pastas = threading.Lock()
+
+
+def reservar_pasta(db: Session, obra_id: int | None = None) -> int:
+    """O id de uma obra nova (com `obra_id`, de um capítulo novo dela), já com a pasta criada. O SQLite daria de novo o
+    número do último que foi apagado, e a pasta dele continua no disco, com as imagens (ver apagados.py)."""
+    tabela, pastas = (Obra, "*") if obra_id is None else (Capitulo, "*/capitulos/*")
+    with _trava_das_pastas:
+        no_disco = [int(p.name) for p in OBRAS_DIR.glob(pastas) if p.name.isdigit()]
+        novo = max(db.scalar(select(func.max(tabela.id))) or 0, *no_disco, 0) + 1
+        (pasta_obra(novo) if obra_id is None else pasta_capitulo(obra_id, novo)).mkdir(parents=True)
+    return novo
+
+
 def verificar_numero_livre(db: Session, obra_id: int, numero: float | None) -> None:
     if numero is None:
         return
@@ -128,13 +143,14 @@ def salvar_capitulo(
         numero = float(int(max(numeros, default=0)) + 1)
     verificar_numero_livre(db, obra_id, numero)
 
-    capitulo = Capitulo(obra_id=obra_id, numero=numero, titulo=(titulo or "").strip() or None)
-    db.add(capitulo)
-    db.flush()  # gera o id do capítulo
-
+    capitulo = Capitulo(
+        id=reservar_pasta(db, obra_id), obra_id=obra_id, numero=numero, titulo=(titulo or "").strip() or None
+    )
     pasta = pasta_capitulo(obra_id, capitulo.id) / "originais"
     try:
-        pasta.mkdir(parents=True, exist_ok=True)
+        db.add(capitulo)
+        db.flush()
+        pasta.mkdir()
         for ordem, pagina in enumerate(paginas, start=1):
             caminho = pasta / f"{ordem:04d}{pagina.extensao}"
             caminho.write_bytes(pagina.dados)

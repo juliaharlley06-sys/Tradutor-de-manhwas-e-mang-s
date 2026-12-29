@@ -299,6 +299,48 @@ export interface AdicionadosNaFila {
   adicionados: number;
 }
 
+// ---------- Cópias de segurança e o que foi apagado ----------
+
+/** Uma cópia de segurança da biblioteca (o app faz sozinho). */
+export interface Copia {
+  /** "recente" (refeita ao longo do dia), "2026-12-29" (a do dia) ou "antes-de-voltar" (antes de ela voltar para uma cópia). */
+  nome: string;
+  /** Data e hora daqui, sem fuso. */
+  quando: string;
+  obras: number;
+  capitulos: number;
+}
+
+/** GET /api/copias */
+export interface Copias {
+  /** Da mais nova para a mais antiga. */
+  copias: Copia[];
+  /** A biblioteca estava danificada ao abrir, e o app voltou sozinho para a cópia feita em `copia`. null = nada a contar. */
+  recuperada: { quando: string; copia: string } | null;
+}
+
+/** Resposta de apagar um capítulo ou uma obra. */
+export interface Apagou {
+  /** Para desfazer. */
+  apagado_id: string;
+}
+
+/** Um capítulo (ou uma obra inteira) apagado que ainda dá para devolver. */
+export interface Apagado {
+  id: string;
+  quando: string;
+  /** Quando o app apaga de vez. */
+  some_em: string;
+  obra_id: number;
+  obra_titulo: string;
+  obra_inteira: boolean;
+  /** Os números dos capítulos. */
+  numeros: number[];
+  /** O título do capítulo, quando é um só. */
+  titulo: string | null;
+  megabytes: number;
+}
+
 // ---------- Exportação ----------
 
 /** "cbz" = zip de imagens para apps de leitura de mangá (mais rápido); "pdf" = abre em qualquer lugar. */

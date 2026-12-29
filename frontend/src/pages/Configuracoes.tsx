@@ -11,11 +11,20 @@ import {
 import type { ConfiguracaoIA } from "../api/tipos";
 import { Botao, BotaoIcone } from "../components/Botao";
 import { classesEntrada } from "../components/Campo";
+import { CopiaDeSeguranca } from "../components/CopiaDeSeguranca";
 import { AvisoErro } from "../components/Dialogo";
 import { DialogoConfirmar } from "../components/DialogoConfirmar";
 import { EscolhaMotor } from "../components/EscolhaMotor";
 import { Carregando, EstadoErro } from "../components/Estados";
-import { IconeLixeira, IconeOlho, IconeOlhoFechado, IconeTraduzir, IconeVoltar, IconeVisto } from "../components/Icones";
+import {
+  IconeEscudo,
+  IconeLixeira,
+  IconeOlho,
+  IconeOlhoFechado,
+  IconeTraduzir,
+  IconeVisto,
+  IconeVoltar,
+} from "../components/Icones";
 import { Layout, TituloSecao } from "../components/Layout";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
@@ -40,48 +49,75 @@ export function Configuracoes() {
         <p className="mt-2 text-cacau">Ajustes do app, guardados só neste computador.</p>
       </div>
 
-      <section
-        aria-labelledby="titulo-ia"
-        className="relative mt-8 max-w-3xl overflow-hidden rounded-cartao border border-borda bg-white shadow-suave"
+      <Cartao
+        icone={<IconeEscudo tamanho={22} />}
+        titulo="Cópia de segurança"
+        descricao="Todos os dias o app guarda sozinho uma cópia das suas obras, traduções e glossários."
       >
-        <header className="relative bg-rosa-bebe px-6 pt-5 pb-4 sm:px-8">
-          <h2 id="titulo-ia" className="flex items-center gap-2.5 font-titulo text-[1.7rem] leading-tight font-semibold italic">
-            <IconeTraduzir tamanho={22} className="shrink-0 text-rosa-escuro" />
-            Tradução
-          </h2>
-          <p className="mt-1 text-sm text-cacau">
-            Escolha quem traduz os capítulos. Dá para trocar quando quiser, e também só numa tradução.
-          </p>
-          {/* Barrinha de renda na base da faixa rosa, igual aos diálogos */}
-          <div className="renda absolute inset-x-0 -bottom-px rotate-180" aria-hidden="true" />
-        </header>
+        <CopiaDeSeguranca />
+      </Cartao>
 
-        <div className="px-6 pt-6 pb-7 sm:px-8">
-          {configuracao.isPending && <Carregando texto="Conferindo o acesso ao Claude…" />}
-          {configuracao.isError && (
-            <EstadoErro erro={configuracao.error} aoTentarDeNovo={() => configuracao.refetch()} />
-          )}
-          {configuracao.data && (
-            <>
-              <EscolhaPadrao configuracao={configuracao.data} />
-              <div className="mt-8 border-t border-borda pt-7">
-                <h3 className="font-titulo text-[1.45rem] leading-tight font-semibold text-espresso italic">
-                  Chave de acesso do Claude
-                </h3>
-                <p className="mt-1 text-sm text-cacau">
-                  {configuracao.data.motor === "claude"
-                    ? "O Claude precisa de uma chave sua, da Anthropic."
-                    : "Só precisa se você quiser usar o Claude. O tradutor do computador funciona sem chave."}
-                </p>
-                <div className="mt-4">
-                  <PainelChave configuracao={configuracao.data} />
-                </div>
+      <Cartao
+        icone={<IconeTraduzir tamanho={22} />}
+        titulo="Tradução"
+        descricao="Escolha quem traduz os capítulos. Dá para trocar quando quiser, e também só numa tradução."
+      >
+        {configuracao.isPending && <Carregando texto="Conferindo o acesso ao Claude…" />}
+        {configuracao.isError && (
+          <EstadoErro erro={configuracao.error} aoTentarDeNovo={() => configuracao.refetch()} />
+        )}
+        {configuracao.data && (
+          <>
+            <EscolhaPadrao configuracao={configuracao.data} />
+            <div className="mt-8 border-t border-borda pt-7">
+              <h3 className="font-titulo text-[1.45rem] leading-tight font-semibold text-espresso italic">
+                Chave de acesso do Claude
+              </h3>
+              <p className="mt-1 text-sm text-cacau">
+                {configuracao.data.motor === "claude"
+                  ? "O Claude precisa de uma chave sua, da Anthropic."
+                  : "Só precisa se você quiser usar o Claude. O tradutor do computador funciona sem chave."}
+              </p>
+              <div className="mt-4">
+                <PainelChave configuracao={configuracao.data} />
               </div>
-            </>
-          )}
-        </div>
-      </section>
+            </div>
+          </>
+        )}
+      </Cartao>
     </Layout>
+  );
+}
+
+/** Um assunto das Configurações: faixa rosa com o título e, embaixo, os ajustes. */
+function Cartao({
+  icone,
+  titulo,
+  descricao,
+  children,
+}: {
+  icone: ReactNode;
+  titulo: string;
+  descricao: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section
+      aria-labelledby={id}
+      className="relative mt-8 max-w-3xl overflow-hidden rounded-cartao border border-borda bg-white shadow-suave"
+    >
+      <header className="relative bg-rosa-bebe px-6 pt-5 pb-4 sm:px-8">
+        <h2 id={id} className="flex items-center gap-2.5 font-titulo text-[1.7rem] leading-tight font-semibold italic">
+          <span className="shrink-0 text-rosa-escuro">{icone}</span>
+          {titulo}
+        </h2>
+        <p className="mt-1 text-sm text-cacau">{descricao}</p>
+        {/* Barrinha de renda na base da faixa rosa, igual aos diálogos */}
+        <div className="renda absolute inset-x-0 -bottom-px rotate-180" aria-hidden="true" />
+      </header>
+      <div className="px-6 pt-6 pb-7 sm:px-8">{children}</div>
+    </section>
   );
 }
 
@@ -219,6 +255,7 @@ function PainelChave({ configuracao }: { configuracao: ConfiguracaoIA }) {
         aoFechar={() => setConfirmarRemover(false)}
         titulo="Remover a chave?"
         textoConfirmar="Remover chave"
+        textoOcupado="Removendo…"
         ocupado={remover.isPending}
         erro={remover.error}
         aoConfirmar={() =>

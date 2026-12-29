@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { ignorarCliqueDuplo } from "../utils/cliqueDuplo";
 import { IconeFechar } from "./Icones";
 
 const LARGURAS = { estreito: "max-w-md", largo: "max-w-xl", pagina: "max-w-4xl", grande: "max-w-7xl" };
@@ -61,6 +62,7 @@ export function Dialogo({
     }
     return () => {
       if (dialogo.open) dialogo.close();
+      ignorarCliqueDuplo();
       if (anterior instanceof HTMLElement && anterior.isConnected) anterior.focus();
     };
   }, [aberto]);

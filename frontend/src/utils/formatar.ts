@@ -28,6 +28,37 @@ export function formatarTamanho(bytes: number): string {
   return `${valor.toLocaleString("pt-BR", { maximumFractionDigits: casas })} ${unidades[i]}`;
 }
 
+// ---------- Datas ----------
+
+/** Quantos dias do calendário vão de uma data à outra (0 = o mesmo dia). */
+export function diasEntre(de: Date, ate: Date): number {
+  return Math.round((new Date(ate).setHours(0, 0, 0, 0) - new Date(de).setHours(0, 0, 0, 0)) / 86_400_000);
+}
+
+/** "hoje, às 14h20", "ontem, às 9h", "27 de dezembro, à 1h05" (com o ano, se não for este). */
+export function diaEHora(iso: string, agora = new Date()): string {
+  const data = new Date(iso);
+  const dias = diasEntre(data, agora);
+  const hora = data.getHours();
+  const minutos = data.getMinutes() ? String(data.getMinutes()).padStart(2, "0") : "";
+  const dia =
+    dias === 0
+      ? "hoje"
+      : dias === 1
+        ? "ontem"
+        : data.toLocaleDateString("pt-BR", {
+            day: "numeric",
+            month: "long",
+            year: data.getFullYear() === agora.getFullYear() ? undefined : "numeric",
+          });
+  return `${dia}, ${hora < 2 ? "à" : "às"} ${hora}h${minutos}`;
+}
+
+/** O mesmo, no meio de uma frase: "foi hoje, às 14h20", "foi em 27 de dezembro, à 1h05". */
+export function emDiaEHora(iso: string): string {
+  return diaEHora(iso).replace(/^(?=\d)/, "em ");
+}
+
 // ---------- Tempo estimado ----------
 // É uma estimativa: arredonda bem e fala "uns", "cerca de", nunca um número exato.
 
@@ -68,9 +99,7 @@ export function horaPrevista(segundos: number, agora = new Date()): string {
   const minutos = m ? String(m).padStart(2, "0") : "";
   const hora =
     h === 12 && !m ? "do meio-dia" : h === 0 && !m ? "da meia-noite" : `${h === 1 ? "da" : "das"} ${h}h${minutos}`;
-  const dias = Math.round(
-    (new Date(fim).setHours(0, 0, 0, 0) - new Date(agora).setHours(0, 0, 0, 0)) / 86_400_000,
-  );
+  const dias = diasEntre(agora, fim);
   const dia = dias === 0 ? "" : dias === 1 ? "amanhã " : `daqui a ${dias} dias, `;
   return `${dia}por volta ${hora}`;
 }

@@ -216,12 +216,12 @@ def test_listar_renomear_e_apagar(client):
     assert client.patch(f"/api/obras/{obra_id}", json={"titulo": "Novo nome"}).json()["titulo"] == "Novo nome"
     assert any(o["id"] == obra_id for o in client.get("/api/obras").json())
 
-    assert client.delete(f"/api/capitulos/{capitulo['id']}").status_code == 204
+    assert client.delete(f"/api/capitulos/{capitulo['id']}").status_code == 200
     assert client.get(f"/api/capitulos/{capitulo['id']}").status_code == 404
 
-    assert client.delete(f"/api/obras/{obra_id}").status_code == 204
+    assert client.delete(f"/api/obras/{obra_id}").status_code == 200
     assert client.get(f"/api/obras/{obra_id}").status_code == 404
-    assert not pasta.exists()
+    assert pasta.is_dir()  # as imagens ficam guardadas por um tempo (ver test_copias.py)
 
 
 def test_importar_webp_e_servir_com_tipo_certo(client):

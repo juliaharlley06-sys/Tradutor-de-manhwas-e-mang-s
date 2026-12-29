@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 
+from app.core.arquivos import por_no_lugar
 from app.core.config import CONFIG_PATH
 
 _trava = threading.Lock()
@@ -28,14 +29,7 @@ def _gravar(dados: dict) -> None:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporario = CONFIG_PATH.with_suffix(".tmp")
     temporario.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
-    for tentativa in range(10):
-        try:
-            temporario.replace(CONFIG_PATH)
-            return
-        except PermissionError:  # no Windows, o arquivo pode estar aberto por outro leitor por um instante
-            if tentativa == 9:
-                raise
-            time.sleep(0.05)
+    por_no_lugar(temporario, CONFIG_PATH)
 
 
 def chave_salva() -> str | None:
@@ -65,6 +59,35 @@ def marcar_versao_feita(nome: str, versao: int) -> None:
     with _trava:
         dados = _ler()
         dados.setdefault("versoes", {})[nome] = versao
+        _gravar(dados)
+
+
+def versoes() -> dict[str, int]:
+    """Todos os ajustes já aplicados aos dados: vão junto com cada cópia de segurança."""
+    return dict(_ler().get("versoes", {}))
+
+
+def voltar_versoes(da_copia: dict[str, int]) -> bool:
+    """Voltaram dados de uma cópia: os ajustes que ela ainda não tinha rodam de novo. Devolve se há algum."""
+    with _trava:
+        dados = _ler()
+        hoje = dados.get("versoes", {})
+        atrasados = {nome: da_copia.get(nome, 0) for nome, versao in hoje.items() if da_copia.get(nome, 0) < versao}
+        if atrasados:
+            dados["versoes"] = {**hoje, **atrasados}
+            _gravar(dados)
+    return bool(atrasados)
+
+
+def biblioteca_recuperada() -> dict | None:
+    """O aviso de que a biblioteca estava estragada e o app voltou sozinho para uma cópia (até ela ler)."""
+    return _ler().get("biblioteca_recuperada")
+
+
+def avisar_que_recuperou(aviso: dict | None) -> None:
+    with _trava:
+        dados = _ler()
+        dados["biblioteca_recuperada"] = aviso
         _gravar(dados)
 
 

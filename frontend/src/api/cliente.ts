@@ -1,11 +1,14 @@
 // Cliente da API do backend (rotas em /api, encaminhadas pelo Vite).
 import type {
   AdicionadosNaFila,
+  Apagado,
+  Apagou,
   ArquivoParaEnviar,
   CapituloDetalhe,
   CapituloDoLote,
   CapituloResumo,
   ConfiguracaoIA,
+  Copias,
   CorrecaoTermo,
   EdicaoCapitulo,
   Fila,
@@ -126,8 +129,9 @@ export function trocarCapaObra(id: number, arquivo: File) {
 export const voltarCapaAutomatica = (id: number) =>
   requisitar<ObraResumo>(`/api/obras/${id}/capa`, { method: "DELETE" });
 
+/** Sai da biblioteca e fica guardada por 30 dias (ver devolverApagado). */
 export const apagarObra = (id: number) =>
-  requisitar<void>(`/api/obras/${id}`, { method: "DELETE" });
+  requisitar<Apagou>(`/api/obras/${id}`, { method: "DELETE" });
 
 // ---------- Capítulos ----------
 
@@ -141,8 +145,9 @@ export const buscarCapitulo = (id: number) =>
 export const atualizarCapitulo = (id: number, dados: EdicaoCapitulo) =>
   enviarJson<CapituloResumo>(`/api/capitulos/${id}`, "PATCH", dados);
 
+/** Sai da biblioteca e fica guardado por 30 dias (ver devolverApagado). */
 export const apagarCapitulo = (id: number) =>
-  requisitar<void>(`/api/capitulos/${id}`, { method: "DELETE" });
+  requisitar<Apagou>(`/api/capitulos/${id}`, { method: "DELETE" });
 
 /**
  * Põe as páginas do capítulo em outra ordem (mande todas as que aparecem). Devolve o capítulo já na ordem nova.
@@ -375,6 +380,31 @@ export const corrigirTermo = (termoId: number, correcao: CorrecaoTermo) =>
 
 export const apagarTermo = (termoId: number) =>
   requisitar<void>(`/api/termos/${termoId}`, { method: "DELETE" });
+
+// ---------- Cópias de segurança e o que foi apagado ----------
+
+export const buscarCopias = () => requisitar<Copias>("/api/copias");
+
+/** A biblioteca volta a ser como era na cópia. Responde na hora com o id da tarefa. 404 = a cópia não existe mais. */
+export const voltarParaCopia = (nome: string) =>
+  requisitar<TarefaCriada>(`/api/copias/${encodeURIComponent(nome)}/voltar`, { method: "POST" });
+
+/** Ela leu o aviso de que a biblioteca foi recuperada (`Copias.recuperada`). */
+export const marcarAvisoLido = () => requisitar<void>("/api/copias/aviso", { method: "DELETE" });
+
+/** Do apagado mais novo para o mais antigo. */
+export const listarApagados = () => requisitar<Apagado[]>("/api/apagados");
+
+/**
+ * Devolve à biblioteca, como estava. 409 = a obra já tem um capítulo com esse número; 410 = as imagens sumiram;
+ * 404 = não está mais entre os apagados (a mensagem explica cada um).
+ */
+export const devolverApagado = (id: string) =>
+  requisitar<{ obra_id: number }>(`/api/apagados/${encodeURIComponent(id)}/devolver`, { method: "POST" });
+
+/** Agora sim, sem volta: as imagens saem do computador. */
+export const apagarDeVez = (id: string) =>
+  requisitar<void>(`/api/apagados/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ---------- Mensagens ----------
 

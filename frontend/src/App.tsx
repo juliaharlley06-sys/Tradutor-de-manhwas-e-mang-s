@@ -1,9 +1,11 @@
 import { useEffect } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { useSincronizarFila } from "./api/consultas";
+import { AvisoApagado } from "./components/AvisoApagado";
 import { classesBotao } from "./components/Botao";
 import { EstadoComMascote } from "./components/Estados";
 import { Layout } from "./components/Layout";
+import { Apagados } from "./pages/Apagados";
 import { Biblioteca } from "./pages/Biblioteca";
 import { Configuracoes } from "./pages/Configuracoes";
 import { Fila } from "./pages/Fila";
@@ -22,16 +24,20 @@ export default function App() {
   }, [pathname]);
 
   return (
-    <Routes>
-      <Route path="/" element={<Biblioteca />} />
-      <Route path="/obras/:id" element={<Obra />} />
-      <Route path="/obras/:id/glossario" element={<Glossario />} />
-      <Route path="/glossarios" element={<Glossarios />} />
-      <Route path="/configuracoes" element={<Configuracoes />} />
-      <Route path="/fila" element={<Fila />} />
-      <Route path="/capitulos/:id" element={<Leitor />} />
-      <Route path="*" element={<PaginaNaoEncontrada />} />
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/" element={<Biblioteca />} />
+        <Route path="/obras/:id" element={<Obra />} />
+        <Route path="/obras/:id/glossario" element={<Glossario />} />
+        <Route path="/glossarios" element={<Glossarios />} />
+        <Route path="/configuracoes" element={<Configuracoes />} />
+        <Route path="/apagados" element={<Apagados />} />
+        <Route path="/fila" element={<Fila />} />
+        <Route path="/capitulos/:id" element={<Leitor />} />
+        <Route path="*" element={<PaginaNaoEncontrada />} />
+      </Routes>
+      <AvisoApagado />
+    </>
   );
 }
 

@@ -1,14 +1,16 @@
 // Ganchos do TanStack Query: buscam e guardam em memória os dados da API.
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   adicionarNaFila,
   apagarCapitulo,
+  apagarDeVez,
   apagarObra,
   apagarTermo,
   atualizarCapitulo,
   buscarCapitulo,
   buscarConfiguracaoIA,
+  buscarCopias,
   buscarFila,
   buscarModeloLimpeza,
   buscarObra,
@@ -17,10 +19,13 @@ import {
   criarObra,
   criarTermo,
   definirIdiomaObra,
+  devolverApagado,
   escolherMotor,
+  listarApagados,
   listarGlossario,
   listarGlossarios,
   listarObras,
+  marcarAvisoLido,
   ordenarPaginas,
   removerChaveIA,
   renomearObra,
@@ -31,7 +36,9 @@ import {
   voltarCapaAutomatica,
 } from "./cliente";
 import type {
+  Apagado,
   ConfiguracaoIA,
+  Copias,
   CorrecaoTermo,
   EdicaoCapitulo,
   Fila,
@@ -54,6 +61,10 @@ export const chaves = {
   /** A fila de processamento (capítulos um depois do outro). */
   fila: ["fila"] as const,
   tarefa: (id: string) => ["tarefa", id] as const,
+  /** As cópias de segurança da biblioteca. */
+  copias: ["copias"] as const,
+  /** O que ela apagou e ainda dá para devolver. */
+  apagados: ["apagados"] as const,
 };
 
 /** O modelo de limpeza já foi baixado? */
@@ -185,8 +196,11 @@ export function useApagarObra() {
     onSuccess: (_resultado, id) => {
       cliente.removeQueries({ queryKey: chaves.obra(id) });
       cliente.removeQueries({ queryKey: chaves.glossario(id) });
+      // Some da estante na hora, sem esperar a lista recarregar.
+      cliente.setQueryData<ObraResumo[]>(chaves.obras, (obras) => obras?.filter((o) => o.id !== id));
       cliente.invalidateQueries({ queryKey: chaves.obras });
       cliente.invalidateQueries({ queryKey: chaves.glossarios });
+      cliente.invalidateQueries({ queryKey: chaves.apagados });
     },
   });
 }
@@ -197,9 +211,14 @@ export function useApagarCapitulo(obraId: number) {
     mutationFn: apagarCapitulo,
     onSuccess: (_resultado, id) => {
       cliente.removeQueries({ queryKey: chaves.capitulo(id) });
+      // Some da lista na hora, sem esperar ela recarregar.
+      cliente.setQueryData<ObraDetalhe>(chaves.obra(obraId), (obra) =>
+        obra ? { ...obra, capitulos: obra.capitulos.filter((c) => c.id !== id) } : obra,
+      );
       cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
       cliente.invalidateQueries({ queryKey: chaves.obras });
       cliente.invalidateQueries({ queryKey: chaves.glossarios });
+      cliente.invalidateQueries({ queryKey: chaves.apagados });
       // Os capítulos vizinhos mudam de "anterior/próximo"
       cliente.invalidateQueries({ queryKey: ["capitulo"] });
     },
@@ -323,6 +342,61 @@ export function useApagarTermo(obraId: number) {
         termos ? termos.filter((t) => t.id !== termo.id) : termos,
       );
       cliente.invalidateQueries({ queryKey: chaves.glossarios });
+    },
+  });
+}
+
+// ---------- Cópias de segurança e o que foi apagado ----------
+
+/**
+ * Algo voltou para a biblioteca (de uma cópia ou dos apagados). As páginas que voltam ganham números novos, então nada
+ * do que as telas guardaram vale mais: o que está à vista é buscado de novo, e o resto, esquecido.
+ */
+export function buscarTudoDeNovo(cliente: QueryClient) {
+  cliente.removeQueries({ type: "inactive" });
+  cliente.invalidateQueries();
+}
+
+export function useCopias() {
+  return useQuery({ queryKey: chaves.copias, queryFn: buscarCopias });
+}
+
+/** "Entendi" no aviso de que a biblioteca foi recuperada: ele não aparece mais. */
+export function useMarcarAvisoLido() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: marcarAvisoLido,
+    onSuccess: () =>
+      cliente.setQueryData<Copias>(chaves.copias, (dados) => (dados ? { ...dados, recuperada: null } : dados)),
+  });
+}
+
+export function useApagados() {
+  return useQuery({ queryKey: chaves.apagados, queryFn: listarApagados });
+}
+
+/** Tira da lista na hora, sem esperar ela recarregar. */
+const tirarDosApagados = (cliente: QueryClient, id: string) =>
+  cliente.setQueryData<Apagado[]>(chaves.apagados, (lista) => lista?.filter((item) => item.id !== id));
+
+export function useDevolver() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: devolverApagado,
+    onSuccess: (_resultado, id) => {
+      tirarDosApagados(cliente, id);
+      buscarTudoDeNovo(cliente);
+    },
+  });
+}
+
+export function useApagarDeVez() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: apagarDeVez,
+    onSuccess: (_resultado, id) => {
+      tirarDosApagados(cliente, id);
+      cliente.invalidateQueries({ queryKey: chaves.apagados });
     },
   });
 }

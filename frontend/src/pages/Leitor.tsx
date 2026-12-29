@@ -54,7 +54,13 @@ export function Leitor() {
                   </Link>
                 }
               >
-                <p>Talvez ele tenha sido apagado.</p>
+                <p>
+                  Talvez ele tenha sido apagado. Se foi sem querer, procure nos{" "}
+                  <Link to="/apagados" className="font-medium text-rosa-escuro underline underline-offset-2">
+                    apagados
+                  </Link>
+                  .
+                </p>
               </EstadoComMascote>
             ) : (
               <EstadoErro erro={capitulo.error} aoTentarDeNovo={() => capitulo.refetch()} />

@@ -1,18 +1,20 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { useCriarObra, useObras } from "../api/consultas";
+import { useCopias, useCriarObra, useObras } from "../api/consultas";
 import { Botao } from "../components/Botao";
 import { CartaoObra, CartaoObraEsqueleto } from "../components/CartaoObra";
 import { DialogoTitulo } from "../components/DialogoTitulo";
 import { EstadoComMascote, EstadoErro } from "../components/Estados";
 import { IconeMais } from "../components/Icones";
 import { Layout, TituloSecao } from "../components/Layout";
-import { MochiRecado } from "../components/MochiRecado";
+import { LinkApagados } from "../components/LinkApagados";
+import { MochiRecado, MochiRecuperou } from "../components/MochiRecado";
 import { plural } from "../utils/formatar";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
 export function Biblioteca() {
   const obras = useObras();
+  const recuperada = useCopias().data?.recuperada;
   const criar = useCriarObra();
   const navegar = useNavigate();
   const [criando, setCriando] = useState(false);
@@ -45,10 +47,16 @@ export function Biblioteca() {
         )}
       </div>
 
+      {recuperada && (
+        <div className="mt-6 lg:mt-8">
+          <MochiRecuperou copia={recuperada.copia} />
+        </div>
+      )}
+
       {/* Com obras (ou carregando), o Mochi fica ao lado da estante; no celular, acima dela.
-          Na estante vazia e no erro ele já aparece no cartão do meio. */}
+          Na estante vazia e no erro ele já aparece no cartão do meio, e contando que recuperou a biblioteca, em cima. */}
       <div className={vazia || obras.isError ? "mt-8" : "mt-6 lg:mt-8 lg:flex lg:items-start lg:gap-8"}>
-        {!vazia && !obras.isError && (
+        {!vazia && !obras.isError && !recuperada && (
           <aside aria-label="Recado do Mochi" className="mb-6 lg:sticky lg:top-6 lg:order-2 lg:mb-0 lg:w-56 lg:shrink-0">
             <MochiRecado />
           </aside>
@@ -99,6 +107,12 @@ export function Biblioteca() {
           )}
         </div>
       </div>
+
+      {obras.isSuccess && (
+        <div className="mt-10 flex justify-end">
+          <LinkApagados />
+        </div>
+      )}
 
       <DialogoTitulo
         aberto={criando}

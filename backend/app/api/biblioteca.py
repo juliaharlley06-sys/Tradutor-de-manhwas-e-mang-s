@@ -2,7 +2,7 @@
 
 import io
 import json
-import shutil
+import sqlite3
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
@@ -20,16 +20,16 @@ from app.pipeline.limpeza import parece_desenho, sera_apagado
 from app.pipeline.marcas import e_marca_dagua
 from app.pipeline import download_url
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
-from app.services import tarefas, tempo
+from app.services import apagados, tarefas, tempo
 from app.services.exportacao import arquivo_da_pagina
 from app.services.capitulos import (
     NumeroRepetido,
     paginas_da_historia,
-    pasta_capitulo,
-    precisa_traduzir,
-    sites_do_capitulo,
     pasta_obra,
+    precisa_traduzir,
+    reservar_pasta,
     salvar_capitulo,
+    sites_do_capitulo,
     verificar_numero_livre,
 )
 
@@ -48,7 +48,8 @@ TIPOS_DE_IMAGEM = {
 # ---------- Auxiliares ----------
 
 def _url_imagem(pagina: Pagina) -> str:
-    return f"/api/paginas/{pagina.id}/imagem"
+    # O "v" é da imagem: o id da página de um capítulo apagado é dado a outra, e o navegador mostraria a antiga.
+    return f"/api/paginas/{pagina.id}/imagem?v={(pagina.hash_imagem or '')[:12]}"
 
 
 def _url_imagem_limpa(pagina: Pagina) -> str | None:
@@ -245,7 +246,7 @@ def listar_obras(db: Session = Depends(get_db)):
 
 @router.post("/obras", response_model=schemas.ObraResumo, status_code=status.HTTP_201_CREATED)
 def criar_obra(dados: schemas.ObraCriar, db: Session = Depends(get_db)):
-    obra = Obra(titulo=dados.titulo.strip(), idioma_original=dados.idioma_original)
+    obra = Obra(id=reservar_pasta(db), titulo=dados.titulo.strip(), idioma_original=dados.idioma_original)
     db.add(obra)
     db.commit()
     return obra_resumo(_carregar_obra(db, obra.id))
@@ -336,13 +337,24 @@ def voltar_capa_automatica(obra_id: int, db: Session = Depends(get_db)):
     return obra_resumo(obra)
 
 
-@router.delete("/obras/{obra_id}", status_code=status.HTTP_204_NO_CONTENT)
+def _guardar_antes_de_apagar(obra_id: int, capitulo_id: int | None = None) -> schemas.Apagou:
+    try:
+        return schemas.Apagou(apagado_id=apagados.guardar(obra_id, capitulo_id))
+    except (OSError, sqlite3.Error) as erro:
+        raise HTTPException(
+            status.HTTP_507_INSUFFICIENT_STORAGE,
+            "Não consegui guardar uma cópia antes de apagar (o disco pode estar cheio). Nada foi apagado.",
+        ) from erro
+
+
+@router.delete("/obras/{obra_id}", response_model=schemas.Apagou)
 def apagar_obra(obra_id: int, db: Session = Depends(get_db)):
+    """Sai da biblioteca e fica guardada por um tempo (ver services/apagados.py)."""
     obra = _carregar_obra(db, obra_id)
+    guardada = _guardar_antes_de_apagar(obra_id)
     db.delete(obra)
     db.commit()
-    shutil.rmtree(pasta_obra(obra_id), ignore_errors=True)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return guardada
 
 
 # ---------- Capítulos ----------
@@ -484,14 +496,14 @@ def capa_do_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
     return _servir_imagem(capitulo.capa_arquivo)
 
 
-@router.delete("/capitulos/{capitulo_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/capitulos/{capitulo_id}", response_model=schemas.Apagou)
 def apagar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
+    """Sai da biblioteca e fica guardado por um tempo (ver services/apagados.py)."""
     capitulo = _carregar_capitulo(db, capitulo_id)
-    obra_id = capitulo.obra_id
+    guardado = _guardar_antes_de_apagar(capitulo.obra_id, capitulo_id)
     db.delete(capitulo)
     db.commit()
-    shutil.rmtree(pasta_capitulo(obra_id, capitulo_id), ignore_errors=True)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return guardado
 
 
 # ---------- Páginas ----------
