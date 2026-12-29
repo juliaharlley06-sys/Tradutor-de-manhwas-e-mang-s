@@ -12,9 +12,10 @@ from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.models.tabelas import Bloco, Capitulo, Pagina
 from app.pipeline.importacao import ErroImportacao
-from app.pipeline.ocr import IDIOMAS, BlocoDetectado, leitor
+from app.pipeline.ocr import IDIOMAS, REGRA_LEITURA, BlocoDetectado, leitor
 from app.pipeline.ordem_leitura import e_manga, e_tira, ordenar
 from app.services import tarefas
+from app.services.capitulos import falta_ler
 
 
 def _linhas_para_json(bloco: BlocoDetectado) -> str:
@@ -76,7 +77,8 @@ def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:
 
 def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -> None:
     """Lê o texto de todas as páginas do capítulo (pulando as já lidas, se refazer=False, e as
-    páginas repetidas). No fim, tira as páginas que são só créditos do grupo."""
+    páginas repetidas). As lidas antes de a leitura melhorar são lidas de novo. No fim, tira as páginas que são só
+    créditos do grupo."""
     from app.services.propaganda import aprender_grupo, marcar_propaganda, tirar_paginas_do_grupo
 
     with SessionLocal() as db:
@@ -88,14 +90,16 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
     marcar_propaganda(obra_id, capitulo_liberado=capitulo_id)
     with SessionLocal() as db:
         capitulo = db.scalar(
-            select(Capitulo).where(Capitulo.id == capitulo_id).options(selectinload(Capitulo.paginas))
+            select(Capitulo)
+            .where(Capitulo.id == capitulo_id)
+            .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
         )
         if capitulo is None:
             raise ErroImportacao("O capítulo não existe mais.")
         paginas = [
             (p.id, p.arquivo)
             for p in capitulo.paginas
-            if not p.propaganda and (refazer or p.ocr_feito_em is None)
+            if not p.propaganda and (refazer or falta_ler(p))
         ]
         total = len(capitulo.paginas)
         propagandas = sum(1 for p in capitulo.paginas if p.propaganda)
@@ -143,6 +147,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
                 for ordem, detectado in enumerate(detectados, start=1):
                     db.add(novo_bloco(pagina_id, ordem, detectado))
                 pagina.ocr_feito_em = datetime.now()
+                pagina.regra_leitura = REGRA_LEITURA
                 marcar_limpeza_desatualizada(pagina)
                 db.commit()
             textos_encontrados += len(detectados)

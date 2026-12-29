@@ -24,11 +24,13 @@ ESPERA_SE_OCUPADO = 2.0  # segundos, quando o capítulo está ocupado por outra 
 SEM_PRESSA = 1_000_000  # `fila_ordem` daqui para cima: trabalho que o próprio app pediu
 TENTATIVAS = 3  # por capítulo (a internet caiu no meio de um download, faltou memória…)
 ESPERA_DEPOIS_DE_FALHAR = 20.0  # segundos
+VALIDADE_DA_ESTIMATIVA = 300.0  # segundos, para os capítulos que só esperam
 _trava = threading.Lock()
 _rodando = False
 _atual: dict | None = None  # {"capitulo_id", "tarefa_id"} do capítulo em processamento
 _recentes: deque = deque(maxlen=30)  # resultado dos últimos capítulos (o mais novo primeiro)
 _falhas: dict[int, int] = {}  # quantas vezes cada capítulo da fila já falhou
+_estimativas: dict[int, tuple[float, int]] = {}  # capítulo → (quando foi feita, segundos)
 
 
 def _fim_da_fila(db: Session, sem_pressa: bool) -> int:
@@ -49,6 +51,7 @@ def adicionar(capitulo_ids: list[int], sem_pressa: bool = False) -> int:
             if capitulo.fila_ordem is not None and (sem_pressa or capitulo.fila_ordem < SEM_PRESSA):
                 continue
             capitulo.fila_ordem = proxima
+            _estimativas.pop(capitulo_id, None)
             proxima += 1
             entraram += 1
         db.commit()
@@ -93,9 +96,20 @@ def estado() -> dict:
                     "tarefa_id": atual["tarefa_id"] if processando else None,
                 }
             )
-            itens[-1]["segundos_estimados"] = tempo.segundos_estimados(capitulo)
+            itens[-1]["segundos_estimados"] = _segundos_estimados(capitulo, processando)
     itens.sort(key=lambda item: item["estado"] != "processando")  # o que está rodando primeiro
     return {"itens": itens, "recentes": recentes, "segundos_total": sum(i["segundos_estimados"] for i in itens)}
+
+
+def _segundos_estimados(capitulo: Capitulo, processando: bool) -> int:
+    """Para contar o que falta num capítulo é preciso ler todos os textos dele, e a tela pergunta a cada 3 segundos:
+    com a biblioteca inteira na fila (80 capítulos), cada resposta levava 7. O que falta num capítulo que só espera
+    quase não muda, então a conta dele vale por alguns minutos."""
+    feita_em, segundos = _estimativas.get(capitulo.id, (0.0, 0))
+    if processando or not feita_em or time.monotonic() - feita_em > VALIDADE_DA_ESTIMATIVA:
+        segundos = tempo.segundos_estimados(capitulo)
+        _estimativas[capitulo.id] = (time.monotonic(), segundos)
+    return segundos
 
 
 def _descricao(capitulo: Capitulo) -> dict:

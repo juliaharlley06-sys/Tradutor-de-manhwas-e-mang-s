@@ -7,6 +7,7 @@ import pytest
 from app.core.db import Base, SessionLocal, engine, migrar
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline import ia_local
+from app.pipeline.ocr import REGRA_LEITURA
 from app.services import configuracoes, fila, tempo
 
 
@@ -29,9 +30,9 @@ def _capitulo(db, lido=False, pronto=False) -> Capitulo:
     db.add(capitulo)
     db.flush()
     agora = datetime.now()
-    for ordem in (1, 2):  # 2 páginas de 1000×2000 = 4 megapixels
-        pagina = Pagina(capitulo_id=capitulo.id, ordem=ordem, arquivo=f"{ordem}.png", largura=1000, altura=2000,
-                        ocr_feito_em=agora if lido or pronto else None,
+    for ordem in (1, 2):  # 2 tiras de 800×2500 = 4 megapixels
+        pagina = Pagina(capitulo_id=capitulo.id, ordem=ordem, arquivo=f"{ordem}.png", largura=800, altura=2500,
+                        ocr_feito_em=agora if lido or pronto else None, regra_leitura=REGRA_LEITURA if lido or pronto else 0,
                         limpeza_feita_em=agora if pronto else None, insercao_feita_em=agora if pronto else None)
         db.add(pagina)
         db.flush()
@@ -50,7 +51,7 @@ def test_estimativa_pelo_que_falta():
     with SessionLocal() as db:
         novo = _capitulo(db)
         assert tempo.pendente(novo) == pytest.approx(
-            {"leitura": 4.0, "traducao": 4.0 * r["textos_por_mp"], "limpeza": 4.0, "insercao": 4.0}
+            {"leitura": 4.0, "traducao": 4.0 * r["textos_por_mp"], "limpeza": 4.0, "insercao": 4.0, "novas": 4.0}
         )
         esperado = (i["leitura"] + 4 * r["leitura"] + i[tempo._GRATUITO] + 4 * r["textos_por_mp"] * r[tempo._GRATUITO]
                     + i["limpeza"] + 4 * r["limpeza"] + i["insercao"] + 4 * r["insercao"])
@@ -60,7 +61,15 @@ def test_estimativa_pelo_que_falta():
         lido = _capitulo(db, lido=True)
         assert tempo.pendente(lido)["leitura"] == 0 and tempo.pendente(lido)["traducao"] == 6  # textos de verdade
 
-        assert tempo.segundos_estimados(_capitulo(db, pronto=True)) == 0
+        pronto = _capitulo(db, pronto=True)
+        assert tempo.segundos_estimados(pronto) == 0
+
+        # Página de mangá lida antes de a leitura melhorar: é lida de novo (duas vezes), e muda inteira.
+        for pagina in pronto.paginas:
+            pagina.regra_leitura, pagina.largura, pagina.altura = 0, 1000, 2000
+        assert tempo.pendente(pronto) == pytest.approx(
+            {"leitura": 4.0 * tempo.LEITURA_DUPLA, "traducao": 6, "limpeza": 4.0, "insercao": 4.0, "novas": 0}
+        )
 
 
 def test_medidas_viram_media_e_mudam_a_estimativa(monkeypatch):
@@ -104,6 +113,14 @@ def test_fila_soma_o_tempo_dos_capitulos(monkeypatch):
         meus = [item for item in estado["itens"] if item["capitulo_id"] in ids]
         assert len(meus) == 2 and all(item["segundos_estimados"] > 0 for item in meus)
         assert estado["segundos_total"] == sum(item["segundos_estimados"] for item in estado["itens"])
+        # A tela pergunta a cada 3 segundos: a conta de quem só espera não é refeita toda vez.
+        contas = []
+        monkeypatch.setattr(tempo, "segundos_estimados", lambda capitulo: contas.append(capitulo.id) or 7)
+        assert fila.estado()["segundos_total"] == estado["segundos_total"] and not contas
+        monkeypatch.setattr(fila, "_atual", {"capitulo_id": ids[0], "tarefa_id": None})
+        fila.estado()
+        assert contas == [ids[0]]  # a de quem está sendo processado, sim
+        monkeypatch.setattr(fila, "_atual", None)
     finally:
         for capitulo_id in ids:
             fila.remover(capitulo_id)

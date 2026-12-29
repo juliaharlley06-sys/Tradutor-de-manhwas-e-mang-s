@@ -7,7 +7,15 @@ from PIL import Image, ImageDraw, ImageFont
 
 from app.main import app
 from app.pipeline import ocr
-from app.pipeline.ocr import BlocoDetectado, Linha, agrupar_em_blocos, faixas_de_leitura, remover_repetidas
+from app.pipeline.ocr import (
+    BlocoDetectado,
+    Linha,
+    agrupar_em_blocos,
+    ampliacao,
+    faixas_de_leitura,
+    juntar_leituras,
+    remover_repetidas,
+)
 
 
 def _linha(texto, x0, y0, x1, y1, confianca=0.99):
@@ -59,6 +67,99 @@ def test_linha_repetida_na_sobreposicao_fica_uma_vez_so():
     cortada = _linha("Olá de", 100, 1510, 300, 1540)
     outra = _linha("Outra fala", 100, 1700, 400, 1740)
     assert remover_repetidas([cortada, inteira, outra]) == [inteira, outra]
+
+
+# ---------- Leitura dupla (página de mangá, letra miúda) ----------
+
+def test_a_pagina_ampliada_completa_a_leitura():
+    # Num balão de verdade, com letra miúda, o leitor pulou a segunda linha e leu torto a terceira.
+    normal = [
+        _linha("I WAS TRANSFERRED", 126, 190, 252, 210), _linha("RELATI0NS DEPAR", 129, 216, 250, 239, 0.8),
+        _linha("HURRAAAH!", 260, 1200, 560, 1330, 0.95),
+    ]
+    ampliada = [
+        _linha("I WAS TRANSFERRED", 127, 192, 252, 208), _linha("FROM THE PUBLIC", 135, 204, 246, 222),
+        _linha("RELATIONS DEPART-", 129, 218, 250, 236), _linha("HURRA", 262, 1210, 430, 1330),  # o som grande saiu cortado
+        _linha("wwwwwwwwwwwwwwyw", 0, 20, 400, 40, 0.79),  # um ziguezague do desenho
+    ]
+    for leituras in ((normal, ampliada), (ampliada, normal)):
+        textos = [b.texto for b in agrupar_em_blocos(juntar_leituras(*leituras, "en"), "en") if "w" not in b.texto]
+        assert textos == ["I WAS TRANSFERRED FROM THE PUBLIC RELATIONS DEPART-", "HURRAAAH!"]
+    assert not any("w" in l.texto for l in juntar_leituras(normal, ampliada, "en"))
+
+
+def test_duas_linhas_lidas_como_uma_saem():
+    certas = [
+        _linha("IT'S SAID THAT", 58, 1339, 148, 1358), _linha("THE SALES DE-", 58, 1353, 147, 1373),
+        _linha("PARTMENT IS", 60, 1366, 145, 1387),
+    ]
+    torta = _linha("T'S", 54, 1336, 89, 1376, 0.68)
+    assert juntar_leituras([torta], certas, "en") == juntar_leituras(certas, [torta], "en") == certas
+    assert juntar_leituras([torta, certas[0]], certas, "en") == certas
+
+
+def test_a_caixa_e_a_da_leitura_normal():
+    # Na página ampliada a caixa de "happening!!" saiu bem mais alta, e o balão se dividia em dois.
+    normal = [_linha("That is n0t", 497, 1312, 657, 1357, 0.95), _linha("happenin9!!", 495, 1351, 656, 1407, 0.9)]
+    ampliada = [_linha("That is not", 496, 1312, 658, 1358), _linha("happening!!", 489, 1340, 664, 1415)]
+    [balao] = agrupar_em_blocos(juntar_leituras(normal, ampliada, "en"), "en")
+    assert balao.texto == "That is not happening!!"
+    # A não ser que a normal só tenha pegado um pedaço da linha.
+    [linha] = juntar_leituras([_linha("THE SALES", 60, 10, 145, 30)], [_linha("THE SALES DEPARTMENT", 60, 10, 240, 30)], "en")
+    assert (linha.texto, linha.x1) == ("THE SALES DEPARTMENT", 240)
+
+
+def test_duas_linhas_grudadas_sao_relidas_de_perto(monkeypatch):
+    # Página real: a caixa de "EVERYONE" tinha a altura de duas linhas, e "IN THE DE-" sumia da fala.
+    grossa, embaixo = _linha("EVERYONE", 110, 343, 207, 401, 0.66), _linha("PARTMENT", 117, 383, 201, 410)
+    de_perto = [_linha("EVERYONE", 40, 40, 236, 90), _linha("IN THE DE-", 44, 84, 230, 128), _linha("PARTMENT", 54, 122, 222, 172)]
+    motor, vistos = ocr.LeitorDeTexto(), []
+    monkeypatch.setattr(motor, "_ler_linhas", lambda imagem, idioma: vistos.append(imagem.size) or de_perto)
+    pagina = Image.new("RGB", (800, 1200))
+    novas = motor._separar_grudadas(pagina, grossa, [grossa, embaixo], "en")
+    assert vistos == [(2 * 137, 2 * 98)]
+    [balao] = agrupar_em_blocos([*novas, embaixo], "en")
+    assert balao.texto == "EVERYONE IN THE DE- PARTMENT"
+    assert motor._separar_grudadas(pagina, embaixo, [grossa, embaixo], "en") == [embaixo] and len(vistos) == 1
+    de_perto[1:] = []  # de perto também só se lê uma linha: é um som desenhado
+    assert motor._separar_grudadas(pagina, grossa, [grossa, embaixo], "en") == [grossa]
+
+
+def test_quanto_ampliar():
+    assert ampliacao([_linha("LETRA MIÚDA", 0, 0, 100, 24)]) == 2.0
+    assert ampliacao([_linha("LETRA COMUM", 0, 0, 100, 40)]) == 1.4
+    assert ampliacao([_linha("LETRA GRANDE", 0, 0, 200, 52), _linha("a", 0, 90, 9, 99)]) == 1.0
+    assert ampliacao([]) == 1.0
+
+
+def test_uma_linha_mal_lida_nao_faz_do_balao_um_desenho():
+    [balao] = agrupar_em_blocos([_linha("YOu", 0, 0, 40, 20, 0.62), _linha("DON'T HAVE TO WORRY.", 0, 22, 200, 42)], "en")
+    assert balao.confianca > 0.9
+    [rabisco] = agrupar_em_blocos([_linha("iutipe", 0, 0, 60, 20, 0.62), _linha("opio te Knni", 0, 22, 100, 42, 0.8)], "en")
+    assert rabisco.confianca == 0.62
+
+
+def test_caixas_vizinhas_quase_encostadas():
+    esquerda = [("EVERY", 90, 724, 140), ("THREE", 90, 743, 139), ("STEPS YOU", 71, 755, 160), ("IS A HAND-", 73, 791, 155),
+                ("SOME MAN!", 72, 808, 155)]
+    direita = [("I REALIZED WHEN", 160, 676, 284), ("I TRANSFERRED", 163, 693, 282), ("THAT AMONG THE", 162, 709, 285),
+               ("MOST HANDSOME", 161, 725, 285), ("GROUP OF MEN,", 163, 741, 282), ("OFFICE WORKERS", 161, 759, 283)]
+    atravessou = _linha("TAKE THERE ARE MY FAVORITE.", 72, 773, 287, 796)
+    linhas = [_linha(t, x0, y0, x1, y0 + 23) for t, x0, y0, x1 in (*esquerda, *direita)]
+    assert {b.texto for b in agrupar_em_blocos([*linhas, atravessou], "en")} == {
+        "EVERY THREE STEPS YOU TAKE THERE IS A HAND- SOME MAN!",
+        "I REALIZED WHEN I TRANSFERRED THAT AMONG THE MOST HANDSOME GROUP OF MEN, OFFICE WORKERS ARE MY FAVORITE.",
+    }
+    # "A POPULAR GAME" passa 8 pontos para o lado do outro balão: a linha é inteira do balão dela.
+    esquerda = [("IF I", 190, 141, 226), ("REJECTED", 177, 163, 237), ("THEM,", 186, 182, 226), ("THEY'D", 184, 202, 229),
+                ("CURSE ME", 176, 221, 238)]
+    direita = [("CLASS, CONFESS-", 236, 89, 358), ("ING AND FLIRTING", 237, 113, 359), ("WITH ME BECAME", 237, 140, 358),
+               ("A POPULAR GAME", 230, 163, 359), ("WHEN I WAS A", 245, 190, 351), ("STUDENT.", 262, 214, 331)]
+    linhas = [_linha(t, x0, y0, x1, y0 + 23) for t, x0, y0, x1 in (*esquerda, *direita)]
+    assert {b.texto for b in agrupar_em_blocos(linhas, "en")} == {
+        "IF I REJECTED THEM, THEY'D CURSE ME",
+        "CLASS, CONFESS- ING AND FLIRTING WITH ME BECAME A POPULAR GAME WHEN I WAS A STUDENT.",
+    }
 
 
 # ---------- Rotas (com um leitor falso, sem modelos) ----------

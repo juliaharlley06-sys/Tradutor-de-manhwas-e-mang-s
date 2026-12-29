@@ -81,9 +81,11 @@ def test_linha_que_atravessa_os_baloes_e_cortada_entre_as_palavras():
 
 
 def test_baloes_em_diagonal():
+    """O som desenhado lá em cima só se ligava à fala pelo balão vizinho: separados os balões, ele sai sozinho."""
     assert _textos(agrupar_em_blocos(EM_DIAGONAL, "en")) == [
         "I'd be pressing your head against me gently",
-        "lick You know, in my fantasy",
+        "lick",
+        "You know, in my fantasy",
     ]
 
 
@@ -287,7 +289,7 @@ def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
         paginas = [
             Pagina(capitulo_id=capitulo.id, ordem=i, arquivo=f"{i}.png", largura=1280, altura=1808,
                    ocr_feito_em=agora, limpeza_feita_em=agora, insercao_feita_em=agora)
-            for i in (1, 2, 3)
+            for i in (1, 2, 3, 4)
         ]
         db.add_all(paginas)
         db.flush()
@@ -307,6 +309,11 @@ def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
             bloco(paginas[2], 1, "No, it's just that I'm moving.", "Não, é só que sou Movendo."),
             bloco(paginas[2], 2, "CLICK", "CLIQUE NELES.", traducao_editada=True),  # corrigida à mão
         ])
+        # Uma linha mal lida fazia do balão um desenho, e a fala ficava em inglês na página.
+        mal_lida = [Linha("YOu", 0.62, _linha("", 80, 120, 0, 20).caixa), _linha("DON'T HAVE TO WORRY.", 0, 200, 22, 42)]
+        db.add(bloco(paginas[3], 1, "YOu DON'T HAVE TO WORRY.", "NÃO PRECISA SE PREOCUPAR.", mal_lida))
+        db.flush()
+        paginas[3].blocos[0].confianca = 0.62
         db.commit()
         capitulo_id = capitulo.id
         ids = [p.id for p in paginas]
@@ -317,7 +324,7 @@ def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
     assert rever_textos_lidos() == []  # uma vez só
 
     with SessionLocal() as db:
-        um, dois, tres = (db.get(Pagina, i) for i in ids)
+        um, dois, tres, quatro = (db.get(Pagina, i) for i in ids)
         assert {(b.texto_original, b.traducao) for b in um.blocos} == {
             ("Sus- picious people?", None),
             ("You should probably be careful since there's some suspicious people lurking around the neighbor- hood.", None),
@@ -328,3 +335,5 @@ def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
         assert [b.traducao for b in sorted(dois.blocos, key=lambda b: b.ordem)] == [None, "Ding-dong", "Corre"]
         assert dois.limpeza_desatualizada  # o japonês volta ao desenho
         assert [b.traducao for b in sorted(tres.blocos, key=lambda b: b.ordem)] == ["Não, é só que sou Movendo.", "CLIQUE NELES."]
+        assert not tres.limpeza_desatualizada
+        assert quatro.blocos[0].confianca > 0.9 and quatro.limpeza_desatualizada

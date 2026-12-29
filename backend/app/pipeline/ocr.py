@@ -19,8 +19,9 @@ from typing import NamedTuple
 
 from PIL import Image
 
+from app.pipeline.dicionario import frequencia, palavras
 from app.pipeline.importacao import ErroImportacao
-from app.pipeline.ordem_leitura import ordenar
+from app.pipeline.ordem_leitura import e_tira, ordenar
 
 IDIOMAS = {
     "ja": "japonês",
@@ -35,6 +36,7 @@ _SEM_ESPACO = {"ja", "zh"}
 # Páginas muito altas (tiras de manhwa) são lidas em pedaços sobrepostos.
 _SOBREPOSICAO = 0.15
 _CONFIANCA_MINIMA = 0.5
+BEM_LIDO = 0.9  # média de confiança das letras
 
 
 @dataclass
@@ -115,8 +117,8 @@ def _se_tocam(a: Linha, b: Linha) -> bool:
     )
 
 
-def agrupar_em_blocos(linhas: list[Linha], idioma: str) -> list[BlocoDetectado]:
-    """Junta linhas próximas em blocos e devolve os blocos na ordem de leitura."""
+def _grupos(linhas: list[Linha]) -> list[list[Linha]]:
+    """As linhas que se tocam, direto ou por meio de outras."""
     pai = list(range(len(linhas)))
 
     def raiz(i: int) -> int:
@@ -133,8 +135,12 @@ def agrupar_em_blocos(linhas: list[Linha], idioma: str) -> list[BlocoDetectado]:
     grupos: dict[int, list[Linha]] = {}
     for i, linha in enumerate(linhas):
         grupos.setdefault(raiz(i), []).append(linha)
+    return list(grupos.values())
 
-    blocos = [_montar_bloco(parte, idioma) for grupo in grupos.values() for parte in separar_baloes(grupo)]
+
+def agrupar_em_blocos(linhas: list[Linha], idioma: str) -> list[BlocoDetectado]:
+    """Junta linhas próximas em blocos e devolve os blocos na ordem de leitura."""
+    blocos = [_montar_bloco(parte, idioma) for grupo in _grupos(linhas) for parte in separar_baloes(grupo)]
     return ordenar(blocos, da_direita=idioma == "ja")
 
 
@@ -157,8 +163,8 @@ def separar_baloes(linhas: list[Linha]) -> list[list[Linha]]:
     """Separa um grupo de linhas próximas em textos, um por balão."""
     for dividir in (_por_inclinacao, _dividir_em_duas_colunas, _em_diagonal):
         partes = dividir(linhas)
-        if partes is not None:
-            return [texto for parte in partes for texto in separar_baloes(parte)]
+        if partes is not None:  # sem o que saiu, o resto pode não se tocar mais
+            return [texto for parte in partes for grupo in _grupos(parte) for texto in separar_baloes(grupo)]
     return [linhas]
 
 
@@ -264,13 +270,14 @@ def _dividir_em_duas_colunas(linhas: list[Linha]) -> tuple[list[Linha], list[Lin
         if not _lado_a_lado(esquerda, direita):
             continue
         # Balões em diagonal: a linha comprida do pé (ou do topo) de um balão passa por baixo do
-        # outro, mas fica fora da altura dele. Vai para o lado onde está o meio dela.
+        # outro, mas fica fora da altura dele. Vai para o lado onde está o meio dela. Também a que só
+        # passa um pouquinho para o lado do outro.
         sobra = []
         for linha in meio:
-            centro = (linha.x0 + linha.x1) / 2
-            if centro > corte_esq and _fora_da_altura(linha, esquerda, folga):
+            centro, pouquinho = (linha.x0 + linha.x1) / 2, 0.1 * linha.largura
+            if centro > corte_esq and (corte_esq - linha.x0 < pouquinho or _fora_da_altura(linha, esquerda, folga)):
                 direita.append(linha)
-            elif centro < corte_dir and _fora_da_altura(linha, direita, folga):
+            elif centro < corte_dir and (linha.x1 - corte_dir < pouquinho or _fora_da_altura(linha, direita, folga)):
                 esquerda.append(linha)
             else:
                 sobra.append(linha)
@@ -278,7 +285,9 @@ def _dividir_em_duas_colunas(linhas: list[Linha]) -> tuple[list[Linha], list[Lin
         if meio:
             # Só com um vão de verdade entre as colunas, e cada linha do meio passando de um lado
             # ao outro do vão (senão não é o caso dos balões grudados).
-            if corte_dir - corte_esq < 0.5 * espessura or len(meio) > (len(esquerda) + len(direita)) / 2:
+            # Com três ou mais linhas de cada lado, e poucas atravessando, basta que elas não se invadam.
+            vao = -0.1 if min(len(esquerda), len(direita)) >= 3 * len(meio) else 0.5
+            if corte_dir - corte_esq < vao * espessura or len(meio) > (len(esquerda) + len(direita)) / 2:
                 continue
             if any(l.x0 >= corte_esq or l.x1 <= corte_dir for l in meio):
                 continue
@@ -331,6 +340,14 @@ def _cortar_linha(linha: Linha, x: float) -> tuple[Linha, Linha] | None:
     )
 
 
+def confianca_do_texto(linhas: list[Linha]) -> float:
+    """A da pior linha. Mas uma linha mal lida num balão bem lido não faz dele um desenho (`limpeza.parece_desenho`):
+    aí vale a média das letras."""
+    pior = min(l.confianca for l in linhas)
+    media = sum(l.confianca * len(l.texto) for l in linhas) / max(1, sum(len(l.texto) for l in linhas))
+    return round(media if pior < 0.7 and media >= BEM_LIDO else pior, 3)
+
+
 def _montar_bloco(linhas: list[Linha], idioma: str) -> BlocoDetectado:
     verticais = sum(1 for l in linhas if l.vertical)
     vertical = verticais > len(linhas) / 2
@@ -350,7 +367,7 @@ def _montar_bloco(linhas: list[Linha], idioma: str) -> BlocoDetectado:
         largura=int(round(x1 - x0)),
         altura=int(round(y1 - y0)),
         texto=separador.join(l.texto for l in linhas),
-        confianca=round(min(l.confianca for l in linhas), 3),
+        confianca=confianca_do_texto(linhas),
         vertical=vertical,
         linhas=linhas,
     )
@@ -389,6 +406,143 @@ def faixas_de_leitura(largura: int, altura: int) -> list[tuple[int, int]]:
         if base >= altura:
             return faixas
         topo += passo
+
+
+# ---------- Letra pequena ----------
+# Com letra miúda (comum nas páginas de mangá) o leitor pula linhas inteiras do balão ("I WAS TRANSFERRED /
+# RELATIONS DEPART-": faltou "FROM THE PUBLIC" no meio), e a tradução sai sem sentido. Por isso a página é lida
+# também ampliada, e em cada lugar fica a leitura mais completa: a ampliada vê a letra miúda, a normal vê melhor
+# os sons grandes. Nas tiras de manhwa a letra já é grande, e a segunda leitura não mudava nada.
+
+# Sobe quando a leitura das páginas melhora: as já lidas são lidas de novo na próxima vez que o capítulo for
+# processado (`services.capitulos.falta_ler`). 1 = leitura dupla das páginas de mangá.
+REGRA_LEITURA = 1
+
+ESPESSURA_IDEAL = 56.0  # da linha, em pontos
+AMPLIACAO_MAXIMA = 2.0
+AMPLIACAO_MINIMA = 1.25  # menos que isso não muda a leitura
+_MESMA_LINHA = 0.3  # da área da menor, contando só o miolo das duas
+_POR_CIMA = 0.7  # do miolo da linha
+_VOGAIS = set("aeiouáéíóúâêôãõà")
+
+
+def ampliacao(linhas: list[Linha]) -> float:
+    """Quanto ampliar a página para a letra dela ficar do tamanho que o leitor lê melhor (1 = não precisa)."""
+    medidas = sorted(l.espessura for l in linhas if sum(map(str.isalpha, l.texto)) >= 3)
+    if not medidas:
+        return 1.0
+    escala = min(AMPLIACAO_MAXIMA, ESPESSURA_IDEAL / max(1.0, medidas[len(medidas) // 2]))
+    return escala if escala >= AMPLIACAO_MINIMA else 1.0
+
+
+def juntar_leituras(normal: list[Linha], ampliada: list[Linha], idioma: str) -> list[Linha]:
+    """Duas leituras da mesma página: em cada lugar fica a que leu mais, e entra o que só uma delas viu."""
+    linhas = [*normal, *(l for l in ampliada if not _risco_repetido(l.texto))]
+    miolos = [_miolo(l) for l in linhas]
+    pai = list(range(len(linhas)))
+
+    def raiz(i: int) -> int:
+        while pai[i] != i:
+            pai[i] = pai[pai[i]]
+            i = pai[i]
+        return i
+
+    for i in range(len(normal)):
+        for j in range(len(normal), len(linhas)):
+            if raiz(i) != raiz(j) and _em_comum(miolos[i], miolos[j]) >= _MESMA_LINHA:
+                pai[raiz(i)] = raiz(j)
+    lugares: dict[int, tuple[list[Linha], list[Linha]]] = {}
+    for i, linha in enumerate(linhas):
+        lugares.setdefault(raiz(i), ([], []))[i >= len(normal)].append(linha)
+    certas: list[Linha] = []
+    so_na_normal: list[Linha] = []
+    so_na_ampliada: list[Linha] = []
+    for um, outro in lugares.values():
+        if len(um) == len(outro) == 1:
+            certas.append(_a_melhor(um[0], outro[0], idioma))
+        elif um and outro:
+            certas += um if _lido(um, idioma) > _lido(outro, idioma) else outro
+        else:
+            so_na_normal += um
+            so_na_ampliada += outro
+    return [
+        *certas,
+        *(l for l in so_na_normal if not _lida_por_cima(l, [*certas, *so_na_ampliada], idioma)),
+        *(l for l in so_na_ampliada if not _lida_por_cima(l, [*certas, *so_na_normal], idioma)),
+    ]
+
+
+def _a_melhor(normal: Linha, ampliada: Linha, idioma: str) -> Linha:
+    """A mesma linha nas duas leituras. A caixa é a da normal, como em todas as medidas do app (separar balões,
+    apagar, tamanho da letra), a não ser que ela tenha pegado só um pedaço da linha."""
+    if _lido([normal], idioma) > _lido([ampliada], idioma):
+        return normal
+    comprimento, o_da_ampliada = (max(math.dist(*l.caixa[:2]), math.dist(*l.caixa[1:3])) for l in (normal, ampliada))
+    return Linha(ampliada.texto, ampliada.confianca, normal.caixa) if comprimento >= 0.9 * o_da_ampliada else ampliada
+
+
+def _lida_por_cima(linha: Linha, outras: list[Linha], idioma: str) -> bool:
+    """Duas ou três linhas de letra miúda lidas como uma só ("T'S"), no lugar onde a outra leitura leu cada uma."""
+    partes = [(_em_comum(_miolo(linha), _caixa(o), de_quem=0), o) for o in outras]
+    embaixo = [o for parte, o in partes if parte > 0.1]
+    return sum(parte for parte, _ in partes) >= _POR_CIMA and _lido(embaixo, idioma) > _lido([linha], idioma)
+
+
+def _parecem_duas(linha: Linha, outras: list[Linha]) -> bool:
+    """Mal lida, e com a altura de duas ou três linhas bem lidas que estão logo em cima ou embaixo dela."""
+    if linha.confianca >= 0.8 or linha.vertical:
+        return False
+    return any(
+        o.confianca >= 0.9
+        and 1.6 * o.espessura < linha.espessura < 3.5 * o.espessura
+        and min(linha.x1, o.x1) - max(linha.x0, o.x0) > 0.3 * min(linha.largura, o.largura)
+        and max(linha.y0, o.y0) - min(linha.y1, o.y1) < o.espessura
+        for o in outras
+    )
+
+
+def _lido(linhas: list[Linha], idioma: str) -> float:
+    """Quanto se leu: as letras, pesadas pela confiança. Em inglês, palavra que não existe vale menos."""
+    total = 0.0
+    for linha in linhas:
+        letras = sum(map(str.isalnum, linha.texto))
+        if idioma == "en":
+            letras -= 0.4 * sum(len(p) for p in palavras(linha.texto) if frequencia(p, "en") < 2.5)
+        total += letras * linha.confianca
+    return total
+
+
+def _risco_repetido(texto: str) -> bool:
+    """Um ziguezague do desenho lido como "wwwwwwwwwwww"."""
+    letras = set(texto.lower()) - {" "}
+    return len(texto) >= 10 and len(letras) <= 2 and not letras & _VOGAIS
+
+
+def _caixa(linha: Linha):
+    import numpy as np
+
+    return np.array(linha.caixa, dtype=np.float32)
+
+
+def _miolo(linha: Linha):
+    """A caixa com metade da espessura: as de duas linhas seguidas se encostam, os miolos não."""
+    import numpy as np
+
+    a, b, c, d = _caixa(linha)
+    if math.dist(a, b) < math.dist(b, c):  # em pé: afina de lado
+        return np.array([a + (b - a) / 4, b + (a - b) / 4, c + (d - c) / 4, d + (c - d) / 4])
+    return np.array([a + (d - a) / 4, b + (c - b) / 4, c + (b - c) / 4, d + (a - d) / 4])
+
+
+def _em_comum(a, b, de_quem: int | None = None) -> float:
+    """Parte da área do menor (ou de `a`, com de_quem=0) que o outro também ocupa."""
+    import cv2
+
+    if (a.max(0) < b.min(0)).any() or (b.max(0) < a.min(0)).any():
+        return 0.0
+    comum, _ = cv2.intersectConvexConvex(a, b)
+    areas = (cv2.contourArea(a), cv2.contourArea(b))
+    return comum / max(1.0, min(areas) if de_quem is None else areas[de_quem])
 
 
 # ---------- Motor de OCR ----------
@@ -470,15 +624,43 @@ class LeitorDeTexto:
         """Lê uma página inteira. Chamar com a trava adquirida."""
         with Image.open(caminho) as original:
             imagem = original.convert("RGB")
+        linhas = self._ler_inteira(imagem, idioma)
+        if not e_tira(*imagem.size):
+            escala = ampliacao(linhas)
+            if escala > 1:
+                linhas = juntar_leituras(linhas, self._ler_inteira(imagem, idioma, escala), idioma)
+            linhas = [nova for linha in linhas for nova in self._separar_grudadas(imagem, linha, linhas, idioma)]
+        return agrupar_em_blocos(linhas, idioma)
+
+    def _ler_inteira(self, imagem: Image.Image, idioma: str, escala: float = 1.0) -> list[Linha]:
         largura, altura = imagem.size
         linhas: list[Linha] = []
         faixas = faixas_de_leitura(largura, altura)
         for topo, base in faixas:
             pedaco = imagem.crop((0, topo, largura, base))
-            linhas.extend(self._ler_linhas(pedaco, idioma, (0, topo)))
-        if len(faixas) > 1:
-            linhas = remover_repetidas(linhas)
-        return agrupar_em_blocos(linhas, idioma)
+            if escala > 1:
+                pedaco = pedaco.resize((round(largura * escala), round((base - topo) * escala)), Image.LANCZOS)
+            for linha in self._ler_linhas(pedaco, idioma):
+                linha.caixa = [[x / escala, y / escala + topo] for x, y in linha.caixa]
+                linhas.append(linha)
+        return remover_repetidas(linhas) if len(faixas) > 1 else linhas
+
+    def _separar_grudadas(self, imagem: Image.Image, linha: Linha, todas: list[Linha], idioma: str) -> list[Linha]:
+        """Duas linhas bem juntas lidas como uma só ("EVERYONE / IN THE DE-" virou "EVERYONE", com a altura das
+        duas): relendo só aquele pedaço, ampliado, saem as duas."""
+        outras = [l for l in todas if l is not linha]
+        if not _parecem_duas(linha, outras):
+            return [linha]
+        margem, escala = 20, 2
+        x, y = max(0, int(linha.x0) - margem), max(0, int(linha.y0) - margem)
+        pedaco = imagem.crop((x, y, min(imagem.width, int(linha.x1) + margem), min(imagem.height, int(linha.y1) + margem)))
+        novas = []
+        for nova in self._ler_linhas(pedaco.resize((pedaco.width * escala, pedaco.height * escala), Image.LANCZOS), idioma):
+            nova.caixa = [[a / escala + x, b / escala + y] for a, b in nova.caixa]
+            dentro = _em_comum(_caixa(nova), _caixa(linha), de_quem=0) >= _POR_CIMA
+            if dentro and nova.confianca >= 0.9 and not any(_em_comum(_miolo(nova), _miolo(o)) >= _MESMA_LINHA for o in outras):
+                novas.append(nova)
+        return novas if len(novas) >= 2 else [linha]
 
     def ler_regiao(
         self, caminho: Path, idioma: str, x: int, y: int, largura: int, altura: int

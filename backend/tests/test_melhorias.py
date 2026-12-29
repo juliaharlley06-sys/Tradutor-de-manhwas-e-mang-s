@@ -15,7 +15,7 @@ from app.main import app
 from app.models.tabelas import Bloco, Capitulo, Pagina
 from app.pipeline import ocr
 from app.pipeline.conferencia import sem_o_inventado
-from app.pipeline.ocr import BlocoDetectado, Linha
+from app.pipeline.ocr import REGRA_LEITURA, BlocoDetectado, Linha
 from app.pipeline.portugues import abrasileirar
 from app.services import configuracoes, tarefas
 from app.services.leitura import ler_capitulo
@@ -483,8 +483,8 @@ def _obra_com_textos(titulo: str, textos: list[tuple], termos: list[tuple] = ())
         capitulo = Capitulo(obra_id=obra.id, numero=1)
         db.add(capitulo)
         db.flush()
-        pagina = Pagina(capitulo_id=capitulo.id, ordem=1, arquivo="x.png", largura=10, altura=10,
-                        ocr_feito_em=agora, limpeza_feita_em=agora, insercao_feita_em=agora)
+        pagina = Pagina(capitulo_id=capitulo.id, ordem=1, arquivo="x.png", largura=10, altura=10, ocr_feito_em=agora,
+                        regra_leitura=REGRA_LEITURA, limpeza_feita_em=agora, insercao_feita_em=agora)
         db.add(pagina)
         db.flush()
         db.add_all(Termo(obra_id=obra.id, original=o, traducao=t, origem=g) for o, t, g in termos)
@@ -530,7 +530,7 @@ def test_glossario_automatico_e_revisto_uma_vez():
 def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho(monkeypatch):
     from app.pipeline import ia_local
     from app.services import tempo
-    from app.services.manutencao import traduzidos_pelo_tradutor_antigo
+    from app.services.manutencao import capitulos_a_refazer
 
     monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
     configuracoes._gravar({})
@@ -541,8 +541,16 @@ def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho(monkeypatch):
     com("Em dia", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA), ("BYE.", "TCHAUZINHO.", "ela"), ("HI.", "OI.", "claude"),
         ("VISIT OUR WEBSITE: X.ORG", "VISITE NOSSO SITE", "local"))  # créditos não são traduzidos
     com("Sem tradução", ("I'M HERE.", None, None))  # ainda não foi processado: ela é quem manda
-    achados = traduzidos_pelo_tradutor_antigo()
-    assert [i for i in achados if i >= antigo] == [outro, antigo]  # a obra mais nova primeiro
+    mal_lido = com("Leitura antiga", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA))
+    dela = com("Leitura antiga, com texto dela", ("I'M HERE.", "ESTOU AQUI, Ó.", "ela"))
+    com("Tira com a leitura antiga", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA))
+    with SessionLocal() as db:
+        for pagina in db.scalars(select(Pagina).where(Pagina.capitulo_id >= mal_lido)):
+            pagina.regra_leitura = 0
+            pagina.altura = 10 if pagina.capitulo_id in (mal_lido, dela) else 100
+        db.commit()
+    achados = capitulos_a_refazer()
+    assert [i for i in achados if i >= antigo] == [mal_lido, outro, antigo]  # a obra mais nova primeiro
 
     with SessionLocal() as db:
         capitulo = db.get(Capitulo, antigo)
@@ -554,7 +562,7 @@ def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho(monkeypatch):
     # Com o Claude escolhido (pago), nada é refeito sozinho.
     configuracoes.salvar_motor("claude")
     tempo._guardado = None
-    assert traduzidos_pelo_tradutor_antigo() == []
+    assert capitulos_a_refazer() == []
     configuracoes._gravar({})
     tempo._guardado = None
 

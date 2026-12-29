@@ -19,6 +19,8 @@ from app.pipeline.marcas import (
     idioma_do_contexto,
     sites_nos_textos,
 )
+from app.pipeline.ocr import REGRA_LEITURA
+from app.pipeline.ordem_leitura import e_tira
 
 
 class NumeroRepetido(Exception):
@@ -58,6 +60,20 @@ def falta_traduzir(bloco: Bloco, motor: str) -> bool:
     if bloco.traducao_editada:
         return False
     return not bloco.traducao or (motor != "claude" and bloco.motor_traducao not in ("claude", ia_local.MARCA))
+
+
+def usuaria_mexeu(pagina: Pagina) -> bool:
+    return any(b.editado or b.traducao_editada or b.apagar is not None for b in pagina.blocos)
+
+
+def falta_ler(pagina: Pagina) -> bool:
+    """Ainda não lida, ou lida antes de a leitura melhorar (`ocr.REGRA_LEITURA`; nas tiras de manhwa nada mudou).
+    Lida de novo, a página perde as traduções: nunca a que a usuária mexeu, nem a que o Claude (pago) traduziu."""
+    if pagina.ocr_feito_em is None:
+        return True
+    if pagina.regra_leitura >= REGRA_LEITURA or e_tira(pagina.largura, pagina.altura):
+        return False
+    return not usuaria_mexeu(pagina) and all(b.motor_traducao != "claude" for b in pagina.blocos)
 
 
 def paginas_da_historia(capitulo: Capitulo) -> list[Pagina]:

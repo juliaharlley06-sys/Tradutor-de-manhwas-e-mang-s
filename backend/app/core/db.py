@@ -44,6 +44,7 @@ def migrar() -> None:
         },
         "paginas": {
             "ocr_feito_em": "DATETIME",
+            "regra_leitura": "INTEGER NOT NULL DEFAULT 0",
             "arquivo_limpo": "VARCHAR(500)",
             "limpeza_feita_em": "DATETIME",
             "limpeza_desatualizada": "BOOLEAN NOT NULL DEFAULT 0",

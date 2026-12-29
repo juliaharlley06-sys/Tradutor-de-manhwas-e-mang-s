@@ -19,6 +19,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from app.pipeline.dicionario import frequencia, palavras
 
@@ -40,7 +41,7 @@ _CREDITOS = re.compile(
     # Título sozinho de uma página de créditos: "PROOFREADERS", "EDITORS".
     # (a leitura às vezes junta as palavras: "CHINESETRANSLATORS", "WEARE HIRING")
     r"|^\W*(?:(?:chinese|korean|japanese|english|raw)\s*)?(?:translators?|proofreaders?|typesetters?|"
-    r"cleaners?|redrawers?|editors?|raw\s*providers?|quality\s*checkers?|credits)\W*$"
+    r"cleaners?|redrawers?|editors?|raw\s*providers?|quality\s*checkers?|credits|translations?|scan(?:s|lations?))\W*$"
     # Recrutamento do grupo: "WE ARE HIRING".
     r"|^\W*(?:we\s*are|we'?re)\s*(?:hiring|recruiting)\W*$"
     # Com erros comuns de leitura: "VIST OUR", "ISIT DUR", "VISIT QUR", "VISIT GUR", "OUR WESSITS",
@@ -110,12 +111,18 @@ def _convite(texto: str) -> bool:
 def e_marca_dagua(texto: str, sites: frozenset[str] = frozenset()) -> bool:
     """Endereço de site, crédito ou anúncio do grupo de tradução. `sites` = nomes aprendidos no
     capítulo (ver `sites_nos_textos`), para reconhecer pedaços soltos, e os do grupo (`ContextoDoCapitulo`)."""
+    return _e_marca_dagua(texto, frozenset(sites), nomes_do_contexto(sites))
+
+
+@lru_cache(maxsize=60_000)  # as telas perguntam dos mesmos milhares de textos a cada vez que abrem
+def _e_marca_dagua(texto: str, nomes_de_site: frozenset[str], nomes: frozenset[str]) -> bool:
+    sites = ContextoDoCapitulo(nomes_de_site, nomes=nomes)
     if _SITE.search(texto) or _CREDITOS.search(texto) or _convite(texto):
         return True
     resto = sem_marca(texto, sites)
     if resto != texto:
         return len(junto(resto)) < 3 or _sobra_do_site(resto, sites) or e_marca_dagua(resto, sites)
-    return bool(sites) and _pedaco_de_site(texto, sites) or cita_o_grupo(texto, nomes_do_contexto(sites))
+    return bool(sites) and _pedaco_de_site(texto, sites) or cita_o_grupo(texto, nomes)
 
 
 def e_anuncio(texto: str) -> bool:

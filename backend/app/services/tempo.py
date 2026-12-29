@@ -6,7 +6,7 @@ abaixo (medidos num capítulo real de 11 tiras de 700×9000).
 
 O trabalho de cada etapa é contado pelo que ainda falta:
 - ler, limpar e colocar a tradução: megapixels das páginas que faltam (tira alta pesa mais que
-  página comum);
+  página comum; a leitura da página de mangá é dupla);
 - traduzir: os textos que faltam. Antes da leitura ainda não se sabe quantos são, então usa a média
   de textos por megapixel das leituras anteriores.
 """
@@ -16,8 +16,15 @@ from collections.abc import Callable
 
 from app.models.tabelas import Capitulo, Pagina
 from app.pipeline import ia_local
+from app.pipeline.ordem_leitura import e_tira
 from app.services import configuracoes
-from app.services.capitulos import falta_traduzir, paginas_da_historia, precisa_traduzir, sites_do_capitulo
+from app.services.capitulos import (
+    falta_ler,
+    falta_traduzir,
+    paginas_da_historia,
+    precisa_traduzir,
+    sites_do_capitulo,
+)
 
 # Cada versão do tradutor gratuito tem a sua medida: a da anterior não vale para a nova.
 _GRATUITO = f"traducao_{ia_local.MARCA}"
@@ -33,8 +40,10 @@ REFERENCIA = {
 }
 # Tempo fixo de começar a etapa (carregar o modelo), contado uma vez por capítulo.
 INICIO = {"leitura": 5.0, _GRATUITO: 5.0, "traducao_claude": 3.0, "limpeza": 5.0, "insercao": 1.0}
+LEITURA_DUPLA = 3  # a página de mangá é lida também ampliada (ocr.ampliacao)
 PESO_DA_MEDIDA_NOVA = 0.3  # média que se adapta aos poucos (uma medida estranha não estraga)
 CAPITULO_COMUM = 100  # textos ou megapixels: a medida de um capítulo menor que isso pesa menos
+ETAPAS = ("leitura", "traducao", "limpeza", "insercao")
 
 
 def _chave(etapa: str, motor: str) -> str:
@@ -81,25 +90,29 @@ def taxas() -> dict[str, float]:
 def pendente(
     capitulo: Capitulo, taxas_: dict[str, float] | None = None, motor: str | None = None
 ) -> dict[str, float]:
-    """O trabalho que falta em cada etapa (megapixels ou textos)."""
+    """O trabalho que falta em cada etapa (megapixels ou textos) e, em "novas", os megapixels das páginas nunca lidas."""
     taxas_ = taxas_ or taxas()
     motor = motor or motor_atual()
     paginas = paginas_da_historia(capitulo)
-    sem_leitura = [p for p in paginas if p.ocr_feito_em is None]
+    ler = {p.id for p in paginas if falta_ler(p)}
+    novas = sum(_megapixels(p) for p in paginas if p.ocr_feito_em is None)
     sites = sites_do_capitulo(capitulo)
-    # As páginas com texto para traduzir também vão ser escritas de novo.
+    # As páginas com texto para traduzir também vão ser escritas de novo. Lida de novo, a página muda inteira.
     faltam = {
-        p.id: sum(precisa_traduzir(b.texto_original, sites) and falta_traduzir(b, motor) for b in p.blocos) for p in paginas
+        p.id: sum(precisa_traduzir(b.texto_original, sites) and (p.id in ler or falta_traduzir(b, motor)) for b in p.blocos)
+        for p in paginas
     }
-    textos = sum(faltam.values()) + sum(_megapixels(p) for p in sem_leitura) * taxas_["textos_por_mp"]
     return {
-        "leitura": sum(_megapixels(p) for p in sem_leitura),
-        "traducao": textos,
-        "limpeza": sum(_megapixels(p) for p in paginas if not _feita(p.limpeza_feita_em, p.limpeza_desatualizada)),
+        "leitura": sum(_megapixels(p) * (1 if e_tira(p.largura, p.altura) else LEITURA_DUPLA) for p in paginas if p.id in ler),
+        "traducao": sum(faltam.values()) + novas * taxas_["textos_por_mp"],
+        "limpeza": sum(
+            _megapixels(p) for p in paginas if p.id in ler or not _feita(p.limpeza_feita_em, p.limpeza_desatualizada)
+        ),
         "insercao": sum(
             _megapixels(p) for p in paginas
-            if faltam[p.id] or not _feita(p.insercao_feita_em, p.insercao_desatualizada)
+            if p.id in ler or faltam[p.id] or not _feita(p.insercao_feita_em, p.insercao_desatualizada)
         ),
+        "novas": novas,
     }
 
 
@@ -108,10 +121,11 @@ def segundos_estimados(capitulo: Capitulo, motor: str | None = None, taxas_: dic
     taxas_ = taxas_ or taxas()
     motor = motor or motor_atual()
     total = 0.0
-    for etapa, trabalho in pendente(capitulo, taxas_, motor).items():
+    falta = pendente(capitulo, taxas_, motor)
+    for etapa in ETAPAS:
         chave = _chave(etapa, motor)
-        if trabalho > 0.01:
-            total += INICIO[chave] + trabalho * taxas_[chave]
+        if falta[etapa] > 0.01:
+            total += INICIO[chave] + falta[etapa] * taxas_[chave]
     return round(total)
 
 

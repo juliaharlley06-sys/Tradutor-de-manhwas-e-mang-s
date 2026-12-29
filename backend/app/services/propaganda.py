@@ -24,7 +24,7 @@ from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline.importacao import e_icone
 from app.pipeline.marcas import e_pagina_do_grupo, nomes_do_grupo, sites_nos_textos
 from app.services import tarefas
-from app.services.capitulos import paginas_da_historia, sites_do_capitulo
+from app.services.capitulos import paginas_da_historia, sites_do_capitulo, usuaria_mexeu
 
 MINIMO_DE_CAPITULOS = 3
 
@@ -57,10 +57,6 @@ def repetidas(db: Session, obra_id: int) -> set[str]:
             .having(func.count(func.distinct(Pagina.capitulo_id)) >= MINIMO_DE_CAPITULOS)
         )
     )
-
-
-def _usuaria_mexeu(pagina: Pagina) -> bool:
-    return any(b.editado or b.traducao_editada or b.apagar is not None for b in pagina.blocos)
 
 
 def _repetidas_no_capitulo(db: Session, obra_id: int) -> set[int]:
@@ -120,7 +116,7 @@ def marcar_propaganda(obra_id: int, capitulo_liberado: int | None = None) -> int
         for pagina in paginas:
             if pagina.capitulo_id != capitulo_liberado and tarefas.capitulo_ocupado(pagina.capitulo_id):
                 continue
-            if not _usuaria_mexeu(pagina):
+            if not usuaria_mexeu(pagina):
                 _tirar(db, pagina)
                 marcadas += 1
         db.commit()
@@ -153,7 +149,7 @@ def tirar_paginas_do_grupo(capitulo_id: int) -> int:
         sites = sites_do_capitulo(capitulo)
         for pagina in paginas_da_historia(capitulo):
             textos = [b.texto_original for b in pagina.blocos]
-            if e_pagina_do_grupo(textos, pagina.largura, pagina.altura, sites) and not _usuaria_mexeu(pagina):
+            if e_pagina_do_grupo(textos, pagina.largura, pagina.altura, sites) and not usuaria_mexeu(pagina):
                 _tirar(db, pagina)
                 tiradas += 1
         db.commit()

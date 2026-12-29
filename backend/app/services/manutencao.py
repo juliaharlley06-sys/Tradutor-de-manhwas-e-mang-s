@@ -122,7 +122,8 @@ def rever_insercao_antiga() -> list[int]:
 # desenhados ("CLICK" → "CLIC", não "CLIQUE NELES.") e sem parênteses inventados ("Dash (Dash)").
 # 2 = separa também balões em diagonal, sons ao lado da fala e textos com outra inclinação; as páginas de
 # mangá são lidas da direita para a esquerda, também em inglês.
-REGRA_TEXTOS = 2
+# 3 = uma linha mal lida não faz mais do balão inteiro um desenho (ocr.confianca_do_texto): a fala ficava em inglês.
+REGRA_TEXTOS = 3
 
 
 def rever_textos_lidos() -> list[int]:
@@ -130,8 +131,9 @@ def rever_textos_lidos() -> list[int]:
 
     - balões encostados que a leitura juntou num bloco só (o texto saía misturado e a tradução
       atravessava a borda dos balões) viram um bloco por balão, usando as linhas já lidas
-      (`linhas_json`). Os blocos novos ficam sem tradução; a área apagada é a mesma, então só a
+      (`linhas_json`). Os blocos novos ficam sem tradução; se a área apagada é a mesma, só a
       tradução da página é escrita de novo;
+    - a fala que ficava no desenho por causa de uma linha mal lida é apagada: a página é limpa de novo;
     - texto de outra escrita (japonês numa obra em inglês) perde a tradução, e a página é limpa de
       novo para ele voltar ao desenho;
     - nas traduções do gratuito: fala curta ou som com tradução pronta (`falas_curtas`) recebe a
@@ -190,17 +192,27 @@ def rever_textos_lidos() -> list[int]:
                             marcar_insercao_desatualizada(pagina)
                             if pagina.insercao_feita_em is not None:
                                 refazer.add(capitulo.id)
-                    if bloco.vertical or not bloco.linhas_json or e_marca_dagua(bloco.texto_original, sites):
+                    if e_marca_dagua(bloco.texto_original, sites):
                         continue
                     try:
-                        linhas = [Linha(l["texto"], l["confianca"], l["caixa"]) for l in json.loads(bloco.linhas_json)]
+                        guardadas = json.loads(bloco.linhas_json or "[]")
+                        linhas = [Linha(l["texto"], l["confianca"], l["caixa"]) for l in guardadas]
                     except (ValueError, TypeError, KeyError):
                         continue
-                    partes = separar_baloes(linhas)
+                    if not linhas:
+                        continue
+                    grupos = [linhas] if bloco.vertical else separar_baloes(linhas)
+                    partes = [_montar_bloco(g, idioma) for g in grupos]
+                    ficava = parece_desenho(bloco.texto_original, bloco.confianca, False)
+                    if any(parece_desenho(p.texto, p.confianca, False) != ficava for p in partes):
+                        marcar_limpeza_desatualizada(pagina)
+                        if pagina.limpeza_feita_em is not None:
+                            refazer.add(capitulo.id)
                     if len(partes) < 2:
+                        bloco.confianca = partes[0].confianca
                         continue
                     for parte in partes:
-                        db.add(novo_bloco(pagina.id, bloco.ordem, _montar_bloco(parte, idioma)))
+                        db.add(novo_bloco(pagina.id, bloco.ordem, parte))
                     traduzida = traduzida or bool(bloco.traducao)
                     db.delete(bloco)
                     separou = True
@@ -328,30 +340,36 @@ def rever_glossario_automatico() -> None:
     configuracoes.marcar_versao_feita("glossario", REGRA_GLOSSARIO)
 
 
-def traduzidos_pelo_tradutor_antigo() -> list[int]:
-    """Capítulos com textos que um tradutor gratuito já trocado por um melhor (`ia_local.MARCA`) traduziu:
-    são refeitos sozinhos, menos o que a usuária corrigiu à mão. As páginas de hoje continuam aparecendo
-    até as novas ficarem prontas. Das obras mais novas para as mais antigas."""
+def capitulos_a_refazer() -> list[int]:
+    """Capítulos já traduzidos que o app de hoje faz melhor: lidos antes de a leitura melhorar
+    (`capitulos.falta_ler`), ou com textos que um tradutor gratuito já trocado por um melhor (`ia_local.MARCA`)
+    traduziu. São refeitos sozinhos (de graça: com o Claude escolhido, nenhum é), menos o que a usuária corrigiu
+    à mão. As páginas de hoje continuam aparecendo até as novas ficarem prontas. Das obras mais novas para as
+    mais antigas."""
     from app.models.tabelas import Bloco
     from app.pipeline import ia_local
+    from app.pipeline.ocr import REGRA_LEITURA
     from app.services import tempo
-    from app.services.capitulos import falta_traduzir, precisa_traduzir
+    from app.services.capitulos import falta_ler, falta_traduzir, paginas_da_historia, precisa_traduzir
 
     motor = tempo.motor_atual()
     refazer = []
     with SessionLocal() as db:
         de_outro = Bloco.motor_traducao.is_(None) | Bloco.motor_traducao.not_in(("claude", ia_local.MARCA))
-        com_antigos = select(Pagina.capitulo_id).join(Bloco).where(Bloco.traducao.is_not(None), de_outro)
+        antiga = (Pagina.regra_leitura < REGRA_LEITURA) & (Pagina.altura < 2.5 * Pagina.largura)
+        candidatos = select(Pagina.capitulo_id).join(Bloco).where(Bloco.traducao.is_not(None), de_outro | antiga)
         for capitulo in db.scalars(
             select(Capitulo)
-            .where(Capitulo.id.in_(com_antigos))
+            .where(Capitulo.id.in_(candidatos))
             .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
             .order_by(Capitulo.obra_id.desc(), Capitulo.numero)
         ).all():
             sites = sites_do_capitulo(capitulo)
             if any(
-                b.traducao and falta_traduzir(b, motor) and precisa_traduzir(b.texto_original, sites)
-                for p in capitulo.paginas for b in p.blocos
+                (motor != "claude" and falta_ler(p)) or any(
+                    b.traducao and falta_traduzir(b, motor) and precisa_traduzir(b.texto_original, sites) for b in p.blocos
+                )
+                for p in paginas_da_historia(capitulo)
             ):
                 refazer.append(capitulo.id)
     return refazer
@@ -371,7 +389,7 @@ def ajustes_em_segundo_plano() -> None:
         # O glossário vem antes: um termo ruim faz a lista pronta de sons não valer ("Click" → "Clique em").
         rever_glossario_automatico()
         mudaram = [*com_creditos, *rever_textos_lidos(), *rever_traducoes_antigas(), *rever_insercao_antiga()]
-        fila.adicionar([*traduzidos_pelo_tradutor_antigo(), *mudaram], sem_pressa=True)
+        fila.adicionar([*capitulos_a_refazer(), *mudaram], sem_pressa=True)
     except Exception:  # noqa: BLE001  (um ajuste que falhou não pode impedir a fila de continuar)
         logging.getLogger(__name__).exception("Falha nos ajustes ao abrir o app")
     finally:

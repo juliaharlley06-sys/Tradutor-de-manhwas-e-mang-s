@@ -91,6 +91,7 @@ class Pagina(Base):
     altura: Mapped[int] = mapped_column(Integer)
     # Quando o texto da página foi lido pelo OCR (None = ainda não foi lido).
     ocr_feito_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    regra_leitura: Mapped[int] = mapped_column(Integer, default=0)  # ocr.REGRA_LEITURA de quando foi lida
     # Imagem limpa (sem o texto original), relativa à pasta de dados. None = sem nada para apagar
     # (ou ainda não limpa: ver limpeza_feita_em). O original nunca é alterado.
     arquivo_limpo: Mapped[str | None] = mapped_column(String(500), nullable=True)

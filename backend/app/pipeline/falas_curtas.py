@@ -45,7 +45,7 @@ _SONS_EN = {
     "jolt": "Sobressalto", "startle": "Sobressalto", "stiff": "Trava", "freeze": "Congela",
     "pop": "Pop", "snap": "Estalo", "crack": "Crack", "tick": "Tique", "tock": "Taque", "ding ding": "Dim-dim",
     "clatter": "Trec", "squelch": "Chlep", "plop": "Plof", "flop": "Plof", "bump": "Tum", "badump": "Tu-tum",
-    "ba dump": "Tu-tum", "crunch": "Croc", "munch": "Nhac", "chomp": "Nhac", "swoosh": "Vush", "fwip": "Fwip",
+    "ba dump": "Tu-tum", "doom": "Doom", "crunch": "Croc", "munch": "Nhac", "chomp": "Nhac", "swoosh": "Vush", "fwip": "Fwip",
     "vroom": "Vrum", "clap": "Clap", "ping": "Ping", "chirp": "Piu", "meow": "Miau", "woof": "Au-au", "hic": "Hic",
     "huff": "Arf", "puff": "Puf", "wheeze": "Arfa", "inhale": "Inspira", "exhale": "Expira", "ahem": "Aham",
     "mutter": "Murmura", "mumble": "Murmura", "murmur": "Murmura", "whisper": "Sussurra", "grumble": "Resmunga",
