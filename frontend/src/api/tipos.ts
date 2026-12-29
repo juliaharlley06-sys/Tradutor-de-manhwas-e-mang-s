@@ -66,6 +66,7 @@ export type EstadoInsercao = "nao_feita" | "feita" | "desatualizada";
 
 export interface Pagina {
   id: number;
+  /** Lugar guardado no banco, com buracos (as páginas escondidas ocupam lugares). Para mostrar, use a posição na lista. */
   ordem: number;
   largura: number;
   altura: number;
@@ -78,6 +79,8 @@ export interface Pagina {
   /** Imagem com a tradução nos balões (já com "?versao=traduzida&v=…"); null enquanto não foi feita. */
   imagem_traduzida_url: string | null;
   insercao: EstadoInsercao;
+  /** JPEG de 240 px de largura, da versão mais pronta da página (de uma tira alta, só o começo). */
+  miniatura_url: string;
 }
 
 export interface CapituloDetalhe extends CapituloResumo {

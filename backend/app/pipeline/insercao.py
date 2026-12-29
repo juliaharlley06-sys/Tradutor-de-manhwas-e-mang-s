@@ -8,13 +8,15 @@ Para cada texto traduzido (e apagado na limpeza):
 3. escreve centralizado, no estilo do original (`pipeline/estilo.py`): a mesma cor (ou degradê),
    o contorno, o itálico e a letra grossa. O app confere sozinho: se a cor ficaria difícil de ler
    ou se a letra grossa não cabe, usa o estilo seguro (preto no fundo claro, branco no escuro;
-   sobre desenho, com contorno da cor oposta).
+   sobre desenho, com contorno da cor oposta);
+4. se o original é inclinado (um som na diagonal, um grito torto), a tradução sai com a mesma inclinação.
 
 Se a tradução é igual ao original (um nome, "AHH!", "?!"), volta a letra do próprio artista.
 A imagem limpa nunca é alterada: o resultado é salvo em outro arquivo.
 """
 
 import json
+import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -27,6 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from app.pipeline import estilo
 from app.pipeline.limpeza import FOLGA_MARCA_DAGUA, AreaDeTexto, espessura_das_linhas, mascara_da_area
+from app.pipeline.ocr import Linha
 
 PASTA_FONTES = Path(__file__).resolve().parents[1] / "assets" / "fontes"
 # Uma fonte para cada estilo do original (todas com licença SIL OFL 1.1, que fica ao lado).
@@ -47,6 +50,9 @@ ESPACAMENTO = 1.1  # distância entre linhas, em relação ao tamanho da letra
 MENOR_LETRA = 11  # px; menor que isso fica difícil de ler
 TOLERANCIA_COR = 28  # diferença de cor aceita para considerar "mesmo fundo"
 FUNDO_LISO = 0.85  # fração da área do texto com a cor do fundo para tratar como balão liso
+MENOR_SOBRA = 0.3  # da área de um texto, quanto tem de sobrar depois de tirar o que é dos vizinhos
+MENOR_INCLINACAO = 6.0  # graus; com menos, não dá para saber se o original é torto ou se a caixa da leitura é que está
+MENOR_INCLINACAO_CURTA = 10.0  # numa palavra curta a caixa balança mais
 
 
 @dataclass
@@ -61,6 +67,8 @@ class TextoParaColocar:
     linhas: list[list[list[float]]] = field(default_factory=list)  # caixas das linhas do OCR
     vertical: bool = False  # o original era escrito na vertical (japonês, chinês)
     igual: bool = False  # a tradução é igual ao original (ver `mesmo_texto`)
+    inclinacao: float = 0.0  # do original, em graus (positiva: desce para a direita); 0 = reto
+    girado: bool = False  # está num `_Quadro`
 
     @classmethod
     def do_bloco(
@@ -68,19 +76,28 @@ class TextoParaColocar:
         igual: bool = False,
     ) -> "TextoParaColocar":
         try:
-            linhas = [l["caixa"] for l in json.loads(linhas_json or "[]") if l.get("caixa")]
+            linhas = [Linha(l.get("texto") or "", 1.0, l["caixa"]) for l in json.loads(linhas_json or "[]") if l.get("caixa")]
         except (json.JSONDecodeError, TypeError, KeyError, AttributeError):
             linhas = []
-        return cls(x, y, largura, altura, texto, linhas, vertical, igual)
+        return cls(x, y, largura, altura, texto, [l.caixa for l in linhas], vertical, igual, inclinacao_das_linhas(linhas))
 
     @property
     def area(self) -> tuple[int, int, int, int]:
         return self.x, self.y, self.x + self.largura, self.y + self.altura
 
 
+def inclinacao_das_linhas(linhas: list[Linha]) -> float:
+    """A do meio, entre as linhas compridas (ou, se não há nenhuma, entre as palavras curtas)."""
+    palavras = [(l.direcao, math.dist(*l.caixa[:2]), math.dist(*l.caixa[1:3])) for l in linhas if sum(map(str.isalpha, l.texto)) >= 3]
+    compridas = sorted(direcao for direcao, *lados in palavras if max(lados) >= 2 * min(lados))
+    medidas = compridas or sorted(direcao for direcao, *_ in palavras)
+    inclinacao = medidas[len(medidas) // 2] if medidas else 0.0
+    return inclinacao if abs(inclinacao) >= (MENOR_INCLINACAO if compridas else MENOR_INCLINACAO_CURTA) else 0.0
+
+
 @dataclass
 class Colocacao:
-    """Onde e como um texto foi escrito."""
+    """Onde e como um texto foi escrito. Num texto inclinado, as medidas são do quadro girado (ver `_Quadro`)."""
 
     caixa: tuple[int, int, int, int]  # espaço usado: x0, y0, x1, y1 (x1 e y1 exclusivos)
     tamanho: int
@@ -89,6 +106,7 @@ class Colocacao:
     contorno: bool  # escrito com contorno (sobre desenho ou porque o original tinha)
     fonte: str = "normal"  # chave de FONTES
     estilo_do_original: bool = False  # cor/contorno/itálico vieram do original
+    inclinacao: float = 0.0  # em graus
 
     @property
     def area_do_texto(self) -> tuple[int, int, int, int]:
@@ -109,6 +127,22 @@ def _area_das_letras(
         int(cx + largura / 2) + folga + 1,
         int(cy + altura / 2) + folga + 1,
     )
+
+
+def _linhas_escritas(
+    caixa: tuple[int, int, int, int], tamanho: int, linhas: list[str], fonte: str = "normal"
+) -> list[tuple[int, int, int, int]]:
+    """O retângulo da tinta de cada linha (ver `_escrever`)."""
+    principal = _fontes(tamanho, fonte)[0]
+    meio = (caixa[0] + caixa[2]) / 2
+    base = (caixa[1] + caixa[3]) / 2 - _altura_das_linhas(len(linhas), tamanho, fonte) / 2 + principal.getmetrics()[0]
+    retangulos = []
+    for numero, linha in enumerate(linhas):
+        metade = largura_do_texto(linha, tamanho, fonte) / 2
+        _, alto, _, baixo = principal.getbbox(linha, anchor="ls")
+        y = base + numero * round(tamanho * ESPACAMENTO)
+        retangulos.append((math.floor(meio - metade), math.floor(y + alto), math.ceil(meio + metade), math.ceil(y + baixo)))
+    return retangulos
 
 
 @dataclass
@@ -173,6 +207,7 @@ def _trechos(linha: str, fonte: str = "normal") -> list[tuple[str, int]]:
     return trechos
 
 
+@lru_cache(maxsize=65536)  # as mesmas palavras são medidas de novo em cada caixa candidata
 def largura_do_texto(linha: str, tamanho: int, fonte: str = "normal") -> float:
     fontes = _fontes(tamanho, fonte)
     return sum(fontes[qual].getlength(pedaco) for pedaco, qual in _trechos(linha, fonte))
@@ -191,6 +226,7 @@ INTEIRA, NO_HIFEN, NA_SILABA, EM_QUALQUER_LETRA = range(4)
 # Cortar só vale se a letra crescer pelo menos isso; entre sílabas, só se ela ia ficar menor que `LETRA_BOA_DE_LER`.
 GANHO_DO_CORTE = {NO_HIFEN: 1.15, NA_SILABA: 1.35}
 LETRA_BOA_DE_LER = 18
+GANHO_DA_PROPRIA = 1.15  # quanto a letra tem de crescer para o texto ficar na área do original, e não na caixa livre
 MAIOR_QUE_AS_VIZINHAS = 1.25  # até quanto a letra de uma fala passa da letra típica das parecidas na página
 _VOGAIS = "aeiouáéíóúâêôãõàü"
 _CONSOANTES_JUNTAS = {"ch", "lh", "nh", *(c + "r" for c in "bcdfgptv"), *(c + "l" for c in "bcfgpt")}
@@ -320,9 +356,14 @@ class _Livre:
     def fracao(self, x0: int, y0: int, x1: int, y1: int) -> float:
         if x0 < 0 or y0 < 0 or x1 > self.largura or y1 > self.altura or x1 <= x0 or y1 <= y0:
             return 0.0
+        return 1 - self.ocupados(x0, y0, x1, y1) / ((x1 - x0) * (y1 - y0))
+
+    def ocupados(self, x0: int, y0: int, x1: int, y1: int) -> int:
+        """Quantos pontos do retângulo não estão livres (fora da janela, nenhum está)."""
         s = self._soma
-        total = s[y1, x1] - s[y0, x1] - s[y1, x0] + s[y0, x0]
-        return float(total) / ((x1 - x0) * (y1 - y0))
+        dx0, dx1 = (min(max(x, 0), self.largura) for x in (x0, x1))
+        dy0, dy1 = (min(max(y, 0), self.altura) for y in (y0, y1))
+        return (x1 - x0) * (y1 - y0) - int(s[dy1, dx1] - s[dy0, dx1] - s[dy1, dx0] + s[dy0, dx0])
 
 
 def _crescer(livre: _Livre, caixa: tuple[int, int, int, int], passo: int) -> tuple[int, int, int, int]:
@@ -364,8 +405,11 @@ class Espaco:
     candidatas: list[tuple[int, int, int, int]]  # caixas x0,y0,x1,y1 na página (mais larga, mais alta…)
     liso: bool  # balão (ou fundo) liso; False = sobre desenho
     cor: np.ndarray  # cor do fundo, RGB
+    propria: tuple[int, int, int, int]  # a área do original, sem o que é de outro texto
     livre: _Livre | None = None  # o que está livre em volta (só nos balões lisos)
     origem: tuple[int, int] = (0, 0)  # canto da janela de `livre` na página
+    aberto: bool = False  # liso, mas não é um balão: o fundo continua (texto solto no branco)
+    em_volta: _Livre | None = None  # como `livre`, sem o limite de quanto o texto cresce num fundo aberto
 
     def fracao_livre(self, caixa: tuple[int, int, int, int]) -> float:
         if self.livre is None:
@@ -374,53 +418,143 @@ class Espaco:
         return self.livre.fracao(caixa[0] - ox, caixa[1] - oy, caixa[2] - ox, caixa[3] - oy)
 
 
+Cantos = np.ndarray  # os quatro cantos (x, y) de uma área da página
+
+
+def _cantos(area: tuple[float, float, float, float]) -> Cantos:
+    x0, y0, x1, y1 = area
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], float)
+
+
+def _caixa_em_volta(cantos: Cantos) -> tuple[int, int, int, int]:
+    (x0, y0), (x1, y1) = cantos.min(axis=0), cantos.max(axis=0)
+    return math.floor(x0), math.floor(y0), math.ceil(x1), math.ceil(y1)
+
+
+def _sem_invadir(caixa: tuple[int, int, int, int], ocupados: list[Cantos]) -> tuple[int, int, int, int]:
+    """A parte da caixa em que não há outro texto: ela é cortada onde cada vizinho começa, do lado em que perde menos.
+    Se quase nada sobraria (um texto dentro do outro), fica inteira."""
+    def tamanho(c: tuple[int, int, int, int]) -> int:
+        return max(0, c[2] - c[0]) * max(0, c[3] - c[1])
+
+    cortada = caixa
+    for outro in ocupados:
+        area, comum = cv2.intersectConvexConvex(_cantos(cortada).astype(np.float32), outro.astype(np.float32))
+        if area > 0:
+            x0, y0, x1, y1 = cortada
+            vx0, vy0, vx1, vy1 = _caixa_em_volta(comum.reshape(-1, 2))
+            cortada = max((vx1, y0, x1, y1), (x0, vy1, x1, y1), (x0, y0, vx0, y1), (x0, y0, x1, vy0), key=tamanho)
+    return cortada if tamanho(cortada) >= MENOR_SOBRA * tamanho(caixa) else caixa
+
+
+def _ocupar(mapa: np.ndarray, cantos: Cantos) -> None:
+    """Marca com 0 os pontos de uma área, reta ou inclinada."""
+    x0, y0, x1, y1 = _caixa_em_volta(cantos)
+    if np.abs(cantos - _cantos((x0, y0, x1, y1))).max() < 1:
+        mapa[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)] = 0
+    else:
+        cv2.fillConvexPoly(mapa, np.round(cantos).astype(np.int32), 0)
+
+
+def _sem_pontinhos(regiao: np.ndarray, letra: float) -> np.ndarray:
+    """Pontos soltos bem menores que uma letra (retícula, sujeira da imagem) não atrapalham o texto; riscos, sim."""
+    quantos, marcas, medidas, _ = cv2.connectedComponentsWithStats(1 - regiao, connectivity=8)
+    pequenos = medidas[:, cv2.CC_STAT_AREA] <= (0.2 * letra) ** 2
+    pequenos[0] = False
+    return regiao | pequenos[marcas].astype(np.uint8)
+
+
+def riscos_compridos(pagina: np.ndarray) -> list[Cantos]:
+    """As bordas dos quadros: riscos escuros, finos, retos e compridos."""
+    escuro = (cv2.cvtColor(pagina, cv2.COLOR_RGB2GRAY) < 100).astype(np.uint8)
+    comprido, grosso = max(60, round(0.1 * min(pagina.shape[:2]))) | 1, 15
+    achados = []
+    for vira in (lambda lados: lados, lambda lados: lados[::-1]):
+        reto = cv2.morphologyEx(escuro, cv2.MORPH_OPEN, np.ones(vira((1, comprido)), np.uint8))
+        area_escura = cv2.morphologyEx(reto, cv2.MORPH_OPEN, np.ones(vira((grosso, 1)), np.uint8))
+        medidas = cv2.connectedComponentsWithStats(reto & (1 - area_escura), connectivity=8)[2]
+        achados += [_cantos((x, y, x + l, y + a)) for x, y, l, a, _ in medidas[1:].tolist() if min(l, a) < 2 * grosso <= max(l, a)]
+    return achados
+
+
+def _cruza(risco: Cantos, caixa: tuple[int, int, int, int]) -> bool:
+    """O risco passa pelo meio da caixa (não só na beirada)?"""
+    x0, y0, x1, y1 = caixa
+    dx, dy = 0.15 * (x1 - x0), 0.15 * (y1 - y0)
+    meio = _cantos((x0 + dx, y0 + dy, x1 - dx, y1 - dy))
+    return cv2.intersectConvexConvex(meio.astype(np.float32), risco.astype(np.float32))[0] > 0
+
+
+def folga_da_janela(largura: float, altura: float) -> int:
+    """Janela bem maior que o texto: para saber se o fundo é um balão fechado ou continua."""
+    return int(max(largura, altura) * 2.5) + 40
+
+
+def _para_a_palavra(texto: TextoParaColocar, ate: float) -> int:
+    """Quanto crescer de cada lado para a palavra mais comprida sair inteira e legível, até `ate` vezes a largura do
+    original: "RUB" é bem mais curto que "ESFREGA", e um som desenhado partido ("ES-FREGA") fica feio."""
+    letra = round(max(LETRA_BOA_DE_LER, 0.6 * tamanho_do_original(texto)))
+    comprida = max((largura_do_texto(palavra, letra) for palavra in texto.texto.split()), default=0)
+    return max(0, round(min(1.1 * comprida, ate * texto.largura) - texto.largura) // 2)
+
+
 def espaco_do_balao(
-    fundo: np.ndarray, texto: TextoParaColocar, ocupados: list[tuple[int, int, int, int]]
+    fundo: np.ndarray, texto: TextoParaColocar, ocupados: list[Cantos], riscos: list[Cantos] = ()
 ) -> Espaco:
     """Onde dá para escrever o texto. Num balão há várias caixas candidatas: quem escolhe é
-    `colocar_na_pagina`, conforme o texto. `ocupados` são áreas que não podem ser invadidas.
+    `colocar_na_pagina`, conforme o texto. `ocupados` são áreas que não podem ser invadidas; `riscos`, as bordas
+    dos quadros (ver `riscos_compridos`).
     """
     altura_pag, largura_pag = fundo.shape[:2]
     bx0, by0 = max(0, texto.x), max(0, texto.y)
     bx1, by1 = min(largura_pag, texto.x + texto.largura), min(altura_pag, texto.y + texto.altura)
-    # Janela bem maior que o texto: para saber se o fundo é um balão fechado ou continua.
-    folga = int(max(texto.largura, texto.altura) * 2.5) + 40
+    folga = folga_da_janela(texto.largura, texto.altura)
     jx0, jy0 = max(0, bx0 - folga), max(0, by0 - folga)
     jx1, jy1 = min(largura_pag, bx1 + folga), min(altura_pag, by1 + folga)
-    janela = fundo[jy0:jy1, jx0:jx1].astype(np.int16)
+    janela = fundo[jy0:jy1, jx0:jx1]
     caixa = (bx0 - jx0, by0 - jy0, bx1 - jx0, by1 - jy0)  # caixa do original, na janela
     area = janela[caixa[1] : caixa[3], caixa[0] : caixa[2]].reshape(-1, 3)
     cor = np.median(area, axis=0)
 
-    parecido = np.all(np.abs(janela - cor) <= TOLERANCIA_COR, axis=2)
+    parecido = cv2.inRange(janela, np.ceil(cor - TOLERANCIA_COR), np.floor(cor + TOLERANCIA_COR)) > 0
     dentro = parecido[caixa[1] : caixa[3], caixa[0] : caixa[2]]
+    propria = px0, py0, px1, py1 = _sem_invadir((bx0, by0, bx1, by1), ocupados)
+    # A área de um texto girado é justa: sem lugar para mais uma linha, a tradução comprida sairia miúda.
+    mais_uma_linha = round(0.6 * tamanho_do_original(texto)) if texto.girado else 0
     if dentro.mean() < FUNDO_LISO:
         # Texto sobre desenho: fica na área do original, um pouco maior.
         margem_x, margem_y = round(texto.largura * 0.08), round(texto.altura * 0.08)
-        final = (
-            max(0, bx0 - margem_x),
-            max(0, by0 - margem_y),
-            min(largura_pag, bx1 + margem_x),
-            min(altura_pag, by1 + margem_y),
-        )
-        return Espaco([final], False, cor)
+        margens = [
+            (margem_x, margem_y), (margem_x, max(margem_y, mais_uma_linha)),
+            (max(margem_x, _para_a_palavra(texto, 1.6)), margem_y),
+        ]
+        # A borda do quadro que o original não cruzava, a tradução também não cruza.
+        barreiras = [*ocupados, *(risco for risco in riscos if not _cruza(risco, propria))]
+        finais = [
+            _sem_invadir((max(0, px0 - mx), max(0, py0 - my), min(largura_pag, px1 + mx), min(altura_pag, py1 + my)), barreiras)
+            for mx, my in dict.fromkeys(margens)
+        ]
+        return Espaco(finais, False, cor, propria)
 
     _quantos, rotulos = cv2.connectedComponents(parecido.astype(np.uint8), connectivity=4)
     rotulos_dentro = rotulos[caixa[1] : caixa[3], caixa[0] : caixa[2]][dentro]
     rotulo = np.bincount(rotulos_dentro).argmax()
-    regiao = (rotulos == rotulo).astype(np.uint8)
+    regiao = _sem_pontinhos((rotulos == rotulo).astype(np.uint8), tamanho_do_original(texto))
 
-    aberta = regiao[0].any() or regiao[-1].any() or regiao[:, 0].any() or regiao[:, -1].any()
+    aberta = bool(regiao[0].any() or regiao[-1].any() or regiao[:, 0].any() or regiao[:, -1].any())
+    for cantos in ocupados:
+        _ocupar(regiao, cantos - (jx0, jy0))
+    em_volta = _Livre(regiao)
+    para_a_palavra = _para_a_palavra(texto, 2.5) if aberta else 0
     if aberta:
         # Fundo que continua (ex.: texto solto no branco entre os quadros): cresce pouco.
         limite = np.zeros_like(regiao)
-        mx, my = round(texto.largura * 0.2), round(texto.altura * 0.2)
+        mx, my = max(round(texto.largura * 0.2), para_a_palavra), max(round(texto.altura * 0.2), mais_uma_linha)
         limite[max(0, caixa[1] - my) : caixa[3] + my, max(0, caixa[0] - mx) : caixa[2] + mx] = 1
         regiao &= limite
-    for ox0, oy0, ox1, oy1 in ocupados:
-        regiao[max(0, oy0 - jy0) : max(0, oy1 - jy0), max(0, ox0 - jx0) : max(0, ox1 - jx0)] = 0
 
-    livre = _Livre(regiao)
+    livre = _Livre(regiao) if aberta else em_volta
+    caixa = (px0 - jx0, py0 - jy0, px1 - jx0, py1 - jy0)
     passo = max(1, round(min(texto.largura, texto.altura) * 0.04))
     candidatas = [_crescer(livre, caixa, passo)]
     centro = ((caixa[0] + caixa[2]) / 2, (caixa[1] + caixa[3]) / 2)
@@ -439,7 +573,9 @@ def espaco_do_balao(
             gx0, gy0, gx1, gy1 = gx0 + margem, gy0 + margem, gx1 - margem, gy1 - margem
         if gx1 - gx0 >= 8 and gy1 - gy0 >= 8:
             finais.append((gx0 + jx0, gy0 + jy0, gx1 + jx0, gy1 + jy0))
-    return Espaco(finais, True, cor, livre, (jx0, jy0))
+    if para_a_palavra:
+        finais.append(_sem_invadir((max(0, px0 - para_a_palavra), py0, min(largura_pag, px1 + para_a_palavra), py1), ocupados))
+    return Espaco(finais, True, cor, propria, livre, (jx0, jy0), aberta, em_volta)
 
 
 # ---------- Estilo ----------
@@ -559,8 +695,8 @@ def _melhor_arranjo(
     com o formato certo fica melhor do que uma coluna estreita de letras grandes."""
     # Texto vertical (japonês/chinês) não serve de modelo: em português fica na horizontal.
     formato_original = 0.0 if texto.vertical else np.log(max(texto.largura, 1) / max(texto.altura, 1))
-    arranjos = []
-    for caixa in espaco.candidatas:
+
+    def arranjo(caixa: tuple[int, int, int, int]) -> tuple:
         tamanho, linhas, coube = encaixar(texto.texto.strip(), caixa[2] - caixa[0], caixa[3] - caixa[1], maior, fonte)
         largura = max(largura_do_texto(l, tamanho, fonte) for l in linhas)
         formato = np.log(max(largura, 1) / _altura_das_linhas(len(linhas), tamanho, fonte))
@@ -569,19 +705,95 @@ def _melhor_arranjo(
         # movimento ou desenho fino em volta).
         letras = _area_das_letras(caixa, tamanho, linhas, 0, fonte)
         dentro = espaco.fracao_livre(letras) >= 0.998 or _dentro_do_original(letras, texto)
-        nota = tamanho * np.exp(-0.5 * abs(formato - formato_original))
-        arranjos.append((caixa, tamanho, linhas, coube, dentro, nota))
+        return caixa, tamanho, linhas, coube, dentro, tamanho * np.exp(-0.5 * abs(formato - formato_original))
+
+    def quase_livre(a: tuple) -> bool:
+        return espaco.fracao_livre(_area_das_letras(a[0], a[1], a[2], 0, fonte)) >= 0.9
+
+    def inteiro(a: tuple) -> bool:
+        return "".join(a[2]).replace(" ", "") == "".join(texto.texto.split())
+
+    arranjos = [arranjo(caixa) for caixa in espaco.candidatas]
     que_cabem = [a for a in arranjos if a[3] and a[4]] or [a for a in arranjos if a[3]]
-    # Palavra dividida em sílabas, só se nenhuma caixa dá uma letra boa de ler com as palavras inteiras.
-    inteiro = "".join(texto.texto.split())
-    que_cabem = [
-        a for a in que_cabem if a[1] >= LETRA_BOA_DE_LER and "".join(a[2]).replace(" ", "") == inteiro
-    ] or que_cabem
-    if not que_cabem:  # nada coube direito: fica a caixa maior
-        caixa, tamanho, linhas, coube, *_ = max(arranjos, key=lambda a: (a[0][2] - a[0][0]) * (a[0][3] - a[0][1]))
-        return caixa, tamanho, linhas, coube
-    caixa, tamanho, linhas, coube, *_ = max(que_cabem, key=lambda a: a[5])
-    return caixa, tamanho, linhas, coube
+    divididas = [a for a in que_cabem if not inteiro(a)]
+    # Palavra dividida em sílabas, só se nenhuma caixa dá uma letra boa de ler com as palavras inteiras, e se a letra
+    # cresce bastante com isso (a mesma conta de `encaixar`, agora entre uma caixa e outra).
+    if maior_inteira := max((a[1] for a in que_cabem if inteiro(a)), default=0):
+        minimo = LETRA_BOA_DE_LER if maior_inteira >= LETRA_BOA_DE_LER else 0
+        dividida = math.inf if minimo else GANHO_DO_CORTE[NA_SILABA] * maior_inteira
+        que_cabem = [a for a in que_cabem if a[1] >= (minimo if inteiro(a) else dividida)]
+    if que_cabem:
+        escolhido = max(que_cabem, key=lambda a: a[5])
+        if espaco.aberto and not (inteiro(escolhido) and escolhido[1] >= LETRA_BOA_DE_LER):
+            # Melhor a palavra inteira e maior, mesmo que precise andar ou diminuir um pouco para sair de cima de um
+            # risco do desenho.
+            inteiras = [a for a in arranjos if a[3] and a[1] >= LETRA_BOA_DE_LER and inteiro(a) and quase_livre(a)]
+            if inteiras:
+                inteira, risco = _desviar(espaco, *max(inteiras, key=lambda a: a[5])[:4], fonte, MENORES_NO_BALAO)
+                melhora = not inteiro(escolhido) or inteira[1] > escolhido[1]
+                if melhora and risco <= min(RISCO_ACEITO, _desviar(espaco, *escolhido[:4], fonte)[1] + 0.1):
+                    return inteira
+    else:  # nada coube direito: fica a caixa maior
+        escolhido = max(arranjos, key=lambda a: (a[0][2] - a[0][0]) * (a[0][3] - a[0][1]))
+    if espaco.liso:
+        # Com um traço perto, as caixas livres podem ser bem menores que o lugar que o original ocupava.
+        propria = arranjo(espaco.propria)
+        if propria[3] and propria[1] >= GANHO_DA_PROPRIA * escolhido[1] and (inteiro(propria) or not inteiro(escolhido)):
+            escolhido = propria
+    menores = MENORES_NO_ABERTO if espaco.aberto else MENORES_NO_BALAO
+    final, risco = _desviar(espaco, *escolhido[:4], fonte, menores)
+    if divididas and inteiro(escolhido) and risco > RISCO_ACEITO:
+        # A palavra inteira ficaria em cima da borda do balão: aí é melhor dividir.
+        dividida, risco = _desviar(espaco, *max(divididas, key=lambda a: a[5])[:4], fonte, menores)
+        if risco <= RISCO_ACEITO:
+            return dividida
+    return final
+
+
+# Quanto a letra pode diminuir para sair de cima de um risco. Para fora do balão é pior: ali vale diminuir mais.
+MENORES_NO_ABERTO = (1.0, 0.92, 0.85)
+MENORES_NO_BALAO = (1.0, 0.92, 0.85, 0.78, 0.7)
+RISCO_ACEITO = 0.5
+
+
+def _desviar(
+    espaco: Espaco, caixa: tuple[int, int, int, int], tamanho: int, linhas: list[str], coube: bool, fonte: str,
+    menores: Sequence[float] = MENORES_NO_ABERTO,
+) -> tuple[tuple[tuple[int, int, int, int], int, list[str], bool], float]:
+    """Letras em cima de um risco (a borda do quadro, a do balão), ou coladas nele, andam para o lado ou diminuem um
+    pouco, se assim ficam no espaço livre: a palavra em português costuma ser mais comprida que a do original.
+
+    Devolve também o quanto ainda ficou em cima de um risco (os pontos dele, em relação ao tamanho da letra)."""
+    if espaco.em_volta is None or not coube:
+        return (caixa, tamanho, linhas, coube), 0.0
+    ox, oy = espaco.origem
+    melhor = None
+    for menor in menores:
+        letra = round(menor * tamanho)
+        if menor < 1 and letra < 0.8 * LETRA_BOA_DE_LER:
+            break
+        respiro = max(2, round(0.07 * letra))
+        escritas = [
+            (x0 - ox - respiro, y0 - oy - respiro, x1 - ox + respiro, y1 - oy + respiro)
+            for x0, y0, x1, y1 in _linhas_escritas(caixa, letra, linhas, fonte)
+        ]
+        largura = max(x1 - x0 for x0, _, x1, _ in escritas)
+        for passo_x in range(-4, 5):
+            for passo_y in range(-4, 5):
+                custo = abs(passo_x) / 4 + abs(passo_y) / 4 + 4 * (1 - menor)
+                if melhor is not None and custo >= melhor[0]:
+                    continue
+                dx, dy = round(passo_x * 0.05 * largura), round(passo_y * 0.1 * letra)
+                pontos = sum(espaco.em_volta.ocupados(x0 + dx, y0 + dy, x1 + dx, y1 + dy) for x0, y0, x1, y1 in escritas)
+                risco = pontos / letra
+                if risco and menor < 1:  # diminuir, só se resolver
+                    continue
+                custo += min(4, 1.5 * risco)
+                if melhor is None or custo < melhor[0]:
+                    melhor = custo, dx, dy, letra, risco
+    _, dx, dy, letra, risco = melhor
+    x0, y0, x1, y1 = caixa
+    return ((x0 + dx, y0 + dy, x1 + dx, y1 + dy), letra, linhas, coube), risco
 
 
 @lru_cache(maxsize=8)
@@ -599,18 +811,19 @@ def inclinacao_da_fonte(fonte: str) -> float:
     return estilo._inclinacao(forma, [caixa_linha])[0]
 
 
-def _escrever(imagem: Image.Image, colocacao: Colocacao, visual: Visual) -> None:
+def _escrever(imagem: Image.Image, colocacao: Colocacao, visual: Visual, escala: int = 1) -> None:
     """Pinta as letras linha por linha: contorno por baixo, depois o miolo (cor única ou degradê).
-    No itálico, cada linha ainda pode ser inclinada um pouco mais, para ficar como o original."""
+    No itálico, cada linha ainda pode ser inclinada um pouco mais, para ficar como o original.
+    `escala`: a colocação veio ampliada tantas vezes (ver `_Quadro.escrever`)."""
     tamanho, fonte_chave = colocacao.tamanho, colocacao.fonte
     fontes = _fontes(tamanho, fonte_chave)
     subida, descida = fontes[0].getmetrics()
     if visual.contorno is None:
         espessura = 0
     elif visual.espessura_contorno:
-        espessura = max(2, round(tamanho * visual.espessura_contorno))
+        espessura = max(2 * escala, round(tamanho * visual.espessura_contorno))
     else:
-        espessura = max(2, round(tamanho * 0.12))
+        espessura = max(2 * escala, round(tamanho * 0.12))
     x0, y0, x1, y1 = colocacao.caixa
     altura_total = _altura_das_linhas(len(colocacao.linhas), tamanho, fonte_chave)
     topo = (y0 + y1) / 2 - altura_total / 2
@@ -656,7 +869,80 @@ def _escrever(imagem: Image.Image, colocacao: Colocacao, visual: Visual) -> None
                 tela.size, Image.Transform.AFFINE, (1, inclinacao, -inclinacao * meio, 0, 1, 0),
                 resample=Image.Resampling.BICUBIC,
             )
-        imagem.paste(tela, (ox, oy), tela)
+        if imagem.mode == "RGBA":  # camada transparente
+            imagem.alpha_composite(tela, (max(0, ox), max(0, oy)), (max(0, -ox), max(0, -oy)))
+        else:
+            imagem.paste(tela, (ox, oy), tela)
+
+
+# ---------- Textos inclinados ----------
+
+class _Quadro:
+    """O pedaço da página em volta de um texto inclinado, girado até ele ficar na horizontal: ali o espaço, a letra
+    e o estilo são escolhidos como em qualquer texto, e no fim as letras voltam giradas para a página."""
+
+    def __init__(self, texto: TextoParaColocar, largura_pag: int, altura_pag: int) -> None:
+        angulo = math.radians(texto.inclinacao)
+        self._giro = np.array([[math.cos(angulo), math.sin(angulo)], [-math.sin(angulo), math.cos(angulo)]])
+        linhas = np.array(texto.linhas, float) @ self._giro.T
+        inicio, fim = linhas.min(axis=(0, 1)), linhas.max(axis=(0, 1))
+        folga = folga_da_janela(*(fim - inicio))
+        pagina = _cantos((0, 0, largura_pag, altura_pag)) @ self._giro.T
+        self._origem = np.floor(np.maximum(inicio - folga, pagina.min(axis=0)))
+        self._tamanho = tuple(int(v) for v in np.ceil(np.minimum(fim + folga, pagina.max(axis=0)) - self._origem))
+        self._pagina = (largura_pag, altura_pag)
+        linhas -= self._origem
+        x0, y0, x1, y1 = _caixa_em_volta(linhas.reshape(-1, 2))
+        self.texto = replace(
+            texto, x=x0, y=y0, largura=x1 - x0, altura=y1 - y0, linhas=linhas.tolist(), vertical=False, inclinacao=0.0,
+            girado=True,
+        )
+
+    def para_o_quadro(self, cantos: Cantos) -> Cantos:
+        return cantos @ self._giro.T - self._origem
+
+    def para_a_pagina(self, cantos: Cantos) -> Cantos:
+        return (cantos + self._origem) @ self._giro
+
+    def dentro_da_pagina(self, colocacao: Colocacao) -> Colocacao:
+        """As letras que passariam da beirada da página voltam para dentro."""
+        x0, y0, x1, y1 = _caixa_em_volta(self.para_a_pagina(_cantos(colocacao.area_do_texto)))
+        largura_pag, altura_pag = self._pagina
+        volta = [max(0, -x0) - max(0, x1 - largura_pag), max(0, -y0) - max(0, y1 - altura_pag)]
+        dx, dy = (round(v) for v in self._giro @ volta)
+        cx0, cy0, cx1, cy1 = colocacao.caixa
+        return replace(colocacao, caixa=(cx0 + dx, cy0 + dy, cx1 + dx, cy1 + dy))
+
+    def girar(self, pagina: np.ndarray, borda: Sequence[int]) -> np.ndarray:
+        """A parte da página que aparece no quadro; fora da página, a cor `borda`."""
+        largura_pag, altura_pag = self._pagina
+        x0, y0, x1, y1 = _caixa_em_volta(self.para_a_pagina(_cantos((0, 0, *self._tamanho))))
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(largura_pag, x1), min(altura_pag, y1)
+        deslocamento = self._giro @ [x0, y0] - self._origem
+        return cv2.warpAffine(
+            pagina[y0:y1, x0:x1], np.column_stack([self._giro, deslocamento]), self._tamanho,
+            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=[int(c) for c in borda],
+        )
+
+    def escrever(self, imagem: Image.Image, colocacao: Colocacao, visual: Visual) -> None:
+        """As letras são desenhadas retas, no dobro do tamanho, giradas e só então reduzidas: continuam nítidas."""
+        ampliar = 2
+        folga = round(0.5 * colocacao.tamanho) + 4
+        x0, y0, x1, y1 = colocacao.area_do_texto
+        x0, y0, x1, y1 = x0 - folga, y0 - folga, x1 + folga, y1 + folga
+        reta = Image.new("RGBA", ((x1 - x0) * ampliar, (y1 - y0) * ampliar), (0, 0, 0, 0))
+        cx0, cy0, cx1, cy1 = colocacao.caixa
+        caixa = tuple(ampliar * v for v in (cx0 - x0, cy0 - y0, cx1 - x0, cy1 - y0))
+        _escrever(reta, replace(colocacao, tamanho=ampliar * colocacao.tamanho, caixa=caixa), visual, ampliar)
+        px0, py0, px1, py1 = _caixa_em_volta(self.para_a_pagina(_cantos((x0, y0, x1, y1))))
+        # Do ponto da página (ampliada) para o ponto da camada reta (ampliada).
+        inicio = ampliar * (self._giro @ [px0, py0] - self._origem - [x0, y0])
+        (a, b), (d, e) = self._giro
+        girada = reta.transform(
+            (ampliar * (px1 - px0), ampliar * (py1 - py0)), Image.Transform.AFFINE,
+            (a, b, inicio[0], d, e, inicio[1]), resample=Image.Resampling.BICUBIC,
+        ).resize((px1 - px0, py1 - py0), Image.Resampling.LANCZOS)
+        imagem.paste(girada, (px0, py0), girada)
 
 
 # ---------- Textos que não mudam ----------
@@ -671,11 +957,19 @@ def _devolver_letras(
     pagina: np.ndarray, original: np.ndarray, iguais: Sequence[TextoParaColocar], apagadas: Sequence[AreaDeTexto]
 ) -> None:
     """Põe de volta na página a letra do artista, sem trazer junto pedaços dos textos vizinhos e das marcas
-    d'água que foram apagados (`apagadas`)."""
+    d'água que foram apagados (`apagadas`).
+
+    A área de um som grande e torto pode passar por cima de um balãozinho ("AH!"): a letra que está inteira dentro das
+    duas é do texto menor."""
+
+    def tamanho_da_linha(area: AreaDeTexto) -> float:
+        return float(np.mean([cv2.contourArea(np.array(l, np.float32)) for l in area.linhas] or [area.largura * area.altura]))
+
     for texto in iguais:
         x0, y0 = max(0, texto.x - 50), max(0, texto.y - 50)
         recorte = pagina[y0 : texto.y + texto.altura + 50, x0 : texto.x + texto.largura + 50]
         altura, largura = recorte.shape[:2]
+        antes = original[y0 : y0 + altura, x0 : x0 + largura]
 
         def mascara(area: AreaDeTexto, folga: float) -> np.ndarray:
             linhas = [[[x - x0, y - y0] for x, y in caixa] for caixa in area.linhas]
@@ -683,12 +977,19 @@ def _devolver_letras(
 
         propria = AreaDeTexto(texto.x, texto.y, texto.largura, texto.altura, texto.linhas)
         justa, com_folga = mascara(propria, 0) > 0, mascara(propria, 0.3) > 0
+        dentro = mascara(propria, 0.15) > 0
         for area in apagadas:
             if area.x < x0 + largura and x0 < area.x + area.largura and area.y < y0 + altura and y0 < area.y + area.altura:
-                justa &= mascara(area, 0) == 0
+                do_vizinho = mascara(area, 0) > 0
+                justa &= ~do_vizinho
                 com_folga &= mascara(area, FOLGA_MARCA_DAGUA if area.marca_dagua else 0.3) == 0
-        volta = justa | com_folga
-        recorte[volta] = original[y0 : y0 + altura, x0 : x0 + largura][volta]
+                if area.marca_dagua or tamanho_da_linha(area) < tamanho_da_linha(propria):
+                    dentro &= ~do_vizinho
+        tinta = np.abs(antes.astype(np.int16) - recorte).max(axis=2) > 40
+        _, qual = cv2.connectedComponents(tinta.astype(np.uint8))
+        inteiras = tinta & ~np.isin(qual, qual[~dentro])
+        volta = justa | com_folga | (cv2.dilate(inteiras.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & dentro
+        recorte[volta] = antes[volta]
 
 
 def _igualar_letras(arranjadas: list[tuple[TextoParaColocar, Visual, Colocacao]]) -> None:
@@ -704,6 +1005,57 @@ def _igualar_letras(arranjadas: list[tuple[TextoParaColocar, Visual, Colocacao]]
             colocacao.tamanho, colocacao.linhas, colocacao.coube = encaixar(
                 texto.texto.strip(), x1 - x0, y1 - y0, limite, visual.fonte
             )
+
+
+def _arranjar(
+    texto: TextoParaColocar, fundo: np.ndarray, original: np.ndarray | None, ocupados: list[Cantos], riscos: list[Cantos],
+    maior_letra: float,
+) -> tuple[Visual, Colocacao]:
+    """O lugar, o tamanho, as linhas e as cores de um texto na página limpa (`fundo`)."""
+    espaco = espaco_do_balao(fundo, texto, ocupados, riscos)
+    # A linha com minúsculas é alta por causa das hastes ("l", "p"): com a mesma conta, a letra sairia maior.
+    proporcao = 1.15 if texto.texto.strip().isupper() else 0.95
+    maior = int(min(tamanho_do_original(texto) * proporcao, maior_letra))
+
+    medido = None
+    if original is not None and not texto.vertical:
+        medido = estilo.estilo_do_original(original, fundo, texto.area, _caixas_das_linhas(texto))
+    if espaco.liso:
+        cor_fundo = tuple(int(c) for c in espaco.cor)
+    else:
+        cx0, cy0, cx1, cy1 = espaco.candidatas[0]
+        cor_fundo = tuple(int(c) for c in fundo[cy0:cy1, cx0:cx1].reshape(-1, 3).mean(axis=0))
+    visual = visual_do_original(medido, cor_fundo, not espaco.liso)
+
+    caixa, tamanho, linhas, coube = _melhor_arranjo(texto, espaco, maior, visual.fonte)
+    if not coube and visual.fonte != "normal":
+        # A fonte do estilo não coube: tenta a padrão antes de aceitar o texto apertado.
+        tentativa = _melhor_arranjo(texto, espaco, maior, "normal")
+        if tentativa[3]:
+            caixa, tamanho, linhas, coube = tentativa
+            visual.fonte = "normal"
+    if not espaco.liso and not visual.do_original:
+        # Sobre desenho, o claro/escuro vale para onde as letras ficaram de fato.
+        area = fundo[caixa[1] : caixa[3], caixa[0] : caixa[2]].reshape(-1, 3)
+        fonte_escolhida = visual.fonte
+        visual = _visual_seguro(_luminancia(area.mean(axis=0)) >= 128, True)
+        visual.fonte = fonte_escolhida
+    return visual, Colocacao(caixa, tamanho, linhas, coube, visual.contorno is not None, visual.fonte, visual.do_original)
+
+
+def _arranjar_girado(
+    quadro: _Quadro, fundo: np.ndarray, original: np.ndarray | None, ocupados: list[Cantos], riscos: list[Cantos],
+    maior_letra: float,
+) -> tuple[Visual, Colocacao]:
+    # Fora da página não há espaço livre: ali vai uma cor bem diferente da do fundo do texto.
+    x0, y0, x1, y1 = _caixa_em_volta(quadro.para_a_pagina(_cantos(quadro.texto.area)))
+    cor = np.median(fundo[max(0, y0) : y1, max(0, x0) : x1].reshape(-1, 3), axis=0)
+    borda = [0 if c >= 128 else 255 for c in cor]
+    visual, colocacao = _arranjar(
+        quadro.texto, quadro.girar(fundo, borda), None if original is None else quadro.girar(original, borda),
+        [quadro.para_o_quadro(c) for c in ocupados], [quadro.para_o_quadro(c) for c in riscos], maior_letra,
+    )
+    return visual, quadro.dentro_da_pagina(colocacao)
 
 
 def colocar_na_pagina(
@@ -734,52 +1086,36 @@ def colocar_na_pagina(
         _devolver_letras(fundo, paginas_originais, iguais, [*apagadas, *marcas])
         outras_areas = [*outras_areas, *(t.area for t in iguais)]
     imagem = Image.fromarray(fundo)
-    caixas_originais = [t.area for t in textos]
-    colocadas: list[tuple[int, int, int, int]] = []
+    maior_letra = largura_pag * 0.08
+    quadros = [_Quadro(t, largura_pag, altura_pag) if t.inclinacao and t.linhas else None for t in textos]
+    # Num texto inclinado, linha por linha: na caixa em volta sobram cantos que são do vizinho.
+    areas_originais = [
+        [_cantos(t.area)] if q is None else [np.array(linha, float) for linha in t.linhas] for t, q in zip(textos, quadros)
+    ]
+    outras = [_cantos(area) for area in outras_areas]
+    riscos = riscos_compridos(fundo) if textos else []
+    colocadas: list[Cantos] = []
     arranjadas: list[tuple[TextoParaColocar, Visual, Colocacao]] = []
+    quadros_arranjados: list[_Quadro | None] = []
 
-    for indice, texto in enumerate(textos):
-        texto_limpo = texto.texto.strip()
-        if not texto_limpo or texto.largura < 2 or texto.altura < 2:
+    for indice, (texto, quadro) in enumerate(zip(textos, quadros)):
+        if not texto.texto.strip() or texto.largura < 2 or texto.altura < 2:
             continue
-        ocupados = [c for i, c in enumerate(caixas_originais) if i != indice] + list(outras_areas) + colocadas
-        espaco = espaco_do_balao(fundo, texto, ocupados)
-        # A linha com minúsculas é alta por causa das hastes ("l", "p"): com a mesma conta, a letra sairia maior.
-        proporcao = 1.15 if texto_limpo.isupper() else 0.95
-        maior = int(min(tamanho_do_original(texto) * proporcao, largura_pag * 0.08))
-
-        medido = None
-        if paginas_originais is not None and not texto.vertical:
-            medido = estilo.estilo_do_original(
-                paginas_originais, fundo, caixas_originais[indice], _caixas_das_linhas(texto)
-            )
-        if espaco.liso:
-            cor_fundo = tuple(int(c) for c in espaco.cor)
+        ocupados = [c for i, areas in enumerate(areas_originais) if i != indice for c in areas] + outras + colocadas
+        if quadro is None:
+            visual, colocacao = _arranjar(texto, fundo, paginas_originais, ocupados, riscos, maior_letra)
+            colocadas.append(_cantos(colocacao.area_do_texto))
         else:
-            cx0, cy0, cx1, cy1 = espaco.candidatas[0]
-            cor_fundo = tuple(int(c) for c in fundo[cy0:cy1, cx0:cx1].reshape(-1, 3).mean(axis=0))
-        visual = visual_do_original(medido, cor_fundo, not espaco.liso)
-
-        caixa, tamanho, linhas, coube = _melhor_arranjo(texto, espaco, maior, visual.fonte)
-        if not coube and visual.fonte != "normal":
-            # A fonte do estilo não coube: tenta a padrão antes de aceitar o texto apertado.
-            tentativa = _melhor_arranjo(texto, espaco, maior, "normal")
-            if tentativa[3]:
-                caixa, tamanho, linhas, coube = tentativa
-                visual.fonte = "normal"
-        if not espaco.liso and not visual.do_original:
-            # Sobre desenho, o claro/escuro vale para onde as letras ficaram de fato.
-            area = fundo[caixa[1] : caixa[3], caixa[0] : caixa[2]].reshape(-1, 3)
-            fonte_escolhida = visual.fonte
-            visual = _visual_seguro(_luminancia(area.mean(axis=0)) >= 128, True)
-            visual.fonte = fonte_escolhida
-        colocacao = Colocacao(
-            caixa, tamanho, linhas, coube, visual.contorno is not None, visual.fonte, visual.do_original
-        )
-        arranjadas.append((texto, visual, colocacao))
-        colocadas.append(colocacao.area_do_texto)
+            visual, colocacao = _arranjar_girado(quadro, fundo, paginas_originais, ocupados, riscos, maior_letra)
+            colocacao.inclinacao = texto.inclinacao
+            colocadas.append(quadro.para_a_pagina(_cantos(colocacao.area_do_texto)))
+        arranjadas.append((texto if quadro is None else quadro.texto, visual, colocacao))
+        quadros_arranjados.append(quadro)
 
     _igualar_letras(arranjadas)
-    for _, visual, colocacao in arranjadas:
-        _escrever(imagem, colocacao, visual)
+    for (_, visual, colocacao), quadro in zip(arranjadas, quadros_arranjados):
+        if quadro is None:
+            _escrever(imagem, colocacao, visual)
+        else:
+            quadro.escrever(imagem, colocacao, visual)
     return ResultadoInsercao(imagem, [colocacao for *_, colocacao in arranjadas])

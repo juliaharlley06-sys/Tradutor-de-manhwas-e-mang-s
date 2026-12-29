@@ -59,20 +59,35 @@ def _e_mistura(cor: np.ndarray, letra: np.ndarray, fundo: np.ndarray) -> bool:
     return _distancia(cor, fundo + t * eixo) < 35
 
 
-def _letra_com_contorno(pixels: np.ndarray, na_borda: np.ndarray) -> np.ndarray | None:
+def _letra_com_contorno(antes: np.ndarray, depois: np.ndarray, letras: np.ndarray) -> np.ndarray | None:
     """A cor da letra, quando ela e o contorno (ou a sombra) têm cores bem diferentes; None = uma cor só.
-    O contorno é a cor que encosta no fundo (`na_borda`), e a letra, a de dentro."""
+    A letra quase só encosta no contorno; o contorno encosta na letra e no fundo."""
+    pixels = antes[letras > 0]
     cv2.setRNGSeed(1)
     criterio = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
     _, grupo, cores = cv2.kmeans(pixels.astype(np.float32), 2, None, criterio, 3, cv2.KMEANS_PP_CENTERS)
-    segundo = grupo.ravel() == 1
-    parte = segundo.mean()
-    if _distancia(*cores) < DUAS_CORES or not 0.15 <= parte <= 0.85 or not na_borda.any():
+    grupo = grupo.ravel()
+    if _distancia(*cores) < DUAS_CORES or not 0.15 <= grupo.mean() <= 0.85:
         return None
-    sobra_na_borda = segundo[na_borda].mean() - parte  # quanto a segunda cor aparece mais na borda do que no todo
-    if abs(sobra_na_borda) < 0.1:
+    # A cor de cada ponto: uma das duas ou o fundo. Num fundo claro, parte do contorno branco não mudou na limpeza,
+    # então fora das letras também vale a mais parecida.
+    fundo = 2
+    opcoes = np.stack([np.broadcast_to(cores[0], antes.shape), np.broadcast_to(cores[1], antes.shape), depois], axis=2)
+    mapa = np.linalg.norm(antes[:, :, None] - opcoes.astype(float), axis=3).argmin(axis=2)
+    mapa[letras > 0] = grupo
+    encosta_no_fundo = []
+    for cor in (0, 1):
+        vizinhos = np.concatenate([
+            vizinho[(ponto == cor) & (dentro > 0) & (vizinho != cor)]
+            for ponto, dentro, vizinho in (
+                (mapa[1:], letras[1:], mapa[:-1]), (mapa[:-1], letras[:-1], mapa[1:]),
+                (mapa[:, 1:], letras[:, 1:], mapa[:, :-1]), (mapa[:, :-1], letras[:, :-1], mapa[:, 1:]),
+            )
+        ])
+        encosta_no_fundo.append(float((vizinhos == fundo).mean()) if len(vizinhos) else 1.0)
+    if abs(encosta_no_fundo[0] - encosta_no_fundo[1]) < 0.1:
         return None
-    return np.median(pixels[segundo if sobra_na_borda < 0 else ~segundo], axis=0)
+    return np.median(pixels[grupo == int(np.argmin(encosta_no_fundo))], axis=0)
 
 
 def _para_tupla(cor: np.ndarray) -> Cor:
@@ -169,7 +184,7 @@ def estilo_do_original(
 
     # Contorno: pixels de letra com cor longe do miolo que não são só mistura com o fundo.
     pixels = antes[letras > 0].reshape(-1, 3).astype(float)
-    com_contorno = _letra_com_contorno(pixels, valores <= 1.5)
+    com_contorno = _letra_com_contorno(antes, depois, letras)
     if com_contorno is not None and not _e_mistura(com_contorno, cor_miolo, fundo):
         cor_miolo = com_contorno
     longe_do_miolo = np.linalg.norm(pixels - cor_miolo, axis=1) > 90

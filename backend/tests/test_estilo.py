@@ -70,6 +70,20 @@ def test_contorno_do_original():
     assert medido.contorno_relativo > 0.04
 
 
+@pytest.mark.parametrize("letra, borda", [(PRETO, BRANCO), (BRANCO, PRETO)])
+def test_letra_e_contorno_nao_saem_trocados(letra, borda):
+    """Numa letra fina, há tanto contorno quanto miolo: a letra é a cor que quase não encosta no fundo."""
+    fundo = (150, 150, 150)
+    limpa = Image.new("RGB", (420, 120), fundo)
+    original = limpa.copy()
+    fonte, desenho = ImageFont.truetype(str(FONTES["normal"]), 30), ImageDraw.Draw(original)
+    desenho.text((40, 40), "TREMBLE", font=fonte, fill=letra, stroke_width=3, stroke_fill=borda)
+    linhas = [desenho.textbbox((40, 40), "TREMBLE", font=fonte, stroke_width=3)]
+    medido = estilo.estilo_do_original(np.asarray(original), np.asarray(limpa), _caixa(linhas), linhas)
+    visual = visual_do_original(medido, fundo, False)
+    assert (visual.cor, visual.contorno) == (letra, borda)
+
+
 def test_letra_branca_com_sombra_preta_nao_sai_invertida():
     """A sombra larga e borrada enche os vãos entre as letras: o ponto mais "por dentro" da mancha é ela."""
     fundo = Image.new("RGB", (420, 120), (115, 83, 181))

@@ -144,6 +144,13 @@ export const atualizarCapitulo = (id: number, dados: EdicaoCapitulo) =>
 export const apagarCapitulo = (id: number) =>
   requisitar<void>(`/api/capitulos/${id}`, { method: "DELETE" });
 
+/**
+ * Põe as páginas do capítulo em outra ordem (mande todas as que aparecem). Devolve o capítulo já na ordem nova.
+ * 409 = as páginas mudaram enquanto ela organizava (a mensagem explica).
+ */
+export const ordenarPaginas = (id: number, paginaIds: number[]) =>
+  enviarJson<CapituloDetalhe>(`/api/capitulos/${id}/paginas`, "PUT", { pagina_ids: paginaIds });
+
 export interface OpcoesImportacao {
   arquivos: ArquivoParaEnviar[];
   numero?: number;

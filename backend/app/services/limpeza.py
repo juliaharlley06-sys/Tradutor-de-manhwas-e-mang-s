@@ -1,6 +1,7 @@
 """Limpeza (apagar o texto original) de capítulos ou páginas, como tarefa em segundo plano."""
 
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -25,20 +26,22 @@ def _precisa_limpar(pagina: Pagina, refazer: bool) -> bool:
 
 def _o_que_apagar(
     pagina: Pagina, sites: frozenset[str]
-) -> tuple[list[motor.AreaDeTexto], list[motor.AreaDeTexto], list[tuple[int, int]]]:
-    """(textos a apagar, anúncios do grupo, faixas dos textos da história que protegem o painel)."""
-    areas, anuncios, protegidas = [], [], []
+) -> tuple[list[motor.AreaDeTexto], list[motor.AreaDeTexto], list[tuple[int, int]], list[motor.AreaDeTexto]]:
+    """(textos a apagar, anúncios do grupo, faixas dos textos da história que protegem o painel, o que fica no
+    desenho)."""
+    areas, anuncios, protegidas, ficam = [], [], [], []
     for b in pagina.blocos:
-        if not motor.sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites):
-            continue
         marca = e_marca_dagua(b.texto_original, sites)
         area = motor.AreaDeTexto.do_bloco(b.x, b.y, b.largura, b.altura, b.linhas_json, marca)
+        if not motor.sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites):
+            ficam.append(area)
+            continue
         areas.append(area)
         if marca and b.apagar is None and e_anuncio(b.texto_original):
             anuncios.append(area)
         elif not marca:
             protegidas.append((b.y, b.y + b.altura))
-    return areas, anuncios, protegidas
+    return areas, anuncios, protegidas, ficam
 
 
 def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids: list[int] | None = None) -> None:
@@ -57,7 +60,7 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
         if candidatas and all(p.ocr_feito_em is None for p in candidatas):
             raise ErroImportacao("Leia o texto do capítulo antes de limpar.")
         paginas = [
-            (p.id, p.ordem, p.arquivo, *_o_que_apagar(p, sites))
+            (p.id, p.arquivo, *_o_que_apagar(p, sites))
             for p in candidatas
             if _precisa_limpar(p, refazer or pagina_ids is not None)
         ]
@@ -81,7 +84,7 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
         pasta.mkdir(parents=True, exist_ok=True)
         areas_apagadas = 0
         paineis = 0
-        for posicao, (pagina_id, ordem, arquivo, areas, anuncios, protegidas) in enumerate(paginas, start=1):
+        for posicao, (pagina_id, arquivo, areas, anuncios, protegidas, ficam) in enumerate(paginas, start=1):
             tarefas.atualizar(
                 tarefa_id,
                 etapa=f"Apagando o texto da página {posicao} de {len(paginas)}…",
@@ -91,10 +94,10 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
             destino = None
             if areas:
                 resultado = motor.limpar_pagina(
-                    DATA_DIR / arquivo, areas, anuncios=anuncios, protegidas=protegidas
+                    DATA_DIR / arquivo, areas, anuncios=anuncios, protegidas=protegidas, ficam=ficam
                 )
                 paineis += resultado.paineis
-                caminho = pasta / f"{ordem:04d}.png"
+                caminho = pasta / f"{Path(arquivo).stem}.png"  # não a ordem: a usuária pode mudá-la
                 resultado.imagem.save(caminho, format="PNG", optimize=False)
                 destino = caminho.relative_to(DATA_DIR).as_posix()
                 areas_apagadas += len(areas)

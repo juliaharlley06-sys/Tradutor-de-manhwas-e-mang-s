@@ -21,6 +21,7 @@ from app.pipeline.marcas import e_marca_dagua
 from app.pipeline import download_url
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
 from app.services import tarefas, tempo
+from app.services.exportacao import arquivo_da_pagina
 from app.services.capitulos import (
     NumeroRepetido,
     paginas_da_historia,
@@ -69,6 +70,11 @@ def _url_imagem_traduzida(pagina: Pagina) -> str | None:
     return f"/api/paginas/{pagina.id}/imagem?versao=traduzida&v={int(pagina.insercao_feita_em.timestamp())}"
 
 
+def _url_miniatura(pagina: Pagina) -> str:
+    feita_em = pagina.insercao_feita_em or pagina.limpeza_feita_em
+    return f"/api/paginas/{pagina.id}/miniatura?v={int(feita_em.timestamp()) if feita_em else 0}"
+
+
 def _estado_insercao(pagina: Pagina) -> str:
     if pagina.insercao_feita_em is None:
         return "nao_feita"
@@ -89,6 +95,7 @@ def pagina_out(pagina: Pagina, sites: frozenset[str] | None = None) -> schemas.P
         limpeza=_estado_limpeza(pagina),
         imagem_traduzida_url=_url_imagem_traduzida(pagina),
         insercao=_estado_insercao(pagina),
+        miniatura_url=_url_miniatura(pagina),
         blocos=[bloco_out(b, sites) for b in pagina.blocos],
     )
 
@@ -451,6 +458,24 @@ def atualizar_capitulo(capitulo_id: int, dados: schemas.CapituloAtualizar, db: S
     return _capitulo_resumo(_carregar_capitulo(db, capitulo_id))
 
 
+@router.put("/capitulos/{capitulo_id}/paginas", response_model=schemas.CapituloDetalhe)
+def mudar_ordem_das_paginas(capitulo_id: int, dados: schemas.OrdemDasPaginas, db: Session = Depends(get_db)):
+    """Põe as páginas em outra ordem (arquivo importado com páginas embaralhadas). As que não são da história
+    continuam no lugar delas. Nada muda no disco: os arquivos têm o nome da página original."""
+    paginas = paginas_da_historia(_carregar_capitulo(db, capitulo_id))
+    por_id = {p.id: p for p in paginas}
+    if sorted(dados.pagina_ids) != sorted(por_id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "As páginas deste capítulo mudaram enquanto você organizava.",
+        )
+    lugares = [p.ordem for p in paginas]
+    for lugar, pagina_id in zip(lugares, dados.pagina_ids, strict=True):
+        por_id[pagina_id].ordem = lugar
+    db.commit()
+    return detalhar_capitulo(capitulo_id, db)
+
+
 @router.get("/capitulos/{capitulo_id}/capa")
 def capa_do_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
     capitulo = db.get(Capitulo, capitulo_id)
@@ -503,3 +528,26 @@ def imagem_da_pagina(
         media_type=TIPOS_DE_IMAGEM.get(caminho.suffix.lower(), "application/octet-stream"),
         headers={"Cache-Control": "private, max-age=86400"},
     )
+
+
+LARGURA_DA_MINIATURA = 240
+
+
+@router.get("/paginas/{pagina_id}/miniatura")
+def miniatura_da_pagina(pagina_id: int, db: Session = Depends(get_db)):
+    """A página pequena, na versão mais pronta (a mesma do leitor). De uma tira alta, só o começo."""
+    pagina = db.get(Pagina, pagina_id)
+    if pagina is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Página não encontrada.")
+    caminhos = [DATA_DIR / arquivo_da_pagina(pagina), DATA_DIR / pagina.arquivo]
+    caminho = next((c for c in caminhos if c.is_file()), None)
+    if caminho is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "O arquivo da página sumiu do disco.")
+    with Image.open(caminho) as imagem:
+        imagem.draft("RGB", (2 * LARGURA_DA_MINIATURA, 3 * LARGURA_DA_MINIATURA))  # JPEG abre já menor
+        largura, altura = imagem.size
+        pequena = imagem.crop((0, 0, largura, min(altura, round(1.5 * largura)))).convert("RGB")
+    pequena.thumbnail((LARGURA_DA_MINIATURA, 2 * LARGURA_DA_MINIATURA))
+    saida = io.BytesIO()
+    pequena.save(saida, format="JPEG", quality=82)
+    return Response(saida.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

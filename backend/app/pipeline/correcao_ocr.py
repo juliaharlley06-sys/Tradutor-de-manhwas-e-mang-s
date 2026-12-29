@@ -180,7 +180,9 @@ _I_SOZINHO = re.compile(rf"{_COMECO}[71l|!)/](?=\s+{_DEPOIS_DO_I}\b)", re.IGNORE
 _I_CONTRAIDO = re.compile(rf"(?:(?<![\w'!?])[71l|!)/]|{_COMECO})(?='(?:m|ll|ve|d)\b)", re.IGNORECASE)
 _I_GAGO = re.compile(rf"{_COMECO}[71l]-\s?(?=I\b)", re.IGNORECASE)  # "7-7'M SO HAPPY"
 _AM_I = re.compile(r"(?<!\bi )\b(am )[17](?![\w'])", re.IGNORECASE)  # "WHAT AM 1 THINKING?"
+_I_E_VIRGULA = re.compile(r"^1(?=,\s*[^\W\d_]{2})")  # "1, towards him..."
 _I_NO_COMECO = re.compile(rf"{_COMECO}(?:[1l|](?={_DEPOIS_DO_I}(?![\w']))|1(?=[^\W\d_]{{3,}}ed(?![\w'])))", re.IGNORECASE)
+_OHHH = re.compile(r"(?<![^\W_])C(?=H{2,}(?![^\W_]))")  # "CHHH!"
 _YOU = re.compile(r"(?<![\w'])[4v](?=ou(?:r|rs|rself)?(?![^\W_]))", re.IGNORECASE)  # "4OU MEAN"
 _I_NO_FIM = re.compile(r"\b(if|when|do|but|and|that|what|can|should|am|did|how|so|because|though|since|where|as)1(?![\w'])",
                        re.IGNORECASE)
@@ -221,9 +223,10 @@ def _separar_contracao(m: re.Match) -> str:
 def _consertar_o_i(texto: str) -> str:
     texto = texto.replace("’", "'")
     texto = _I_CONTRAIDO.sub("I", texto)
-    texto = _AM_I.sub(r"\1I", _I_SOZINHO.sub("I", texto))
+    texto = _AM_I.sub(r"\1I", _I_SOZINHO.sub("I", _I_E_VIRGULA.sub("I", texto)))
     texto = _I_GAGO.sub("I-", texto)
     texto = _I_NO_COMECO.sub(_separar_no_comeco, texto)
+    texto = _OHHH.sub("O", texto)
     texto = _YOU.sub(lambda m: "Y" if m.string[m.end()].isupper() else "y", texto)
     texto = _I_NO_FIM.sub(lambda m: f"{m.group(1)} I", texto)
     texto = _SO.sub("SO", _IS.sub(r"\1 IS", texto))

@@ -21,6 +21,7 @@ import {
   listarGlossario,
   listarGlossarios,
   listarObras,
+  ordenarPaginas,
   removerChaveIA,
   renomearObra,
   salvarChaveIA,
@@ -143,8 +144,13 @@ export function useVoltarCapaAutomatica(obraId: number) {
   return useMutation({ mutationFn: () => voltarCapaAutomatica(obraId), onSuccess: aoMudar });
 }
 
-export function useCapitulo(id: number) {
-  return useQuery({ queryKey: chaves.capitulo(id), queryFn: () => buscarCapitulo(id) });
+/** Com `buscarAoAbrir`, busca de novo ao abrir a tela mesmo que o capítulo já esteja guardado na memória. */
+export function useCapitulo(id: number, buscarAoAbrir = false) {
+  return useQuery({
+    queryKey: chaves.capitulo(id),
+    queryFn: () => buscarCapitulo(id),
+    refetchOnMount: buscarAoAbrir ? "always" : true,
+  });
 }
 
 export function useCriarObra() {
@@ -211,6 +217,20 @@ export function useEditarCapitulo(obraId: number) {
       // O número e o título aparecem no leitor (e nos vizinhos "anterior/próximo") e na fila.
       cliente.invalidateQueries({ queryKey: ["capitulo"] });
       cliente.invalidateQueries({ queryKey: chaves.fila });
+    },
+  });
+}
+
+/** Grava a ordem nova das páginas de um capítulo. */
+export function useOrdenarPaginas(capituloId: number, obraId: number) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: (paginaIds: number[]) => ordenarPaginas(capituloId, paginaIds),
+    onSuccess: (capitulo) => {
+      // A resposta já é o capítulo na ordem nova: o leitor muda na hora.
+      cliente.setQueryData(chaves.capitulo(capituloId), capitulo);
+      cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
+      cliente.invalidateQueries({ queryKey: chaves.obras });
     },
   });
 }

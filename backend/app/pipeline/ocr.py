@@ -13,6 +13,7 @@ Os modelos são baixados da internet na primeira vez que cada idioma é usado.
 import math
 import re
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -20,7 +21,9 @@ from typing import NamedTuple
 from PIL import Image
 
 from app.pipeline.dicionario import frequencia, palavras
+from app.pipeline.falas_curtas import e_som_desenhado
 from app.pipeline.importacao import ErroImportacao
+from app.pipeline.marcas import de_outra_escrita
 from app.pipeline.ordem_leitura import e_tira, ordenar
 
 IDIOMAS = {
@@ -76,20 +79,41 @@ class Linha:
 
     @property
     def espessura(self) -> float:
-        """Altura da letra: a menor dimensão da linha."""
-        return min(self.largura, self.altura)
+        """Altura da letra: a menor dimensão da linha. Numa linha inclinada, o retângulo em volta é bem mais alto que ela."""
+        return min(math.dist(*self.caixa[:2]), math.dist(*self.caixa[1:3]))
+
+    @property
+    def comprimento(self) -> float:
+        return max(math.dist(*self.caixa[:2]), math.dist(*self.caixa[1:3]))
 
     @property
     def inclinacao(self) -> float:
         """Em graus, pelo lado de cima da caixa."""
-        (x0, y0), (x1, y1) = self.caixa[0], self.caixa[1]
-        return math.degrees(math.atan2(y1 - y0, x1 - x0))
+        return (_angulo(*self.caixa[:2]) + 90) % 180 - 90
 
     @property
     def mede_inclinacao(self) -> bool:
-        """Numa palavra curta a inclinação da caixa é quase sorteada."""
+        """Numa palavra curta a inclinação da caixa balança alguns graus."""
         comprimento, altura = math.dist(*self.caixa[:2]), math.dist(*self.caixa[1:3])
         return comprimento >= 2 * altura and sum(map(str.isalpha, self.texto)) >= 3
+
+    @property
+    def em_pe(self) -> bool:
+        """O leitor deita esta caixa antes de ler (a conta é a dele)."""
+        return math.dist(*self.caixa[1:3]) >= 1.5 * math.dist(*self.caixa[:2])
+
+    @property
+    def direcao(self) -> float:
+        """Para onde a escrita segue, em graus (0 = reta, positivo = descendo). Com o nosso alfabeto, a linha em pé é uma
+        palavra girada, e a caixa começa onde ela diz (ver `_ler_de_baixo_para_cima`); em japonês é uma coluna de letras
+        direitas."""
+        if self.em_pe and re.search("[A-Za-z]", self.texto):
+            return _angulo(*self.caixa[1:3])
+        return self.inclinacao
+
+
+def _angulo(de: list[float], ate: list[float]) -> float:
+    return math.degrees(math.atan2(ate[1] - de[1], ate[0] - de[0]))
 
 
 @dataclass
@@ -106,15 +130,45 @@ class BlocoDetectado:
 
 # ---------- Agrupamento e ordem (sem dependência do modelo, fácil de testar) ----------
 
+LETRA_PARECIDA = 1.65  # quantas vezes a letra de uma linha pode ser maior que a da outra
+PERTO = 0.75  # distância entre duas linhas do mesmo texto, em alturas de letra
+MENOR_TORTA = 6.0  # graus; com menos, a caixa de uma linha reta balança
+
+
 def _se_tocam(a: Linha, b: Linha) -> bool:
-    """Duas linhas pertencem ao mesmo bloco se estão próximas e têm letras de tamanho parecido."""
+    """Duas linhas pertencem ao mesmo bloco se estão próximas e têm letras de tamanho parecido. Os retângulos em volta de
+    duas palavras tortas se encostam mesmo quando elas estão longe, e dois sons desenhados viravam um: aí a distância é
+    medida também na inclinação delas."""
     ea, eb = a.espessura, b.espessura
-    if max(ea, eb) > 1.6 * min(ea, eb):
+    if max(ea, eb) > LETRA_PARECIDA * min(ea, eb):
         return False
-    margem = 0.7 * min(ea, eb)
-    return not (
-        a.x1 + margem < b.x0 or b.x1 + margem < a.x0 or a.y1 + margem < b.y0 or b.y1 + margem < a.y0
-    )
+    margem = PERTO * min(ea, eb)
+    if a.x1 + margem < b.x0 or b.x1 + margem < a.x0 or a.y1 + margem < b.y0 or b.y1 + margem < a.y0:
+        return False
+    if _outra_direcao(a, b):
+        return False
+    direcao = max(a, b, key=lambda l: l.comprimento).direcao
+    if min(abs(direcao), abs(90 - abs(direcao)), 180 - abs(direcao)) < MENOR_TORTA:
+        return True
+    (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = (_girada(l, direcao) for l in (a, b))
+    return not (ax1 + margem < bx0 or bx1 + margem < ax0 or ay1 + margem < by0 or by1 + margem < ay0)
+
+
+def _outra_direcao(a: Linha, b: Linha) -> bool:
+    """Dois sons desenhados lado a lado, cada um para um lado. A caixa de uma palavra curta balança mais, e a de uma ou
+    duas letras só diz alguma coisa se for bem comprida ("HAAA" em pé, lido "HA")."""
+    if any(l.comprimento < (1.25 if len(l.texto) >= 3 else 2) * l.espessura for l in (a, b)):
+        return False
+    diferenca = abs(a.direcao - b.direcao) % 180
+    return min(diferenca, 180 - diferenca) > (OUTRA_INCLINACAO if a.mede_inclinacao and b.mede_inclinacao else OUTRA_INCLINACAO_CURTA)
+
+
+def _girada(linha: Linha, inclinacao: float) -> tuple[float, float, float, float]:
+    """Esquerda, alto, direita e pé da linha, vista com o texto na horizontal."""
+    cos, sen = math.cos(math.radians(inclinacao)), math.sin(math.radians(inclinacao))
+    xs = [x * cos + y * sen for x, y in linha.caixa]
+    ys = [y * cos - x * sen for x, y in linha.caixa]
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def _grupos(linhas: list[Linha]) -> list[list[Linha]]:
@@ -140,7 +194,7 @@ def _grupos(linhas: list[Linha]) -> list[list[Linha]]:
 
 def agrupar_em_blocos(linhas: list[Linha], idioma: str) -> list[BlocoDetectado]:
     """Junta linhas próximas em blocos e devolve os blocos na ordem de leitura."""
-    blocos = [_montar_bloco(parte, idioma) for grupo in _grupos(linhas) for parte in separar_baloes(grupo)]
+    blocos = [_montar_bloco(parte, idioma) for grupo in _grupos(linhas) for parte in separar_baloes(grupo, idioma)]
     return ordenar(blocos, da_direita=idioma == "ja")
 
 
@@ -153,19 +207,52 @@ def agrupar_em_blocos(linhas: list[Linha], idioma: str) -> list[BlocoDetectado]:
 # Os blocos já lidos antes disso são separados ao abrir o app (manutencao.rever_textos_lidos).
 
 OUTRA_INCLINACAO = 12.0  # graus
+OUTRA_INCLINACAO_CURTA = 15.0  # entre palavras curtas
 POUCA_LARGURA_EM_COMUM = 0.45  # da largura do grupo mais estreito
 OUTRO_EIXO = 2.2  # distância entre os meios, em alturas de letra
 
+_LETRA_NO_LUGAR_DO_NUMERO = str.maketrans("1058", "IOSS")
 _SO_PONTUACAO = re.compile(r"[\s.,!?…~♥♡★☆♪-]*")
 
 
-def separar_baloes(linhas: list[Linha]) -> list[list[Linha]]:
+def separar_baloes(linhas: list[Linha], idioma: str) -> list[list[Linha]]:
     """Separa um grupo de linhas próximas em textos, um por balão."""
-    for dividir in (_por_inclinacao, _dividir_em_duas_colunas, _em_diagonal):
+    for dividir in (lambda ls: _o_que_nao_e_da_fala(ls, idioma), _por_inclinacao, _dividir_em_duas_colunas, _em_diagonal):
         partes = dividir(linhas)
         if partes is not None:  # sem o que saiu, o resto pode não se tocar mais
-            return [texto for parte in partes for grupo in _grupos(parte) for texto in separar_baloes(grupo)]
+            return [texto for parte in partes for grupo in _grupos(parte) for texto in separar_baloes(grupo, idioma)]
     return [linhas]
+
+
+def _o_que_nao_e_da_fala(linhas: list[Linha], idioma: str) -> list[list[Linha]] | None:
+    """Japonês desenhado numa página em inglês, rabisco lido como letra e sons: cada som é um texto, no seu lugar e com a
+    sua inclinação. Um som que também pode ser uma palavra da fala ("PULL") só sai do meio dela se estiver repetido
+    ("SNEER", "SNEER") ou com outra letra ("Haa" em volta de uma fala em maiúsculas)."""
+    japones = [l for l in linhas if de_outra_escrita(l.texto, idioma)]
+    if japones:
+        resto = [l for l in linhas if not de_outra_escrita(l.texto, idioma)]
+        return [japones, resto] if resto else None
+    if idioma != "en" or len(linhas) < 2:
+        return None
+    fora = {i for i, l in enumerate(linhas) if _rabisco(l)}
+    sons = {i: l.texto.lower() for i, l in enumerate(linhas) if i not in fora and e_som_desenhado(l.texto)}
+    fala = [l.texto.isupper() for i, l in enumerate(linhas) if i not in fora and i not in sons and not _SO_PONTUACAO.fullmatch(l.texto)]
+    vezes, maiusculas = Counter(sons.values()), sum(fala) > len(fala) / 2
+    for i, som in sons.items():
+        if (len(sons) > 1 if not fala else vezes[som] > 1 or linhas[i].texto.isupper() != maiusculas):
+            fora.add(i)
+    if not fora:
+        return None
+    resto = [l for i, l in enumerate(linhas) if i not in fora]
+    return [*([linhas[i]] for i in fora), *([resto] if resto else [])]
+
+
+def _rabisco(linha: Linha) -> bool:
+    """Um coração lido como "B", fios de cabelo lidos como "My"."""
+    if not 1 <= sum(map(str.isalnum, linha.texto)) <= 2 or linha.confianca >= 0.7:
+        return False
+    palavra = re.sub(r"\W", "", linha.texto).translate(_LETRA_NO_LUGAR_DO_NUMERO)
+    return linha.confianca < 0.6 or len(palavra) < 2 or frequencia(palavra, "en") < 5
 
 
 def _por_inclinacao(linhas: list[Linha]) -> tuple[list[Linha], list[Linha]] | None:
@@ -210,14 +297,32 @@ class _Faixa(NamedTuple):
 
 def _endireitar(linhas: list[Linha]) -> list[_Faixa]:
     inclinacoes = sorted(l.inclinacao for l in linhas if l.mede_inclinacao)
-    angulo = math.radians(inclinacoes[len(inclinacoes) // 2]) if inclinacoes else 0.0
-    cos, sen = math.cos(angulo), math.sin(angulo)
+    inclinacao = inclinacoes[len(inclinacoes) // 2] if inclinacoes else 0.0
     faixas = []
     for linha in linhas:
-        xs = [x * cos + y * sen for x, y in linha.caixa]
-        ys = [y * cos - x * sen for x, y in linha.caixa]
-        faixas.append(_Faixa(min(xs), max(xs), (min(ys) + max(ys)) / 2, linha))
+        x0, y0, x1, y1 = _girada(linha, inclinacao)
+        faixas.append(_Faixa(x0, x1, (y0 + y1) / 2, linha))
     return faixas
+
+
+def _de_cima_para_baixo(linhas: list[Linha]) -> list[Linha]:
+    """As linhas na ordem, com o texto na horizontal. Numa letra que balança o leitor pega palavra por palavra, e as da
+    mesma linha vão da esquerda para a direita ("The look in / Marquis Tristan's", e não "look The Tristan's Marquis")."""
+    fileiras: list[list[_Faixa]] = []
+    for faixa in sorted(_endireitar(linhas), key=lambda f: (f.y, f.x0)):
+        if fileiras and faixa.y - fileiras[-1][0].y < 0.5 * min(f.linha.espessura for f in (faixa, *fileiras[-1])):
+            fileiras[-1].append(faixa)
+        else:
+            fileiras.append([faixa])
+    em_ordem: list[_Faixa] = []
+    for fileira in fileiras:
+        lado_a_lado = sorted(fileira, key=lambda f: f.x0)
+        seguidas = all(
+            -0.5 * min(b.x1 - b.x0, a.x1 - a.x0) < b.x0 - a.x1 < 0.8 * min(a.linha.espessura, b.linha.espessura)
+            for a, b in zip(lado_a_lado, lado_a_lado[1:])
+        )
+        em_ordem += lado_a_lado if seguidas else fileira
+    return [f.linha for f in em_ordem]
 
 
 def _divisoes(em_ordem: list[_Faixa]) -> list[tuple[list[_Faixa], list[_Faixa]]]:
@@ -352,10 +457,12 @@ def _montar_bloco(linhas: list[Linha], idioma: str) -> BlocoDetectado:
     verticais = sum(1 for l in linhas if l.vertical)
     vertical = verticais > len(linhas) / 2
     if vertical:
-        # Colunas verticais (japonês/chinês) são lidas da direita para a esquerda.
-        linhas = sorted(linhas, key=lambda l: -(l.x0 + l.x1) / 2)
+        # Colunas verticais (japonês/chinês) são lidas da direita para a esquerda, como as palavras giradas de cima para
+        # baixo. De baixo para cima, é ao contrário.
+        sobem = sum(l.direcao < -45 for l in linhas) > len(linhas) / 2
+        linhas = sorted(linhas, key=lambda l: (l.x0 + l.x1) * (1 if sobem else -1))
     else:
-        linhas = sorted(linhas, key=lambda l: ((l.y0 + l.y1) / 2, l.x0))
+        linhas = _de_cima_para_baixo(linhas)
     separador = "" if idioma in _SEM_ESPACO else " "
     x0 = min(l.x0 for l in linhas)
     y0 = min(l.y0 for l in linhas)
@@ -373,21 +480,13 @@ def _montar_bloco(linhas: list[Linha], idioma: str) -> BlocoDetectado:
     )
 
 
-def _sobreposicao_relativa(a: Linha, b: Linha) -> float:
-    """Quanto da menor linha está dentro da outra (0 a 1)."""
-    largura = min(a.x1, b.x1) - max(a.x0, b.x0)
-    altura = min(a.y1, b.y1) - max(a.y0, b.y0)
-    if largura <= 0 or altura <= 0:
-        return 0.0
-    menor = min(a.largura * a.altura, b.largura * b.altura) or 1
-    return largura * altura / menor
-
-
 def remover_repetidas(linhas: list[Linha]) -> list[Linha]:
-    """Nas faixas sobrepostas dos pedaços, a mesma linha aparece duas vezes: fica a maior."""
+    """Nas faixas sobrepostas dos pedaços, a mesma linha aparece duas vezes: fica a maior. Vale o contorno de cada uma:
+    os retângulos em volta de duas linhas inclinadas quase coincidem, e metade da fala sumia ("You're a disgrace to /
+    the royal family!")."""
     escolhidas: list[Linha] = []
     for linha in sorted(linhas, key=lambda l: -(l.largura * l.altura)):
-        if all(_sobreposicao_relativa(linha, outra) < 0.5 for outra in escolhidas):
+        if all(_em_comum(_caixa(linha), _caixa(outra)) < 0.5 for outra in escolhidas):
             escolhidas.append(linha)
     return escolhidas
 
@@ -415,8 +514,9 @@ def faixas_de_leitura(largura: int, altura: int) -> list[tuple[int, int]]:
 # os sons grandes. Nas tiras de manhwa a letra já é grande, e a segunda leitura não mudava nada.
 
 # Sobe quando a leitura das páginas melhora: as já lidas são lidas de novo na próxima vez que o capítulo for
-# processado (`services.capitulos.falta_ler`). 1 = leitura dupla das páginas de mangá.
-REGRA_LEITURA = 1
+# processado (`services.capitulos.falta_ler`). 1 = leitura dupla das páginas de mangá; 2 = as linhas inclinadas que
+# `remover_repetidas` perdia nas tiras (`pode_ter_perdido_linhas`) e as palavras escritas de baixo para cima.
+REGRA_LEITURA = 2
 
 ESPESSURA_IDEAL = 56.0  # da linha, em pontos
 AMPLIACAO_MAXIMA = 2.0
@@ -478,7 +578,10 @@ def _a_melhor(normal: Linha, ampliada: Linha, idioma: str) -> Linha:
     if _lido([normal], idioma) > _lido([ampliada], idioma):
         return normal
     comprimento, o_da_ampliada = (max(math.dist(*l.caixa[:2]), math.dist(*l.caixa[1:3])) for l in (normal, ampliada))
-    return Linha(ampliada.texto, ampliada.confianca, normal.caixa) if comprimento >= 0.9 * o_da_ampliada else ampliada
+    if comprimento < 0.9 * o_da_ampliada:
+        return ampliada
+    ao_contrario = abs(normal.direcao - ampliada.direcao) > 90  # só a ampliada leu a palavra no sentido certo
+    return Linha(ampliada.texto, ampliada.confianca, _do_outro_lado(normal.caixa) if ao_contrario else normal.caixa)
 
 
 def _lida_por_cima(linha: Linha, outras: list[Linha], idioma: str) -> bool:
@@ -516,6 +619,18 @@ def _risco_repetido(texto: str) -> bool:
     """Um ziguezague do desenho lido como "wwwwwwwwwwww"."""
     letras = set(texto.lower()) - {" "}
     return len(texto) >= 10 and len(letras) <= 2 and not letras & _VOGAIS
+
+
+def pode_ter_perdido_linhas(linha: Linha) -> bool:
+    """Numa tira lida antes da regra 2: o retângulo em volta desta é tão maior que ela que a linha vizinha passava por
+    repetida."""
+    area = math.dist(*linha.caixa[:2]) * math.dist(*linha.caixa[1:3])
+    return linha.largura * linha.altura >= 1.6 * area and sum(map(str.isalpha, linha.texto)) >= 3
+
+
+def _do_outro_lado(caixa: list[list[float]]) -> list[list[float]]:
+    """A mesma caixa, de uma palavra escrita no sentido contrário."""
+    return caixa[2:] + caixa[:2]
 
 
 def _caixa(linha: Linha):
@@ -580,7 +695,7 @@ class LeitorDeTexto:
                     # rotação errava em frases curtas.
                     "Global.use_cls": False,
                     "Global.max_side_len": 4000,
-                    "Global.text_score": _CONFIANCA_MINIMA,
+                    "Global.text_score": 0.0,  # `_ler_linhas` escolhe
                     "Det.lang_type": LangDet.CH,
                     "Det.ocr_version": OCRVersion.PPOCRV6,
                     "Det.model_type": ModelType.SMALL,
@@ -602,23 +717,40 @@ class LeitorDeTexto:
         self._obter_motor(idioma)
 
     def _ler_linhas(self, imagem: Image.Image, idioma: str, deslocamento=(0, 0)) -> list[Linha]:
-        resultado = self._obter_motor(idioma)(imagem)
+        motor = self._obter_motor(idioma)
+        resultado = motor(imagem, use_det=True)
         if resultado.boxes is None or not resultado.txts:
             return []
         dx, dy = deslocamento
         linhas = []
         for caixa, texto, confianca in zip(resultado.boxes, resultado.txts, resultado.scores):
-            texto = (texto or "").strip()
-            if not texto or confianca < _CONFIANCA_MINIMA:
-                continue
-            linhas.append(
-                Linha(
-                    texto=texto,
-                    confianca=float(confianca),
-                    caixa=[[float(x) + dx, float(y) + dy] for x, y in caixa],
-                )
-            )
+            linha = Linha((texto or "").strip(), float(confianca), [[float(x), float(y)] for x, y in caixa])
+            if idioma == "en" and linha.em_pe and linha.confianca < 0.98:
+                linha = self._ler_de_baixo_para_cima(motor, imagem, linha)
+            if linha.texto and linha.confianca >= _CONFIANCA_MINIMA:
+                linha.caixa = [[x + dx, y + dy] for x, y in linha.caixa]
+                linhas.append(linha)
         return linhas
+
+    @staticmethod
+    def _ler_de_baixo_para_cima(motor, imagem: Image.Image, linha: Linha) -> Linha:
+        """O leitor lê a palavra em pé como se fosse escrita de cima para baixo. A que vai de baixo para cima (um som
+        subindo o quadro) saía de cabeça para baixo: "slurp" virava "dnjus". Fica o sentido em que ela se lê bem."""
+        import cv2
+        import numpy as np
+
+        caixa = _do_outro_lado(linha.caixa)
+        largura, altura = (max(1, round(math.dist(*lado))) for lado in (caixa[1:3], caixa[:2]))
+        cantos = np.array([caixa[1], caixa[2], caixa[3], caixa[0]], dtype=np.float32)
+        deitada = np.array([[0, 0], [largura, 0], [largura, altura], [0, altura]], dtype=np.float32)
+        recorte = cv2.warpPerspective(
+            np.asarray(imagem), cv2.getPerspectiveTransform(cantos, deitada), (largura, altura),
+            flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE,
+        )
+        lida = motor(Image.fromarray(recorte), use_det=False)
+        if not lida.txts or lida.scores[0] < max(BEM_LIDO, linha.confianca):
+            return linha
+        return Linha(lida.txts[0].strip(), float(lida.scores[0]), caixa)
 
     def ler_pagina(self, caminho: Path, idioma: str) -> list[BlocoDetectado]:
         """Lê uma página inteira. Chamar com a trava adquirida."""

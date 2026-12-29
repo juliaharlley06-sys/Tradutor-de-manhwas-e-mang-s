@@ -6,8 +6,10 @@ import type { CapituloDetalhe, Pagina } from "../api/tipos";
 import { classesBotao } from "../components/Botao";
 import { Carregando, EstadoComMascote, EstadoErro } from "../components/Estados";
 import { ExportarCapitulos } from "../components/ExportarCapitulos";
-import { IconeAnterior, IconeBaixar, IconeProximo, IconeVoltar } from "../components/Icones";
+import { IconeAnterior, IconeBaixar, IconeOrganizar, IconeProximo, IconeVoltar } from "../components/Icones";
+import { OrganizarPaginas } from "../components/OrganizarPaginas";
 import { TrocaVersao, VERSOES, type Versao } from "../components/TrocaVersao";
+import { useAvisoCurto } from "../utils/useAvisoCurto";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 import { formatarNumero } from "../utils/formatar";
 
@@ -203,7 +205,7 @@ function Paginas({ capitulo, versao }: { capitulo: CapituloDetalhe; versao: Vers
             src={imagemDaVersao(pagina, versao)}
             width={pagina.largura}
             height={pagina.altura}
-            alt={`Página ${pagina.ordem} de ${capitulo.paginas.length}`}
+            alt={`Página ${i + 1} de ${capitulo.paginas.length}`}
             loading={i < 2 ? "eager" : "lazy"}
             decoding="async"
             // Nunca estica a página além do tamanho original (esticar deixa a arte borrada).
@@ -234,6 +236,8 @@ function imagemDaVersao(pagina: Pagina, versao: Versao): string {
 
 function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
   const [exportando, setExportando] = useState(false);
+  const [organizando, setOrganizando] = useState(false);
+  const [ordemSalva, avisarOrdemSalva] = useAvisoCurto();
   return (
     <section className="mx-auto max-w-[50rem] px-5 pt-12 pb-20 text-center" aria-label="Fim do capítulo">
       <p className="font-titulo text-2xl font-semibold italic">
@@ -270,11 +274,35 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
         Baixar este capítulo
         <span className="text-xs">(CBZ ou PDF)</span>
       </button>
+      {capitulo.paginas.length > 1 && (
+        <div>
+          <button
+            type="button"
+            onClick={() => setOrganizando(true)}
+            className="mt-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-cacau transition-colors hover:bg-rosa-bebe hover:text-rosa-escuro"
+          >
+            <IconeOrganizar tamanho={16} />
+            Página fora do lugar? <span className="font-medium">Organizar páginas</span>
+          </button>
+          <p aria-live="polite" className="h-5 text-xs text-rosa-escuro">
+            {ordemSalva && "ordem nova salva ♡"}
+          </p>
+        </div>
+      )}
       <ExportarCapitulos
         aberto={exportando}
         aoFechar={() => setExportando(false)}
         obraId={capitulo.obra_id}
         umCapitulo={capitulo}
+      />
+      <OrganizarPaginas
+        capitulo={organizando ? capitulo : null}
+        obraId={capitulo.obra_id}
+        aoFechar={() => setOrganizando(false)}
+        aoSalvar={() => {
+          setOrganizando(false);
+          avisarOrdemSalva(true);
+        }}
       />
     </section>
   );

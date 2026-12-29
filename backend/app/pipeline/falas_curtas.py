@@ -10,6 +10,7 @@ Interjeições e sons que são iguais em português ("Hmmm", "Ah") ficam como es
 
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from app.pipeline.dicionario import frequencia
 
@@ -34,7 +35,7 @@ _SONS_EN = {
     "yawn": "Bocejo", "sniff": "Snif", "sob": "Soluço", "sniffle": "Snif", "cough": "Cof",
     "pant": "Arf", "giggle": "Risadinha", "chuckle": "Risadinha",
     "smile": "Sorriso", "grin": "Sorriso", "smirk": "Sorrisinho", "blush": "Cora", "nod": "Acena",
-    "shake": "Treme", "shiver": "Treme", "tremble": "Treme", "twitch": "Treme", "flinch": "Estremece",
+    "melt": "Derrete", "shake": "Treme", "shiver": "Treme", "tremble": "Treme", "twitch": "Treme", "flinch": "Estremece",
     "shock": "Choque", "stare": "Encara", "glare": "Encara", "glance": "Olha", "peek": "Espia",
     "grab": "Agarra", "grip": "Agarra", "squeeze": "Aperta", "hug": "Abraça", "pull": "Puxa",
     "push": "Empurra", "tug": "Puxa", "throw": "Joga", "toss": "Joga", "dash": "Corre", "rush": "Corre",
@@ -42,7 +43,7 @@ _SONS_EN = {
     "turn": "Vira", "spin": "Gira", "lick": "Lambe", "kiss": "Beijo", "suck": "Chupa", "slurp": "Slurp",
     "chu": "Chu", "throb": "Pulsa", "pulse": "Pulsa", "squish": "Esmaga", "rub": "Esfrega",
     "stroke": "Acaricia", "stir": "Mexe", "drag": "Arrasta", "fall": "Cai", "thrash": "Se debate",
-    "jolt": "Sobressalto", "startle": "Sobressalto", "stiff": "Trava", "freeze": "Congela",
+    "jolt": "Susto", "startle": "Susto", "stiff": "Trava", "freeze": "Congela",
     "pop": "Pop", "snap": "Estalo", "crack": "Crack", "tick": "Tique", "tock": "Taque", "ding ding": "Dim-dim",
     "clatter": "Trec", "squelch": "Chlep", "plop": "Plof", "flop": "Plof", "bump": "Tum", "badump": "Tu-tum",
     "ba dump": "Tu-tum", "doom": "Doom", "crunch": "Croc", "munch": "Nhac", "chomp": "Nhac", "swoosh": "Vush", "fwip": "Fwip",
@@ -55,7 +56,7 @@ _SONS_EN = {
     "grope": "Apalpa", "gropes": "Apalpa", "caress": "Acaricia", "clench": "Aperta", "press": "Aperta",
     "poke": "Cutuca", "pinch": "Belisca", "tickle": "Cócegas", "scratch": "Coça", "bite": "Morde",
     "nibble": "Mordisca", "chew": "Mastiga", "swallow": "Engole", "drool": "Baba", "touch": "Toca",
-    "snuggle": "Se aconchega", "cuddle": "Se aconchega", "nuzzle": "Se aconchega", "cling": "Se agarra",
+    "snuggle": "Aconchego", "cuddle": "Aconchego", "nuzzle": "Aconchego", "cling": "Se agarra",
     "fidget": "Se remexe", "squirm": "Se contorce", "writhe": "Se contorce", "wriggle": "Se contorce",
     "struggle": "Se debate", "lean": "Se inclina", "stretch": "Se espreguiça", "slide": "Desliza",
     "slip": "Escorrega", "trip": "Tropeça", "stumble": "Tropeça", "slump": "Desaba", "collapse": "Desaba",
@@ -65,7 +66,20 @@ _SONS_EN = {
     "sparkle": "Brilha", "shine": "Brilha", "glint": "Brilha", "gleam": "Brilha", "twinkle": "Brilha",
     "sweat": "Suor", "sweating": "Suando", "chill": "Calafrio", "chills": "Calafrios", "dizzy": "Tontura",
     "startled": "Susto", "gloom": "Desânimo", "smooch": "Smack", "snatch": "Puxa", "tighten": "Aperta",
+    "grind": "Esfrega", "reach": "Estica", "creep": "Esgueira", "retreat": "Recua", "shrink": "Encolhe",
+    "flail": "Se debate", "observe": "Observa", "shaky": "Treme", "shining": "Brilha", "slippery": "Escorrega",
+    "angry": "Raiva", "irritated": "Irritação", "nervous": "Nervosismo", "excited": "Empolgação", "surprise": "Surpresa",
+    "surprised": "Surpresa", "menacing": "Ameaça", "shriek": "Grito", "clang": "Clang", "clank": "Clang", "wham": "Pá",
+    "fwoosh": "Vush", "zwoop": "Vush", "splosh": "Splash", "spurt": "Jorra", "splurt": "Jorra", "ker chack": "Clic-clac",
+    "slup": "Slurp", "shlick": "Chlic", "shlop": "Chlop", "shlup": "Chlup", "glug": "Glub", "snore": "Ronca",
+    "sneer": "Desdém", "snub": "Esnoba", "gasp": "Arfa", "gulp": "Glup", "sigh": "Suspiro",
 }
+# Numa pergunta é uma fala ("ANGRY?"), e o tradutor vê com quem.
+_SENTIMENTOS = {"angry", "irritated", "nervous", "excited", "surprised", "startled", "dizzy"}
+# Palavras de verdade que, sozinhas, são quase sempre um destes sons mal lido.
+_PARECEM_OUTRO_SOM = {"crab": "grab", "chilis": "chills", "boop": "beep", "flug": "hug", "ffug": "hug", "hfug": "hug"}
+# Letras que a leitura troca nos sons desenhados à mão.
+_LETRAS_PARECIDAS = {frozenset(par) for par in "ae cd ce cg co eo ft go hl il it lu mn nr nu rv uv uw vw".split()}
 # Interjeições que em português se escrevem de outro jeito, também esticadas ("HUUUH?!"). "UM..." parecia o número.
 _INTERJEICOES = [
     (re.compile(padrao, re.IGNORECASE), traducao)
@@ -77,7 +91,8 @@ _INTERJEICOES = [
 # Sons e interjeições que funcionam iguais em português.
 _SONS = re.compile(
     r"^(a+h+|o+h+|u+h+|e+h+|h+m+|h+u+|u+g+h+|t+s+k+|t+c+h+|a+r+g+h+|a+c+k+|a+g+h+|g+r+|h+e+h+(e+h*)*|"
-    r"a?h+a+(h+a+)*h*|e+h+e+(h+e+)*h*|(f+u+)+|k+y+a+h*|e+k+|m+m+|m+h+m*|m+p+h+|w+a+h+|a+a+h+|n+g+h+|p+f+t*)$",
+    r"a?h+a+(h+a+)*h*|e+h+e+(h+e+)*h*|(f+u+)+|k+y+a+h*|e+k+|m+m+|m+h+m*|m+p+h+|w+a+h+|a+a+h+|[ghmn]{3,}|p+f+t*|"
+    r"b+r{2,}|b+z{2,})$",
     re.IGNORECASE,
 )
 _JA = {
@@ -155,7 +170,7 @@ def traducao_pronta(texto: str, idioma: str) -> str | None:
     traducao = _LISTAS.get(idioma, {}).get(nucleo.lower().replace("’", "'"))
     if idioma == "en":
         traducao = _interjeicao(nucleo) or (_CORTADAS.get(nucleo.lower()) if "-" in pontuacao else None) or traducao
-    if traducao is None and idioma == "en":
+    if traducao is None and idioma == "en" and not ("?" in pontuacao and nucleo.lower() in _SENTIMENTOS):
         som = _som_desenhado(nucleo)
         if som is not None:
             return inicio + som + pontuacao
@@ -170,12 +185,42 @@ def e_som(palavra: str) -> bool:
     return bool(_SONS.match(palavra.strip()) or _interjeicao(palavra.strip()))
 
 
+def e_som_desenhado(texto: str) -> bool:
+    """Só sons e ações desenhadas ("RUB", "Ba-dump", "HAA"), mesmo mal lidos."""
+    palavras = re.findall(r"[^\W\d_]+", texto)
+    return bool(palavras) and (all(map(_SONS.match, palavras)) or _som_desenhado(" ".join(palavras)) is not None)
+
+
 def _interjeicao(palavra: str) -> str | None:
     return next((traducao for padrao, traducao in _INTERJEICOES if padrao.fullmatch(palavra)), None)
 
 
 def _som(palavra: str) -> str | None:
-    return _SONS_EN.get(palavra) or _interjeicao(palavra) or (palavra.capitalize() if _SONS.match(palavra) else None)
+    pronto = _SONS_EN.get(palavra) or _interjeicao(palavra) or (palavra.capitalize() if _SONS.match(palavra) else None)
+    return pronto or _SONS_EN.get(_som_mal_lido(palavra) or "")
+
+
+@lru_cache(maxsize=4096)
+def _som_mal_lido(palavra: str) -> str | None:
+    """O som da lista que virou uma palavra que não existe: "uhisper", "SUIDE", "Gvab" (whisper, slide, grab)."""
+    if palavra in _PARECEM_OUTRO_SOM:
+        return _PARECEM_OUTRO_SOM[palavra]
+    if len(palavra) < 4 or not palavra.isascii() or not palavra.isalpha() or frequencia(palavra, "en") >= 1.5:
+        return None
+    nota, som = min(((_diferenca(palavra, s), s) for s in _SONS_EN if len(s) >= 4 and s.isalpha()), key=lambda n: n[0])
+    return som if nota <= 0.3 * len(palavra) - 0.15 else None
+
+
+def _diferenca(lida: str, certa: str) -> float:
+    """Quantas letras mudam de uma palavra para a outra (trocar duas parecidas conta menos)."""
+    antes = [0.9 * j for j in range(len(certa) + 1)]
+    for i, a in enumerate(lida, 1):
+        atual = [0.9 * i]
+        for j, b in enumerate(certa, 1):
+            troca = 0 if a == b else 0.6 if frozenset((a, b)) in _LETRAS_PARECIDAS else 1
+            atual.append(min(antes[j] + 0.9, atual[-1] + 0.9, antes[j - 1] + troca))
+        antes = atual
+    return antes[-1]
 
 
 def _mais_parecido(palavra: str, sons: list[str]) -> str | None:
@@ -193,7 +238,7 @@ def _som_desenhado(nucleo: str) -> str | None:
     if junto in _SONS_EN:
         return _mesma_caixa(_SONS_EN[junto], nucleo)
     originais = [o for o in re.split(r"[\s\-.,!~…]+", nucleo) if o]
-    sons = [o.lower() for o in originais if o.lower() in _SONS_EN]
+    sons = [o.lower() for o in originais if o.lower() in _SONS_EN or _som_mal_lido(o.lower())]
     if not sons:
         return None
     traduzidas = []

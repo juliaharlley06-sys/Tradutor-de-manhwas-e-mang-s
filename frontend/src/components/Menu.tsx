@@ -1,6 +1,7 @@
 // Menu pequeno que abre de um botão (ex.: "⋯" com as etapas avulsas de um capítulo).
 // Abre abaixo do botão, fecha com Esc, clique fora ou Tab; setas ↑ ↓ andam pelos itens.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { semAnimacao } from "../utils/semAnimacao";
 
 export type ItemMenu =
   | {
@@ -38,7 +39,9 @@ export function Menu({ rotulo, conteudo, itens, classeBotao = "", title }: Props
   // Ao abrir, o foco vai para o primeiro item; clique fora fecha.
   useEffect(() => {
     if (!aberto) return;
-    habilitados()[0]?.focus();
+    habilitados()[0]?.focus({ preventScroll: true });
+    // Perto do fim da página, o menu passaria da borda da tela: ela rola até ele aparecer inteiro.
+    lista.current?.scrollIntoView({ block: "nearest", behavior: semAnimacao() ? "auto" : "smooth" });
     const foraDali = (e: PointerEvent) => {
       const alvo = e.target as Node;
       if (!lista.current?.contains(alvo) && !botao.current?.contains(alvo)) setAberto(false);
@@ -100,7 +103,7 @@ export function Menu({ rotulo, conteudo, itens, classeBotao = "", title }: Props
           role="menu"
           aria-label={rotulo}
           onKeyDown={aoTeclar}
-          className="absolute top-full right-0 z-20 mt-1.5 w-64 animate-aparecer rounded-2xl border border-borda bg-white p-1.5 shadow-elevada"
+          className="absolute top-full right-0 z-20 mt-1.5 w-64 scroll-my-3 animate-aparecer rounded-2xl border border-borda bg-white p-1.5 shadow-elevada"
         >
           {itens.map((item, i) => {
             if (item.tipo === "separador") {

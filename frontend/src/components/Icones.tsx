@@ -109,6 +109,31 @@ export const IconeBalao = (p: PropsIcone) => (
   </Icone>
 );
 
+/** Seta que volta: desfazer o último movimento. */
+export const IconeDesfazer = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M8.5 13.5 4 9l4.5-4.5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H10" />
+  </Icone>
+);
+
+/** Lupa com um "+": ver a página maior. */
+export const IconeLupa = (p: PropsIcone) => (
+  <Icone {...p}>
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="m15.3 15.3 5.2 5.2M10.5 8v5M8 10.5h5" />
+  </Icone>
+);
+
+/** Duas páginas trocando de lugar: organizar as páginas do capítulo. */
+export const IconeOrganizar = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="3.5" y="3.5" width="7.5" height="10" rx="1.8" />
+    <rect x="13" y="10.5" width="7.5" height="10" rx="1.8" />
+    <path d="M14.5 5H16a1.8 1.8 0 0 1 1.8 1.8v.7M9.5 19H8a1.8 1.8 0 0 1-1.8-1.8v-.7" />
+  </Icone>
+);
+
 /** Seta em círculo: "Ler de novo". */
 export const IconeRecomecar = (p: PropsIcone) => (
   <Icone {...p}>

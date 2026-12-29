@@ -1,6 +1,8 @@
 import io
 import time
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
@@ -14,6 +16,7 @@ from app.pipeline.ocr import (
     ampliacao,
     faixas_de_leitura,
     juntar_leituras,
+    pode_ter_perdido_linhas,
     remover_repetidas,
 )
 
@@ -67,6 +70,73 @@ def test_linha_repetida_na_sobreposicao_fica_uma_vez_so():
     cortada = _linha("Olá de", 100, 1510, 300, 1540)
     outra = _linha("Outra fala", 100, 1700, 400, 1740)
     assert remover_repetidas([cortada, inteira, outra]) == [inteira, outra]
+
+
+# ---------- Texto inclinado e palavras em pé ----------
+
+def test_linhas_inclinadas_nao_passam_por_repetidas():
+    # Tira real: o retângulo em volta da segunda linha cobre quase toda a primeira, e metade da fala sumia.
+    primeira = Linha("You're a disgrace to", 0.97, [[60, 200], [420, 80], [432, 116], [72, 236]])
+    segunda = Linha("the royal family!", 0.97, [[90, 238], [400, 134], [412, 170], [102, 274]])
+    outra_faixa = Linha("the royal family", 0.95, [[92, 240], [398, 136], [410, 172], [104, 276]])
+    assert remover_repetidas([primeira, outra_faixa, segunda]) == [primeira, segunda]
+    # Só vale a pena ler de novo a tira que tem linhas assim.
+    assert pode_ter_perdido_linhas(primeira)
+    assert not pode_ter_perdido_linhas(_linha("GIVE IT BACK!", 60, 200, 420, 236))
+    assert not pode_ter_perdido_linhas(Linha("?!", 0.9, primeira.caixa))
+
+
+class MotorFalso:
+    """No lugar do RapidOCR: acha uma caixa e lê `de_cima`; num recorte já pronto, lê `de_baixo`."""
+
+    def __init__(self, caixa, de_cima, de_baixo):
+        self.caixa, self.de_cima, self.de_baixo, self.recortes = caixa, de_cima, de_baixo, []
+
+    def __call__(self, imagem, use_det):
+        if not use_det:
+            self.recortes.append(imagem)
+        texto, confianca = self.de_cima if use_det else self.de_baixo
+        return SimpleNamespace(boxes=np.array([self.caixa]) if use_det else None, txts=(texto,), scores=(confianca,))
+
+
+def test_palavra_escrita_de_baixo_para_cima(monkeypatch):
+    deitada = Image.new("RGB", (120, 40), "white")
+    ImageDraw.Draw(deitada).text((8, 4), "slurp", font=ImageFont.load_default(28), fill="black")
+    pagina = Image.new("RGB", (300, 400), "white")
+    pagina.paste(deitada.transpose(Image.Transpose.ROTATE_90), (100, 200))  # sobe a página
+    em_pe = [[100, 200], [140, 200], [140, 320], [100, 320]]
+
+    def ler(de_cima, de_baixo, idioma="en"):
+        leitor, motor = ocr.LeitorDeTexto(), MotorFalso(em_pe, de_cima, de_baixo)
+        monkeypatch.setattr(leitor, "_obter_motor", lambda idioma: motor)
+        return leitor._ler_linhas(pagina, idioma, (0, 1000)), motor.recortes
+
+    [linha], [recorte] = ler(("dnjus", 0.71), ("slurp", 0.97))
+    assert (linha.texto, linha.direcao) == ("slurp", -90) and (linha.x0, linha.y0) == (100, 1200)
+    diferenca = [np.abs(np.asarray(i.convert("L"), int) - np.asarray(deitada.convert("L"), int)).mean() for i in (recorte, recorte.rotate(180))]
+    assert diferenca[0] < 15 and diferenca[1] > 30  # o recorte veio deitado, e não de cabeça para baixo
+    [linha], _ = ler(("SLURP", 0.95), ("dHNTS", 0.6))  # de cima para baixo mesmo
+    assert (linha.texto, linha.direcao) == ("SLURP", 90)
+    assert ler(("SLURP", 0.99), ("x", 1.0))[1] == []  # já lida bem: nem tenta
+    assert ler(("ドキドキ", 0.8), ("x", 1.0), "ja")[1] == []  # coluna de letras direitas
+    assert ler(("rabisco", 0.3), ("x", 0.4))[0] == []
+
+
+def test_ordem_das_palavras_em_pe():
+    def em_pe(texto, x, sobe):
+        caixa = [[x, 100], [x + 30, 100], [x + 30, 220], [x, 220]]
+        return Linha(texto, 0.98, caixa[2:] + caixa[:2] if sobe else caixa)
+
+    [subindo] = agrupar_em_blocos([em_pe("two", 134, True), em_pe("one", 100, True)], "en")
+    [descendo] = agrupar_em_blocos([em_pe("two", 100, False), em_pe("one", 134, False)], "en")
+    assert subindo.texto == descendo.texto == "one two"
+
+
+def test_a_leitura_ampliada_diz_o_sentido_da_palavra():
+    normal = _linha("dnjus", 100, 200, 140, 320, 0.7)
+    certa = Linha("slurp", 0.97, [[141, 321], [99, 321], [99, 199], [141, 199]])
+    [linha] = juntar_leituras([normal], [certa], "en")
+    assert (linha.texto, linha.direcao) == ("slurp", -90) and (linha.x0, linha.y1) == (100, 320)
 
 
 # ---------- Leitura dupla (página de mangá, letra miúda) ----------

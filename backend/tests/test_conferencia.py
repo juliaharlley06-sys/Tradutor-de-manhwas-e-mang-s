@@ -77,6 +77,11 @@ def test_ao_pe_da_letra_com_outro_sentido():
     assert certo("LET GO OF ME...!", "SOLTA EU...!") == "ME SOLTA...!"
     assert certo("Didn't I tell you to let go of me, Luce?!", "Eu não disse pra soltar eu, Luce?!") == "Eu não disse pra me soltar, Luce?!"
     assert certo("Let me see.", "Deixa eu ver.") == "Deixa eu ver."
+    assert certo("YOU CAN'T TAKE THAT BACK!", "VOCÊ NÃO PODE TIRAR ISSO DE VOLTA!") == "VOCÊ NÃO PODE VOLTAR ATRÁS!"
+    assert certo("Take that back!", "Tira isso de volta!") == "Retira o que disse!"
+    assert certo("Okay, I take it back.", "Certo, tiro o que falei.") == "Certo, retiro o que falei."
+    assert certo("I completely take it back!!", "Eu retrato completamente o que disse!!") == "Eu retiro completamente o que disse!!"
+    assert certo("Take that off!", "Tira o que está vestindo!") == "Tira o que está vestindo!"
 
 
 def test_tratamentos_do_ingles_saem_sempre_iguais():

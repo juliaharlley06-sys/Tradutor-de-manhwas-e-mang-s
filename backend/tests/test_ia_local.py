@@ -457,7 +457,7 @@ def test_palavra_cortada_no_fim_da_linha():
         assert corrigir_texto_lido(lido, "en") == certo
 
 
-def test_o_eu_lido_como_numero():
+def test_o_eu_lido_como_numero_e_outras_letras_trocadas():
     casos = {
         "1 APPRECIATE YOUR CONCERN.": "I APPRECIATE YOUR CONCERN.",
         "SUDDENLY, 1 REALIZE THAT.": "SUDDENLY, I REALIZE THAT.",
@@ -465,6 +465,9 @@ def test_o_eu_lido_como_numero():
         "I AM 1 YEAR OLDER.": "I AM 1 YEAR OLDER.",
         "1 SHEEP, 2 SHEEP...": "1 SHEEP, 2 SHEEP...",
         "1 HOUR LATER": "1 HOUR LATER",
+        "1, TOWARDS HIM...": "I, TOWARDS HIM...",
+        "1, 2, 3!": "1, 2, 3!",
+        "CHHH! THIS IS TOO MUCHHH!": "OHHH! THIS IS TOO MUCHHH!",
     }
     for lido, certo in casos.items():
         assert corrigir_texto_lido(lido, "en") == certo

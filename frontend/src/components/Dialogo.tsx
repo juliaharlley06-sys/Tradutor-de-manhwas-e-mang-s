@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { IconeFechar } from "./Icones";
 
+const LARGURAS = { estreito: "max-w-md", largo: "max-w-xl", pagina: "max-w-4xl", grande: "max-w-7xl" };
+
 interface PropsDialogo {
   aberto: boolean;
   aoFechar: () => void;
@@ -9,7 +11,11 @@ interface PropsDialogo {
   children: ReactNode;
   /** Impede fechar (Esc, clique fora, X) — ex.: durante um envio. */
   bloquearFechamento?: boolean;
-  largura?: "estreito" | "largo";
+  /**
+   * "pagina" e "grande" ocupam a altura toda da tela, e o conteúdo cuida da própria rolagem
+   * (ex.: uma grade que rola, com os botões sempre à vista embaixo).
+   */
+  largura?: keyof typeof LARGURAS;
 }
 
 /**
@@ -29,6 +35,8 @@ export function Dialogo({
   const ref = useRef<HTMLDialogElement>(null);
   const idTitulo = useId();
   const idDescricao = useId();
+  const comecouFora = useRef(false);
+  const alturaToda = largura === "pagina" || largura === "grande";
 
   useEffect(() => {
     const dialogo = ref.current;
@@ -67,24 +75,48 @@ export function Dialogo({
       aria-labelledby={idTitulo}
       aria-describedby={descricao ? idDescricao : undefined}
       onCancel={(evento) => {
+        // O React também avisa aqui do Esc de um diálogo aberto por cima deste: não é com este.
+        if (evento.target !== ref.current) return;
         // Esc: quem decide se fecha é o React (mantém o estado em sincronia)
         evento.preventDefault();
         tentarFechar();
       }}
+      onClose={(evento) => {
+        // No segundo Esc seguido, o navegador fecha por conta própria: reabre, e quem decide continua sendo o React.
+        if (evento.target !== ref.current || !aberto || ref.current.open) return;
+        ref.current.showModal();
+        tentarFechar();
+      }}
+      onPointerDown={(evento) => {
+        comecouFora.current = evento.target === ref.current;
+      }}
       onClick={(evento) => {
-        // Clique no fundo escurecido (fora da caixa)
-        if (evento.target === ref.current) tentarFechar();
+        // Clique no fundo escurecido (fora da caixa). Não vale o que começou dentro e só terminou fora, nem o
+        // segundo de um clique duplo (o primeiro abriu a janela).
+        if (evento.target === ref.current && comecouFora.current && evento.detail < 2) tentarFechar();
       }}
       className={
         "m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-hidden rounded-cartao border border-borda " +
-        "bg-creme p-0 text-espresso shadow-dialogo open:animate-aparecer " +
-        (largura === "largo" ? "max-w-xl" : "max-w-md")
+        "bg-creme p-0 text-left text-espresso shadow-dialogo open:animate-aparecer " +
+        LARGURAS[largura] +
+        (alturaToda ? " h-dvh" : "")
       }
     >
       {aberto && (
-        <div className="flex max-h-[calc(100dvh-2rem)] flex-col">
-          <header className="relative bg-rosa-bebe px-6 pt-5 pb-4">
-            <h2 id={idTitulo} className="pr-10 font-titulo text-[1.7rem] leading-tight font-semibold italic">
+        <div className={"flex flex-col " + (alturaToda ? "h-full" : "max-h-[calc(100dvh-2rem)]")}>
+          {/* Nas janelas altas, o título e a descrição ficam na mesma linha: sobra mais altura para o conteúdo. */}
+          <header
+            className={
+              "relative bg-rosa-bebe px-6 " +
+              (alturaToda ? "flex flex-wrap items-baseline gap-x-4 pt-4 pr-16 pb-3.5" : "pt-5 pb-4")
+            }
+          >
+            <h2
+              id={idTitulo}
+              className={
+                "font-titulo text-[1.7rem] leading-tight font-semibold italic " + (alturaToda ? "lining-nums" : "pr-10")
+              }
+            >
               {titulo}
             </h2>
             {descricao && (
@@ -97,14 +129,21 @@ export function Dialogo({
               onClick={tentarFechar}
               disabled={bloquearFechamento}
               aria-label="Fechar"
-              className="absolute top-4 right-4 inline-flex size-9 items-center justify-center rounded-full text-cacau transition-colors hover:bg-white/70 hover:text-espresso disabled:opacity-40 disabled:hover:bg-transparent"
+              className={
+                "absolute right-4 inline-flex size-9 items-center justify-center rounded-full text-cacau transition-colors " +
+                "hover:bg-white/70 hover:text-espresso disabled:opacity-40 disabled:hover:bg-transparent " +
+                (alturaToda ? "top-3.5" : "top-4")
+              }
             >
               <IconeFechar tamanho={18} />
             </button>
             {/* Barrinha de renda na base da faixa rosa */}
             <div className="renda absolute inset-x-0 -bottom-px rotate-180" aria-hidden="true" />
           </header>
-          <div data-conteudo className="overflow-y-auto px-6 pt-5 pb-6">
+          <div
+            data-conteudo
+            className={alturaToda ? "flex min-h-0 flex-1 flex-col" : "overflow-y-auto px-6 pt-5 pb-6"}
+          >
             {children}
           </div>
         </div>

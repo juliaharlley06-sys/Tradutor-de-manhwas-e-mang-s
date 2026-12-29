@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.biblioteca import bloco_out
-from app.api.comum import iniciar_tarefa_do_capitulo
+from app.api.comum import iniciar_etapa
 from app.core.config import DATA_DIR
 from app.core.db import get_db
 from app.models import schemas
@@ -47,7 +47,7 @@ def ler_texto_do_capitulo(capitulo_id: int, dados: schemas.LerTexto, db: Session
     if not idioma:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _SEM_IDIOMA)
 
-    return iniciar_tarefa_do_capitulo(lambda tid: ler_capitulo(tid, capitulo_id, idioma, dados.refazer), capitulo_id)
+    return iniciar_etapa(lambda tid: ler_capitulo(tid, capitulo_id, idioma, dados.refazer), capitulo_id)
 
 
 @router.post(

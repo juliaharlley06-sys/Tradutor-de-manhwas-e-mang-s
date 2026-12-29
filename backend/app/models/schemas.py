@@ -125,7 +125,12 @@ class PaginaOut(BaseModel):
     # Imagem final, com a tradução nos balões (None = ainda não feita).
     imagem_traduzida_url: str | None
     insercao: Literal["nao_feita", "feita", "desatualizada"]
+    miniatura_url: str  # a versão mais pronta, pequena (tiras altas: só o começo)
     blocos: list[BlocoOut]
+
+
+class OrdemDasPaginas(BaseModel):
+    pagina_ids: list[int]  # todas as páginas que aparecem no capítulo, na ordem nova
 
 
 class LerTexto(BaseModel):

@@ -6,7 +6,7 @@ Para cada área de texto:
 2. olha o "anel" de pixels em volta da máscara. Se o fundo for liso (o branco de um balão), pinta
    a máscara com essa cor: rápido e sem nenhum borrão;
 3. se em volta das letras só há papel limpo, mas perto passa um traço (a borda de um balão pequeno),
-   pinta só as letras (`so_as_letras`);
+   pinta só as letras (`so_as_letras`; se alguma encosta na borda, `letras_do_balao`);
 4. se não for liso (texto sobre desenho, retícula, degradê), usa o LaMa treinado em mangá/anime
    (ONNX na CPU) só num recorte em volta do texto, e cola de volta só os pixels da máscara.
 
@@ -239,6 +239,28 @@ def _so_ha_letras(letras: np.ndarray, tinta: np.ndarray, linhas: np.ndarray, alt
     return todas and not sobra(cv2.fillConvexPoly(np.zeros_like(linhas), contorno, 255))
 
 
+def _papel_do_texto(pixels: np.ndarray, linhas: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """O papel (a cor de fundo mais comum nas linhas de texto) da imagem: onde ele está, os pedaços dele, e quanto de
+    cada pedaço fica nas linhas. None = o texto não está em cima de papel."""
+    dentro = pixels[linhas > 0].astype(np.int16)
+    if len(dentro) < 20:
+        return None
+    grupos, quantos = np.unique(dentro // 16, axis=0, return_counts=True)
+    cor = np.median(dentro[(dentro // 16 == grupos[quantos.argmax()]).all(axis=1)], axis=0)
+    papel = (np.abs(pixels.astype(np.int16) - cor).max(axis=2) <= TOLERANCIA_FUNDO_LISO).astype(np.uint8)
+    if papel[linhas > 0].mean() < 0.4:
+        return None
+    quantas, partes = cv2.connectedComponents(papel, connectivity=4)
+    contagem = np.bincount(partes[linhas > 0], minlength=quantas)
+    contagem[0] = 0  # o que não é papel
+    return papel, partes, contagem
+
+
+def _sem_buracos(livre: np.ndarray) -> np.ndarray:
+    contornos, _ = cv2.findContours(livre, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    return cv2.drawContours(np.zeros_like(livre), contornos, -1, 1, cv2.FILLED)
+
+
 def so_as_letras(
     recorte: np.ndarray,
     mascara: np.ndarray,
@@ -254,24 +276,15 @@ def so_as_letras(
     lados do recorte (cima, baixo, esquerda, direita) que são a borda da página. None = o texto está mesmo
     em cima do desenho: letra encostada num traço, retícula, ou letra com contorno próprio.
     """
-    dentro = recorte[linhas > 0].astype(np.int16)
-    if len(dentro) < 20:
+    achado = _papel_do_texto(recorte, linhas)
+    if achado is None:
         return None
-    grupos, quantos = np.unique(dentro // 16, axis=0, return_counts=True)
-    cor = np.median(dentro[(dentro // 16 == grupos[quantos.argmax()]).all(axis=1)], axis=0)
-    papel = (np.abs(recorte.astype(np.int16) - cor).max(axis=2) <= TOLERANCIA_FUNDO_LISO).astype(np.uint8)
-    no_texto = papel[linhas > 0]
-    if no_texto.mean() < 0.4:
-        return None
-    _, partes = cv2.connectedComponents(papel, connectivity=4)
-    contagem = np.bincount(partes[linhas > 0])
-    contagem[0] = 0  # o que não é papel
+    papel, partes, contagem = achado
     maior = int(contagem.argmax())
-    if contagem[maior] < 0.8 * no_texto.sum():
+    if contagem[maior] < 0.8 * contagem.sum():
         return None
     livre = (partes == maior).astype(np.uint8)
-    contornos, _ = cv2.findContours(livre, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    ilhas = cv2.drawContours(np.zeros_like(livre), contornos, -1, 1, cv2.FILLED) & (1 - livre)
+    ilhas = _sem_buracos(livre) & (1 - livre)
     # Letra = ilha no papel que cabe na máscara (ou a enfeitada, que passa dela, mas fica quase toda na linha).
     quantas, marcas = cv2.connectedComponents(ilhas, connectivity=8)
     area = np.bincount(marcas.ravel(), minlength=quantas)
@@ -296,6 +309,83 @@ def so_as_letras(
     if livre[em_volta].mean() < (0.93 if aberto else 0.65):
         return None
     return letras * 255
+
+
+def letras_do_balao(
+    pixels: np.ndarray, mascara: np.ndarray, linhas: np.ndarray, altura_da_letra: float, outros: np.ndarray
+) -> np.ndarray | None:
+    """Máscara das letras de um balão fechado, mesmo com alguma encostada na borda. O reconstrutor via a borda e o
+    desenho dos dois lados, e continuava o desenho por dentro do balão (um balão branco virava uma faixa escura).
+
+    `pixels`: a página em volta do texto, com folga para o balão inteiro caber. `outros`: onde há outros textos.
+    None = não é um balão fechado, ou há desenho dentro dele.
+    """
+    caixa = _caixa_da_mascara(mascara)
+    achado = _papel_do_texto(pixels, linhas)
+    if caixa is None or achado is None:
+        return None
+    papel, partes, contagem = achado
+    maior = int(contagem.argmax())
+    livre = (partes == maior).astype(np.uint8)
+    if any(lado.any() for lado in (livre[0], livre[-1], livre[:, 0], livre[:, -1])):
+        return None
+    balao = _sem_buracos(livre)
+    # Daqui em diante, só o que está perto do texto.
+    perto = round(0.6 * altura_da_letra) + 8
+    x0, y0, x1, y1 = caixa
+    recorte = np.s_[max(0, y0 - perto) : y1 + perto, max(0, x0 - perto) : x1 + perto]
+    papel, partes, livre, balao = papel[recorte], partes[recorte], livre[recorte], balao[recorte]
+    mascara, linhas, outros = mascara[recorte], linhas[recorte], outros[recorte]
+
+    # A letra encostada na borda é um traço fino que entra no papel: fechar o papel a cobre, e a borda fica (do outro
+    # lado dela não há papel do balão). O miolo dela ("D", "O") é papel preso, com o balão logo depois do traço; os
+    # furinhos da retícula do lado de fora são bem menores.
+    fino = _circulo(max(3, round(0.2 * altura_da_letra)))
+    tamanho = np.bincount(partes.ravel(), minlength=len(contagem))
+    menor = max(6, (0.15 * altura_da_letra) ** 2)
+    presos = np.flatnonzero((contagem >= 0.95 * np.maximum(tamanho, menor)) & (contagem <= altura_da_letra**2))
+    for preso in presos[presos != maior][:60]:
+        miolo = (partes == preso).astype(np.uint8)
+        volta = (cv2.dilate(miolo, _circulo(max(4, round(0.3 * altura_da_letra)))) > 0) & (miolo == 0) & (papel > 0)
+        if livre[volta].sum() > 0.5 * volta.sum():
+            balao = balao | miolo
+    balao = balao | cv2.morphologyEx(balao & papel, cv2.MORPH_CLOSE, fino)
+
+    # Em volta do balão há uma linha (ou um fundo escuro) sem falhas. O contorno branco de uma letra escrita em cima
+    # do desenho também é papel fechado, mas em volta dele há retícula, com partes claras.
+    cor = np.median(pixels[recorte][livre > 0], axis=0)
+    contraste = np.abs(pixels[recorte].astype(np.int16) - cor).max(axis=2).astype(np.float32)
+    na_borda = (cv2.dilate(balao, np.ones((3, 3), np.uint8)) > 0) & (balao == 0)
+    if (cv2.dilate(contraste, np.ones((3, 3), np.uint8))[na_borda] < 90).sum() > 0.025 * na_borda.sum():
+        return None
+
+    escuro = papel == 0
+    quantas, marcas, medidas, _ = cv2.connectedComponentsWithStats((escuro & (balao > 0)).astype(np.uint8), connectivity=8)
+    area = medidas[:, cv2.CC_STAT_AREA]
+    lado = medidas[:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]].max(axis=1)
+    e_letra = (np.bincount(marcas[mascara > 0], minlength=quantas) >= 0.95 * area) & (
+        (np.bincount(marcas[linhas > 0], minlength=quantas) >= 0.5 * area) | (lado <= 0.5 * altura_da_letra)
+    )
+    e_letra[0] = False
+    letras = e_letra[marcas]
+    # No meio das linhas só pode sobrar o encontro das letras com a borda. Uma linha que ficaria quase toda está fora
+    # do balão ("HEHE" ao lado da fala).
+    quantas, qual = cv2.connectedComponents(cv2.erode(linhas, _circulo(round(0.22 * altura_da_letra))))
+    tinta, sobra = (np.bincount(qual[onde], minlength=quantas)[1:] for onde in (escuro, escuro & ~letras))
+    if not letras.any() or sobra.sum() > 0.2 * tinta.sum() or (sobra > 0.35 * tinta).any():
+        return None
+    # Mais tinta em volta: umas poucas soltas são letras que não foram lidas ("..."); um traço comprido ou muitos
+    # pontos são desenho, e aí o reconstrutor continua melhor.
+    em_volta = np.unique(marcas[(cv2.dilate(mascara, _circulo(perto - 8)) > 0) & (outros == 0) & ~letras])
+    em_volta = em_volta[em_volta > 0]
+    muitos = len(em_volta) > 8 and area[em_volta].sum() > 0.08 * letras.sum()
+    if muitos or (lado[em_volta] > 1.3 * altura_da_letra).any():
+        return None
+    larga = cv2.dilate(letras.astype(np.uint8), np.ones((5, 5), np.uint8)) & balao
+    larga[escuro & ~letras] = 0  # a borda do balão fica inteira
+    inteira = np.zeros(pixels.shape[:2], np.uint8)
+    inteira[recorte] = larga * 255
+    return inteira
 
 
 # ---------- LaMa ----------
@@ -395,12 +485,31 @@ def faixa_do_painel(lisas: np.ndarray, y0: int, y1: int) -> tuple[int, int]:
     return topo, fundo
 
 
+def _letras_do_balao_na_pagina(
+    pixels: np.ndarray, area: AreaDeTexto, textos: np.ndarray, caixa: tuple[int, int, int, int]
+) -> np.ndarray | None:
+    """`letras_do_balao` numa janela em que o balão inteiro caiba (ele pode ser bem mais alto que o texto)."""
+    altura, largura = pixels.shape[:2]
+    x0, y0, x1, y1 = caixa
+    folga = max(400, 2 * max(x1 - x0, y1 - y0))
+    janela = np.s_[max(0, y0 - folga) : y1 + folga, max(0, x0 - folga) : x1 + folga]
+    larga = mascara_da_area(area, largura, altura, folga=0.3)[janela]
+    justa = mascara_da_area(area, largura, altura, folga=0)[janela]
+    letras = letras_do_balao(pixels[janela], larga, justa, _altura_tipica(area), textos[janela] & ~larga)
+    if letras is None:
+        return None
+    pagina = np.zeros((altura, largura), np.uint8)
+    pagina[janela] = letras
+    return pagina
+
+
 def limpar_pagina(
     caminho: Path,
     areas: list[AreaDeTexto],
     usar_lama: bool = True,
     anuncios: list[AreaDeTexto] = (),
     protegidas: list[tuple[int, int]] = (),
+    ficam: list[AreaDeTexto] = (),
 ) -> ResultadoLimpeza:
     """Apaga o texto das áreas. Com usar_lama=False, o fundo não liso usa o inpaint simples do OpenCV.
 
@@ -408,6 +517,8 @@ def limpar_pagina(
     entre os espaços lisos que separam os quadros) é pintado com a cor de fundo da página, se o painel
     não for alto demais e não tiver nenhum texto da história (`protegidas` = faixas y0..y1 dos
     textos da história). Senão, só o texto do anúncio é apagado, como os outros.
+
+    `ficam`: o que o OCR leu e continua no desenho. A máscara de um som grande tem folga, e comia o rabisco ao lado.
 
     Com usar_lama=True, o reconstrutor precisa estar carregado (reconstrutor.carregar()).
     """
@@ -434,6 +545,11 @@ def limpar_pagina(
             faixas_apagadas.append((topo, fundo))
             resultado.paineis += 1
 
+    desenho = np.zeros((altura, largura), bool)
+    for area in ficam:
+        desenho |= mascara_da_area(area, largura, altura) > 0
+    textos: np.ndarray | None = None  # onde há texto na página (montado só quando precisa)
+
     for area in areas:
         if any(topo <= area.y and area.y + area.altura <= fundo for topo, fundo in faixas_apagadas):
             continue  # já sumiu junto com o painel de anúncio
@@ -448,9 +564,13 @@ def limpar_pagina(
         rx1, ry1 = min(largura, x1 + margem), min(altura, y1 + margem)
         recorte = pixels[ry0:ry1, rx0:rx1]
         masc = mascara[ry0:ry1, rx0:rx1]
+        justa = mascara_da_area(area, largura, altura, folga=0)[ry0:ry1, rx0:rx1]
+        # Em volta de uma marca d'água, o que sobra (o logotipo) pode ir junto.
+        intocado = desenho[ry0:ry1, rx0:rx1] & (justa == 0) & (not area.marca_dagua)
 
         if cor_do_fundo_liso(recorte, masc) is not None:
             novo = preencher_fundo_liso(recorte, masc)
+            masc[intocado] = 0
             recorte[masc > 0] = novo[masc > 0]
             resultado.lisas += 1
             continue
@@ -458,14 +578,22 @@ def limpar_pagina(
         # ainda nas marcas d'água, com contorno e brilho).
         folga = FOLGA_MARCA_DAGUA if area.marca_dagua else 0.3
         masc = mascara_da_area(area, largura, altura, folga=folga)[ry0:ry1, rx0:rx1]
-        justa = mascara_da_area(area, largura, altura, folga=0)[ry0:ry1, rx0:rx1]
         na_borda = (ry0 == 0, ry1 == altura, rx0 == 0, rx1 == largura)
         letras = so_as_letras(recorte, masc, justa, _altura_tipica(area), area.letras, na_borda)
+        if letras is None and not area.marca_dagua:
+            if textos is None:
+                textos = np.zeros((altura, largura), np.uint8)
+                for uma in [*areas, *ficam]:
+                    textos |= mascara_da_area(uma, largura, altura, folga=0.3)
+            letras = _letras_do_balao_na_pagina(pixels, area, textos, (x0, y0, x1, y1))
+            letras = None if letras is None else letras[ry0:ry1, rx0:rx1]
         if letras is not None:
             novo = preencher_fundo_liso(recorte, letras)
+            letras[intocado] = 0
             recorte[letras > 0] = novo[letras > 0]
             resultado.lisas += 1
             continue
+        masc[intocado] = 0
         if usar_lama:
             novo = reconstrutor.reconstruir(recorte.copy(), masc)
         else:

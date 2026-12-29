@@ -56,6 +56,7 @@ import {
   IconeMais,
   IconeMaisAcoes,
   IconeOrdem,
+  IconeOrganizar,
   IconeProcessar,
   IconeRecomecar,
   IconeRelogio,
@@ -68,6 +69,7 @@ import { LerTexto, type PedidoLeitura } from "../components/LerTexto";
 import { Layout, TituloSecao } from "../components/Layout";
 import { LimparCapitulo, type PedidoLimpeza } from "../components/LimparCapitulo";
 import { Menu, type ItemMenu } from "../components/Menu";
+import { OrganizarPaginas } from "../components/OrganizarPaginas";
 import {
   capituloPronto,
   estadoDoCapitulo,
@@ -78,6 +80,7 @@ import {
 } from "../components/ProcessarCapitulo";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { duracaoAmigavel, formatarNumero, plural, textoFalta } from "../utils/formatar";
+import { useAvisoCurto } from "../utils/useAvisoCurto";
 import { useOrdemCapitulos } from "../utils/useOrdemCapitulos";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
@@ -99,6 +102,9 @@ export function Obra() {
   const [confirmarApagarObra, setConfirmarApagarObra] = useState(false);
   const [capituloParaApagar, setCapituloParaApagar] = useState<CapituloResumo | null>(null);
   const [capituloParaEditar, setCapituloParaEditar] = useState<CapituloResumo | null>(null);
+  const [capituloParaOrganizar, setCapituloParaOrganizar] = useState<CapituloResumo | null>(null);
+  /** O capítulo que acabou de ganhar uma ordem nova de páginas (o "salva ♡" some sozinho). */
+  const [ordemSalvaId, avisarOrdemSalva] = useAvisoCurto<number>();
   // Do 1º ao último ou do último ao 1º (escolha guardada no navegador, vale para todas as obras).
   const [ordem, trocarOrdem] = useOrdemCapitulos();
   const [importando, setImportando] = useState(false);
@@ -321,6 +327,9 @@ export function Obra() {
 
       {/* Capítulos */}
       <section className="mt-10" aria-labelledby="titulo-capitulos">
+        <p role="status" className="sr-only">
+          {ordemSalvaId !== null && "Ordem nova das páginas salva."}
+        </p>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <div id="titulo-capitulos">
@@ -416,7 +425,8 @@ export function Obra() {
               <LinhaCapitulo
                 key={capitulo.id}
                 capitulo={capitulo}
-                destacado={capitulo.id === importadoId}
+                destacado={capitulo.id === importadoId || capitulo.id === ordemSalvaId}
+                ordemSalva={capitulo.id === ordemSalvaId}
                 leitura={leituras[capitulo.id]}
                 traducao={traducoes[capitulo.id]}
                 limpeza={limpezas[capitulo.id]}
@@ -444,6 +454,7 @@ export function Obra() {
                 }
                 aoExportar={() => setExportando({ capitulo })}
                 aoEditar={() => setCapituloParaEditar(capitulo)}
+                aoOrganizar={() => setCapituloParaOrganizar(capitulo)}
                 aoApagar={() => {
                   apagarCapitulo.reset();
                   setCapituloParaApagar(capitulo);
@@ -540,6 +551,16 @@ export function Obra() {
         aoFechar={() => setCapituloParaEditar(null)}
       />
 
+      <OrganizarPaginas
+        capitulo={capituloParaOrganizar}
+        obraId={id}
+        aoFechar={() => setCapituloParaOrganizar(null)}
+        aoSalvar={() => {
+          avisarOrdemSalva(capituloParaOrganizar!.id);
+          setCapituloParaOrganizar(null);
+        }}
+      />
+
       <DialogoConfirmar
         aberto={confirmarApagarObra}
         aoFechar={() => setConfirmarApagarObra(false)}
@@ -612,6 +633,7 @@ type Rodando = {
 function LinhaCapitulo({
   capitulo,
   destacado,
+  ordemSalva,
   leitura,
   traducao,
   limpeza,
@@ -625,10 +647,13 @@ function LinhaCapitulo({
   aoColocar,
   aoExportar,
   aoEditar,
+  aoOrganizar,
   aoApagar,
 }: {
   capitulo: CapituloResumo;
   destacado: boolean;
+  /** Acabou de salvar uma ordem nova de páginas neste capítulo. */
+  ordemSalva: boolean;
   leitura: Leitura | undefined;
   traducao: Traducao | undefined;
   limpeza: Limpeza | undefined;
@@ -642,6 +667,7 @@ function LinhaCapitulo({
   aoColocar: (refazer: boolean) => void;
   aoExportar: () => void;
   aoEditar: () => void;
+  aoOrganizar: () => void;
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
@@ -768,6 +794,17 @@ function LinhaCapitulo({
       aoEscolher: aoEditar,
       dica: "Para corrigir o número do capítulo.",
     },
+    ...(temPaginas
+      ? ([
+          {
+            rotulo: "Organizar páginas",
+            icone: <IconeOrganizar tamanho={17} />,
+            aoEscolher: aoOrganizar,
+            desabilitado: capitulo.total_paginas < 2,
+            dica: capitulo.total_paginas < 2 ? "Ele tem uma página só." : "Para mudar páginas de lugar.",
+          },
+        ] satisfies ItemMenu[])
+      : []),
     { tipo: "separador" },
     {
       rotulo: "Apagar capítulo",
@@ -803,6 +840,7 @@ function LinhaCapitulo({
             <span className="ml-2 text-sm font-normal text-cacau">
               {plural(capitulo.total_paginas, "página", "páginas")}
             </span>
+            {ordemSalva && <span className="ml-2 text-xs font-normal text-rosa-escuro">ordem nova salva ♡</span>}
           </p>
           {temPaginas && (
             <div id={idStatus} className="mt-1.5">

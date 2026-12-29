@@ -543,14 +543,19 @@ def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho(monkeypatch):
     com("Sem tradução", ("I'M HERE.", None, None))  # ainda não foi processado: ela é quem manda
     mal_lido = com("Leitura antiga", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA))
     dela = com("Leitura antiga, com texto dela", ("I'M HERE.", "ESTOU AQUI, Ó.", "ela"))
-    com("Tira com a leitura antiga", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA))
+    tira, torta = (com(f"Tira com a leitura antiga {n}", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA)) for n in (1, 2))
     with SessionLocal() as db:
         for pagina in db.scalars(select(Pagina).where(Pagina.capitulo_id >= mal_lido)):
             pagina.regra_leitura = 0
             pagina.altura = 10 if pagina.capitulo_id in (mal_lido, dela) else 100
+            if pagina.capitulo_id == torta:  # a leitura antiga perdia a linha de baixo
+                caixa = [[60, 200], [420, 80], [432, 116], [72, 236]]
+                pagina.blocos[0].linhas_json = json.dumps([{"texto": "I'M HERE.", "confianca": 0.95, "caixa": caixa}])
         db.commit()
     achados = capitulos_a_refazer()
-    assert [i for i in achados if i >= antigo] == [mal_lido, outro, antigo]  # a obra mais nova primeiro
+    assert [i for i in achados if i >= antigo] == [torta, mal_lido, outro, antigo]  # a obra mais nova primeiro
+    with SessionLocal() as db:  # a tira que não ganharia nada não é olhada de novo
+        assert [db.get(Capitulo, i).paginas[0].regra_leitura for i in (tira, torta)] == [REGRA_LEITURA, 0]
 
     with SessionLocal() as db:
         capitulo = db.get(Capitulo, antigo)

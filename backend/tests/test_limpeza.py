@@ -159,10 +159,82 @@ def test_texto_em_cima_do_desenho_continua_sendo_reconstruido(tmp_path, reconstr
     com_contorno = Image.new("RGB", (300, 200), (255, 255, 255))
     for x in range(0, 300, 9):  # fios de cabelo
         ImageDraw.Draw(com_contorno).line((x, 0, x + 40, 200), fill=(20, 20, 20), width=3)
-    for pagina, estilo in ((reticula, {}), (com_contorno, {"stroke_width": 3, "stroke_fill": (255, 255, 255)})):
+    grosso = {"stroke_width": 4, "stroke_fill": (255, 255, 255)}  # o contorno branco emendado parece um balão
+    for pagina, estilo in (
+        (reticula, {}), (com_contorno, {"stroke_width": 3, "stroke_fill": (255, 255, 255)}), (_reticula((300, 200)), grosso)
+    ):
         area = _escrever(pagina, "SLIDE", 100, 80, **estilo)
         pagina.save(tmp_path / "p.png")
         assert motor.limpar_pagina(tmp_path / "p.png", [area]).reconstruidas == 1
+
+
+def _balao_justo(texto: str) -> tuple[Image.Image, Image.Image, motor.AreaDeTexto]:
+    """(vazia, com o texto, área): balão alto e branco em cima da retícula, com o texto encostado nas duas bordas."""
+    area = _escrever(Image.new("RGB", (300, 420)), texto, 100, 190)
+    vazia = _reticula((300, 420))
+    lados = (area.x - 3, 40, area.x + area.largura + 1, 380)
+    ImageDraw.Draw(vazia).rounded_rectangle(lados, 20, fill=(255, 255, 255), outline=(0, 0, 0), width=4)
+    cheia = vazia.copy()
+    return vazia, cheia, _escrever(cheia, texto, 100, 190)
+
+
+@pytest.mark.parametrize(("texto", "resto"), [("TREAT", 12), ("TOGO", 45)])  # o miolo do "O" também some
+def test_letra_encostada_na_borda_do_balao(tmp_path, reconstrutor_falso, texto, resto):
+    """O reconstrutor via a borda e o desenho dos dois lados, e continuava o desenho por dentro do balão branco."""
+    vazia, cheia, area = _balao_justo(texto)
+    cheia.save(tmp_path / "p.png")
+    resultado = motor.limpar_pagina(tmp_path / "p.png", [area])
+    assert (resultado.lisas, resultado.reconstruidas) == (1, 0)
+    diferenca = np.abs(np.asarray(resultado.imagem).astype(int) - np.asarray(vazia).astype(int)).max(axis=2)
+    assert (diferenca > 40).sum() <= resto  # só o encontro da letra com a borda (as letras têm mais de 600 pontos)
+
+
+def test_palavra_do_lado_de_fora_do_balao_nao_fica_na_pagina(tmp_path, reconstrutor_falso):
+    """Um som lido junto com a fala: apagar só as letras de dentro do balão o deixaria em inglês."""
+    _, cheia, fala = _balao_justo("TREATMENT")
+    linhas = [*fala.linhas, *_escrever(cheia, "HA", 40, fala.y + 62).linhas]
+    for y in (fala.y + 34, fala.y - 50):
+        linhas += _escrever(cheia, "TREATED", fala.x + 14, y).linhas
+    xs, ys = np.array(linhas).reshape(-1, 2).T
+    area = motor.AreaDeTexto(int(xs.min()), int(ys.min()), int(np.ptp(xs)), int(np.ptp(ys)), linhas)
+    cheia.save(tmp_path / "p.png")
+    assert motor.limpar_pagina(tmp_path / "p.png", [area]).reconstruidas == 1
+
+
+@pytest.mark.parametrize("desenho", ["traço atrás", "traço ao lado", "pontinhos"])
+def test_desenho_junto_do_texto_continua_sendo_reconstruido(tmp_path, reconstrutor_falso, desenho):
+    """Papel fechado também pode ser desenho (uma roupa): o traço que passa atrás do texto não pode ser cortado."""
+    _, cheia, area = _balao_justo("TREAT")
+    x0, y0, pe = area.x, area.y, area.y + area.altura
+    traco = ImageDraw.Draw(cheia)
+    if desenho == "traço atrás":
+        traco.line((x0 + 20, y0 - 80, x0 + 60, pe + 80), fill=(0, 0, 0), width=2)
+    elif desenho == "traço ao lado":
+        traco.line((x0 + 15, pe + 9, x0 + 75, pe + 9), fill=(0, 0, 0), width=2)
+    else:
+        for x in range(x0 + 8, x0 + area.largura - 10, 7):
+            for y in (y0 - 9, pe + 7):
+                traco.rectangle((x, y, x + 2, y + 2), fill=(0, 0, 0))
+    cheia.save(tmp_path / "p.png")
+    assert motor.limpar_pagina(tmp_path / "p.png", [area]).reconstruidas == 1
+
+
+def test_rabisco_ao_lado_do_som_apagado_fica_inteiro(tmp_path, reconstrutor_falso):
+    """A máscara de um som em cima do desenho tem folga, e comia o rabisco logo abaixo, que continua na página."""
+    pagina = _reticula((300, 200))
+    som = _escrever(pagina, "CRUNCH", 90, 60)
+    x0, y0, x1, y1 = 100, som.y + som.altura + 3, 150, som.y + som.altura + 15
+    ImageDraw.Draw(pagina).arc((x0, y0, x1, y1), 180, 360, fill=(40, 40, 40), width=2)
+    pagina.save(tmp_path / "p.png")
+    rabisco = motor.AreaDeTexto(x0, y0, x1 - x0, y1 - y0, [_caixa(x0, y0, x1, y1)])
+
+    def mudou(area: motor.AreaDeTexto, **opcoes) -> bool:
+        limpa = np.asarray(motor.limpar_pagina(tmp_path / "p.png", [som], **opcoes).imagem)
+        onde = np.s_[area.y : area.y + area.altura, area.x : area.x + area.largura]
+        return bool((limpa[onde] != np.asarray(pagina)[onde]).any())
+
+    assert mudou(rabisco) and not mudou(rabisco, ficam=[rabisco])
+    assert mudou(som, ficam=[rabisco])
 
 
 def test_fundo_com_degrade_vira_degrade_sem_mancha():
@@ -295,6 +367,34 @@ def test_limpar_capitulo_pela_api(reconstrutor_falso):
         client.patch(f"/api/blocos/{ruido_id}", json={"traducao": "Público"})
         assert client.get(f"/api/capitulos/{cap['id']}").json()["paginas"][0]["limpeza"] == "feita"
         assert client.patch(f"/api/blocos/{ruido_id}", json={"apagar": "talvez"}).status_code == 422
+
+
+def test_pagina_que_muda_de_lugar_leva_as_imagens_dela(reconstrutor_falso):
+    """A limpa se chama como a original: pelo lugar, uma página gravaria por cima da limpa de outra."""
+    with TestClient(app) as client:
+        obra = client.post("/api/obras", json={"titulo": "Trocadas", "idioma_original": "en"}).json()
+        arquivos = []
+        for n, cor in enumerate(((250, 240, 200), (200, 240, 250)), 1):
+            buffer = io.BytesIO()
+            Image.new("RGB", (400, 300), cor).save(buffer, format="PNG")
+            arquivos.append(("arquivos", (f"{n}.png", buffer.getvalue(), "image/png")))
+        cap = client.post(f"/api/obras/{obra['id']}/capitulos", files=arquivos).json()["id"]
+        p1, p2 = (p["id"] for p in client.get(f"/api/capitulos/{cap}").json()["paginas"])
+
+        def limpar(pagina_id):
+            with SessionLocal() as db:
+                db.add(Bloco(pagina_id=pagina_id, ordem=1, x=50, y=50, largura=100, altura=30,
+                             texto_original="HELLO THERE!", confianca=0.98))
+                db.get(Pagina, pagina_id).ocr_feito_em = datetime.now()
+                db.commit()
+            assert _esperar(client, client.post(f"/api/paginas/{pagina_id}/limpar").json()["tarefa_id"])["estado"] == "concluida"
+
+        limpar(p1)
+        assert client.put(f"/api/capitulos/{cap}/paginas", json={"pagina_ids": [p2, p1]}).status_code == 200
+        limpar(p2)
+        paginas = client.get(f"/api/capitulos/{cap}").json()["paginas"]
+        cores = [Image.open(io.BytesIO(client.get(p["imagem_limpa_url"]).content)).getpixel((390, 290)) for p in paginas]
+        assert [p["id"] for p in paginas] == [p2, p1] and cores == [(200, 240, 250), (250, 240, 200)]
 
 
 def _tira_com_anuncio(tmp_path):

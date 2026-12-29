@@ -7,8 +7,11 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.core.config import DATA_DIR
+from app.core.db import SessionLocal
 from app.main import app
+from app.models.tabelas import Capitulo
 from app.pipeline.importacao import ordem_natural
+from app.services.propaganda import marcar_propaganda
 
 
 @pytest.fixture(scope="module")
@@ -140,6 +143,47 @@ def test_capitulos_numeracao_navegacao_e_capa(client):
     assert [c["numero"] for c in obra["capitulos"]] == [1, 2, 3]
     assert client.patch(f"/api/capitulos/{c15['id']}", json={"titulo": ""}).json()["titulo"] is None
     assert client.patch("/api/capitulos/999999", json={"numero": 5}).status_code == 404
+
+
+def test_mudar_paginas_de_lugar(client):
+    obra_id = _criar_obra(client, "Embaralhada")
+    imagens = [_png(largura, 300) for largura in (101, 102, 103)]
+    # A página 1 veio duas vezes: a cópia sai do capítulo.
+    arquivos = [("arquivos", (f"{n}.png", dados, "image/png")) for n, dados in enumerate([*imagens, imagens[0]], 1)]
+    capitulo = client.post(f"/api/obras/{obra_id}/capitulos", files=arquivos).json()["id"]
+    assert marcar_propaganda(obra_id) == 1
+    um, dois, tres = (p["id"] for p in client.get(f"/api/capitulos/{capitulo}").json()["paginas"])
+
+    resposta = client.put(f"/api/capitulos/{capitulo}/paginas", json={"pagina_ids": [dois, tres, um]})
+    assert resposta.status_code == 200, resposta.text
+    assert [p["largura"] for p in resposta.json()["paginas"]] == [102, 103, 101]
+    assert resposta.json() == client.get(f"/api/capitulos/{capitulo}").json()
+    # Só as que aparecem trocam de lugar entre si, e a que foi para o fim não some por causa da cópia dela.
+    with SessionLocal() as db:
+        lugares = {p.ordem: p.largura for p in db.get(Capitulo, capitulo).paginas if not p.propaganda}
+    assert lugares == {1: 102, 2: 103, 3: 101}
+    client.put(f"/api/capitulos/{capitulo}/paginas", json={"pagina_ids": [tres, dois, um]})
+    with SessionLocal() as db:  # a cópia, que já saiu, fica antes da página
+        copia = next(p for p in db.get(Capitulo, capitulo).paginas if p.propaganda)
+        copia.ordem = 0
+        db.commit()
+    assert marcar_propaganda(obra_id) == 0
+    assert [p["id"] for p in client.get(f"/api/capitulos/{capitulo}").json()["paginas"]] == [tres, dois, um]
+
+    for errada in ([um, dois], [um, dois, dois], [um, dois, tres, copia.id]):
+        assert client.put(f"/api/capitulos/{capitulo}/paginas", json={"pagina_ids": errada}).status_code == 409
+    assert client.put("/api/capitulos/999999/paginas", json={"pagina_ids": []}).status_code == 404
+
+
+def test_miniatura_da_pagina(client):
+    obra_id = _criar_obra(client, "Miniaturas")
+    arquivos = [("arquivos", ("1.jpg", _jpg(1200, 1800), "image/jpeg")), ("arquivos", ("2.png", _png(700, 9000), "image/png"))]
+    capitulo = client.post(f"/api/obras/{obra_id}/capitulos", files=arquivos).json()["id"]
+    for pagina in client.get(f"/api/capitulos/{capitulo}").json()["paginas"]:
+        resposta = client.get(pagina["miniatura_url"])
+        assert resposta.headers["content-type"] == "image/jpeg"
+        assert Image.open(io.BytesIO(resposta.content)).size == (240, 360)  # da tira, só o começo
+    assert client.get("/api/paginas/999999/miniatura").status_code == 404
 
 
 def test_arquivo_invalido_retorna_mensagem_amigavel(client):

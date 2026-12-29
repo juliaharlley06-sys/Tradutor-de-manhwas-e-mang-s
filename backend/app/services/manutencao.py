@@ -2,6 +2,7 @@
 
 import logging
 import os
+from collections.abc import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -42,7 +43,7 @@ def rever_traducoes_antigas() -> list[int]:
     from app.pipeline import conferencia
     from app.pipeline.correcao_ocr import corrigir_texto_lido
     from app.pipeline.portugues import abrasileirar, restos_de_portugal
-    from app.services import configuracoes, tarefas
+    from app.services import configuracoes
     from app.services.leitura import marcar_insercao_desatualizada
 
     if configuracoes.versao_feita("portugues") >= REGRA_PORTUGUES:
@@ -53,8 +54,6 @@ def rever_traducoes_antigas() -> list[int]:
             select(Capitulo).options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
         ).all()
         for capitulo in capitulos:
-            if tarefas.capitulo_ocupado(capitulo.id):
-                return []  # tenta de novo na próxima vez que o app abrir
             idioma = capitulo.obra.idioma_original or "en"
             for pagina in capitulo.paginas:
                 mudou = False
@@ -88,14 +87,15 @@ def rever_traducoes_antigas() -> list[int]:
 
 # Sobe quando o jeito de escrever a tradução na página melhora (pipeline/insercao.py): as páginas
 # já prontas são escritas de novo. 1 = estilo do original (cor, degradê, contorno, itálico, grossa).
-# 2 = texto que não muda (um nome, "AHH!") fica com a letra do artista.
-REGRA_INSERCAO = 2
+# 2 = texto que não muda (um nome, "AHH!") fica com a letra do artista. 3 = letras inclinadas como as do original, palavra
+# inteira nos sons, nada por cima do texto vizinho e cor da letra sem trocar com a do contorno.
+REGRA_INSERCAO = 3
 
 
 def rever_insercao_antiga() -> list[int]:
     """Páginas com a tradução escrita por uma versão anterior ficam "desatualizadas" (uma vez por
     `REGRA_INSERCAO`). Devolve os capítulos a pôr na fila, só para escrever a tradução de novo."""
-    from app.services import configuracoes, tarefas
+    from app.services import configuracoes
     from app.services.leitura import marcar_insercao_desatualizada
 
     if configuracoes.versao_feita("insercao") >= REGRA_INSERCAO:
@@ -106,8 +106,6 @@ def rever_insercao_antiga() -> list[int]:
             select(Pagina).where(Pagina.arquivo_traduzido.is_not(None), Pagina.propaganda.is_(False))
         ).all()
         for pagina in paginas:
-            if tarefas.capitulo_ocupado(pagina.capitulo_id):
-                return []  # tenta de novo na próxima vez que o app abrir
             marcar_insercao_desatualizada(pagina)
             refazer.add(pagina.capitulo_id)
         db.commit()
@@ -123,7 +121,9 @@ def rever_insercao_antiga() -> list[int]:
 # 2 = separa também balões em diagonal, sons ao lado da fala e textos com outra inclinação; as páginas de
 # mangá são lidas da direita para a esquerda, também em inglês.
 # 3 = uma linha mal lida não faz mais do balão inteiro um desenho (ocr.confianca_do_texto): a fala ficava em inglês.
-REGRA_TEXTOS = 3
+# 4 = cada som desenhado é um texto, no seu lugar; rabiscos e japonês saem da fala; sons mal lidos ("SHTVER") e novos na
+# lista pronta.
+REGRA_TEXTOS = 4
 
 
 def rever_textos_lidos() -> list[int]:
@@ -151,21 +151,17 @@ def rever_textos_lidos() -> list[int]:
     from app.pipeline.ocr import Linha, _montar_bloco, separar_baloes
     from app.pipeline.ordem_leitura import e_tira
     from app.pipeline.preparo import TermoTroca
-    from app.services import configuracoes, tarefas
+    from app.services import configuracoes
     from app.services.leitura import marcar_insercao_desatualizada, novo_bloco, renumerar_blocos
 
     if configuracoes.versao_feita("textos") >= REGRA_TEXTOS:
         return []
     refazer: set[int] = set()
-    ocupado = False
     with SessionLocal() as db:
         capitulos = db.scalars(
             select(Capitulo).options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
         ).all()
         for capitulo in capitulos:
-            if tarefas.capitulo_ocupado(capitulo.id):
-                ocupado = True  # esse fica para a próxima vez que o app abrir
-                continue
             idioma = capitulo.obra.idioma_original or "en"
             sites = sites_do_capitulo(capitulo)
             trocas = [TermoTroca(t.original, t.traducao) for t in capitulo.obra.termos]
@@ -201,7 +197,7 @@ def rever_textos_lidos() -> list[int]:
                         continue
                     if not linhas:
                         continue
-                    grupos = [linhas] if bloco.vertical else separar_baloes(linhas)
+                    grupos = [linhas] if bloco.vertical else separar_baloes(linhas, idioma)
                     partes = [_montar_bloco(g, idioma) for g in grupos]
                     ficava = parece_desenho(bloco.texto_original, bloco.confianca, False)
                     if any(parece_desenho(p.texto, p.confianca, False) != ficava for p in partes):
@@ -230,8 +226,7 @@ def rever_textos_lidos() -> list[int]:
                         if bloco.traducao and not bloco.traducao_editada and bloco.motor_traducao != "claude":
                             bloco.traducao = sem_ponto_inventado(bloco.texto_original, bloco.traducao)
         db.commit()
-    if not ocupado:
-        configuracoes.marcar_versao_feita("textos", REGRA_TEXTOS)
+    configuracoes.marcar_versao_feita("textos", REGRA_TEXTOS)
     return sorted(refazer)
 
 
@@ -258,12 +253,11 @@ def rever_creditos() -> list[int]:
     """Uma vez por `REGRA_CREDITOS`: tira dos capítulos já lidos as páginas feitas só pelo grupo de tradução, e
     nas páginas da história apaga os créditos que antes passavam por fala (tinham até tradução). Devolve os
     capítulos com página para limpar de novo."""
-    from app.services import configuracoes, propaganda, tarefas
+    from app.services import configuracoes, propaganda
 
     if configuracoes.versao_feita("creditos") >= REGRA_CREDITOS:
         return []
     refazer = set()
-    ocupado = False
     with SessionLocal() as db:
         obras: dict[int, list[int]] = {}
         for id_, obra_id in db.execute(select(Capitulo.id, Capitulo.obra_id).order_by(Capitulo.numero)):
@@ -271,9 +265,6 @@ def rever_creditos() -> list[int]:
     for obra_id, capitulos in obras.items():
         propaganda.aprender_grupo(obra_id)
         for capitulo_id in capitulos:
-            if tarefas.capitulo_ocupado(capitulo_id):
-                ocupado = True  # esse fica para a próxima vez que o app abrir
-                continue
             propaganda.tirar_paginas_do_grupo(capitulo_id)
             with SessionLocal() as db:
                 capitulo = db.scalar(
@@ -292,8 +283,7 @@ def rever_creditos() -> list[int]:
                             marcar_limpeza_desatualizada(pagina)
                             refazer.add(capitulo_id)
                 db.commit()
-    if not ocupado:
-        configuracoes.marcar_versao_feita("creditos", REGRA_CREDITOS)
+    configuracoes.marcar_versao_feita("creditos", REGRA_CREDITOS)
     return sorted(refazer)
 
 
@@ -350,13 +340,13 @@ def capitulos_a_refazer() -> list[int]:
     from app.pipeline import ia_local
     from app.pipeline.ocr import REGRA_LEITURA
     from app.services import tempo
-    from app.services.capitulos import falta_ler, falta_traduzir, paginas_da_historia, precisa_traduzir
+    from app.services.capitulos import falta_ler, falta_traduzir, leitura_antiga, paginas_da_historia, precisa_traduzir
 
     motor = tempo.motor_atual()
     refazer = []
     with SessionLocal() as db:
         de_outro = Bloco.motor_traducao.is_(None) | Bloco.motor_traducao.not_in(("claude", ia_local.MARCA))
-        antiga = (Pagina.regra_leitura < REGRA_LEITURA) & (Pagina.altura < 2.5 * Pagina.largura)
+        antiga = Pagina.regra_leitura < REGRA_LEITURA
         candidatos = select(Pagina.capitulo_id).join(Bloco).where(Bloco.traducao.is_not(None), de_outro | antiga)
         for capitulo in db.scalars(
             select(Capitulo)
@@ -365,6 +355,9 @@ def capitulos_a_refazer() -> list[int]:
             .order_by(Capitulo.obra_id.desc(), Capitulo.numero)
         ).all():
             sites = sites_do_capitulo(capitulo)
+            for pagina in capitulo.paginas:  # a leitura que continua valendo não é olhada de novo a cada abertura
+                if pagina.ocr_feito_em is not None and not leitura_antiga(pagina):
+                    pagina.regra_leitura = REGRA_LEITURA
             if any(
                 (motor != "claude" and falta_ler(p)) or any(
                     b.traducao and falta_traduzir(b, motor) and precisa_traduzir(b.texto_original, sites) for b in p.blocos
@@ -372,6 +365,7 @@ def capitulos_a_refazer() -> list[int]:
                 for p in paginas_da_historia(capitulo)
             ):
                 refazer.append(capitulo.id)
+        db.commit()
     return refazer
 
 
@@ -380,20 +374,28 @@ def ajustes_em_segundo_plano() -> None:
     com regras antigas (o que mudou entra na fila) e continua a fila. O que o próprio app manda refazer
     espera o que a usuária pediu."""
     from app.services import fila, propaganda
+    from app.services.processamento import minha_vez
 
-    try:
-        if os.environ.get("TRADUTOR_SEM_AJUSTES"):  # nos testes (eles chamam cada ajuste direto)
-            return
-        propaganda.rever_todas_as_obras()
-        com_creditos = rever_creditos()  # antes do glossário: nome da equipe não é nome da história
-        # O glossário vem antes: um termo ruim faz a lista pronta de sons não valer ("Click" → "Clique em").
-        rever_glossario_automatico()
-        mudaram = [*com_creditos, *rever_textos_lidos(), *rever_traducoes_antigas(), *rever_insercao_antiga()]
-        fila.adicionar([*capitulos_a_refazer(), *mudaram], sem_pressa=True)
-    except Exception:  # noqa: BLE001  (um ajuste que falhou não pode impedir a fila de continuar)
-        logging.getLogger(__name__).exception("Falha nos ajustes ao abrir o app")
-    finally:
-        fila.retomar()
+    def ajustar(ajuste: Callable) -> list[int]:
+        """Um ajuste que falhou não impede os outros, e é tentado de novo: ela pode ter apagado um capítulo na hora."""
+        for _ in range(2):
+            try:
+                return ajuste() or []
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).exception("Falha num ajuste ao abrir o app")
+        return []
+
+    if not os.environ.get("TRADUTOR_SEM_AJUSTES"):  # nos testes (eles chamam cada ajuste direto)
+        with minha_vez(na_frente=True):  # nenhum capítulo é processado enquanto isso (ela espera uns segundos)
+            ajustar(propaganda.rever_todas_as_obras)
+            mudaram = ajustar(rever_creditos)  # antes do glossário: nome da equipe não é nome da história
+            # O glossário vem antes: um termo ruim faz a lista pronta de sons não valer ("Click" → "Clique em").
+            ajustar(rever_glossario_automatico)
+            for ajuste in (rever_textos_lidos, rever_traducoes_antigas, rever_insercao_antiga):
+                mudaram += ajustar(ajuste)
+            refazer = ajustar(capitulos_a_refazer)
+        ajustar(lambda: fila.adicionar([*refazer, *mudaram], sem_pressa=True))
+    fila.retomar()
 
 
 def _limpa_melhor_agora(pagina: Pagina) -> bool:

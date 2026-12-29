@@ -60,18 +60,21 @@ def repetidas(db: Session, obra_id: int) -> set[str]:
 
 
 def _repetidas_no_capitulo(db: Session, obra_id: int) -> set[int]:
-    """Páginas iguais a outra que veio antes no mesmo capítulo, e ícones salvos junto com as páginas."""
+    """Páginas iguais a outra que aparece antes no mesmo capítulo, e ícones salvos junto com as páginas. As que já
+    saíram não contam: a usuária pode levar uma página para depois da cópia dela, e as duas sumiriam."""
     paginas = db.execute(
-        select(Pagina.id, Pagina.capitulo_id, Pagina.hash_imagem, Pagina.largura, Pagina.altura)
+        select(Pagina.id, Pagina.capitulo_id, Pagina.hash_imagem, Pagina.largura, Pagina.altura, Pagina.propaganda)
         .join(Capitulo)
         .where(Capitulo.obra_id == obra_id)
         .order_by(Pagina.capitulo_id, Pagina.ordem)
     ).all()
     maior: dict[int, int] = {}
-    for _, capitulo_id, _, largura, altura in paginas:
+    for _, capitulo_id, _, largura, altura, _ in paginas:
         maior[capitulo_id] = max(maior.get(capitulo_id, 0), largura * altura)
     tirar, vistas = set(), set()
-    for id_, capitulo_id, impressao, largura, altura in paginas:
+    for id_, capitulo_id, impressao, largura, altura, ja_saiu in paginas:
+        if ja_saiu:
+            continue
         if (impressao is not None and (capitulo_id, impressao) in vistas) or e_icone(largura, altura, maior[capitulo_id]):
             tirar.add(id_)
         vistas.add((capitulo_id, impressao))

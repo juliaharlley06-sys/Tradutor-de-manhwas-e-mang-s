@@ -8,7 +8,7 @@ usuária manda processar na hora (ou acabou de importar) passa na frente da fila
 """
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from sqlalchemy import select
@@ -30,7 +30,9 @@ _na_frente = 0  # capítulos que ela mandou processar na hora e ainda não termi
 
 
 @contextmanager
-def _minha_vez(tarefa_id: str, na_frente: bool) -> Iterator[None]:
+def minha_vez(tarefa_id: str | None = None, na_frente: bool = False) -> Iterator[None]:
+    """Uma etapa, ou os ajustes de quando o app abre (sem `tarefa_id`). Os dois mexem nos mesmos capítulos: ao mesmo
+    tempo, um apagava o texto que o outro ia mudar, e dava erro."""
     global _etapa_rodando
 
     def livre() -> bool:
@@ -38,9 +40,11 @@ def _minha_vez(tarefa_id: str, na_frente: bool) -> Iterator[None]:
 
     with _vez:
         if not livre():
-            tarefas.atualizar(tarefa_id, etapa="Esperando a vez: outro capítulo está sendo feito…")
+            if tarefa_id:
+                tarefas.atualizar(tarefa_id, etapa="Esperando a vez: o app está terminando outro trabalho…")
             _vez.wait_for(livre)
-            tarefas.atualizar(tarefa_id, etapa="Começando…")
+            if tarefa_id:
+                tarefas.atualizar(tarefa_id, etapa="Começando…")
         _etapa_rodando = True
     try:
         yield
@@ -50,17 +54,29 @@ def _minha_vez(tarefa_id: str, na_frente: bool) -> Iterator[None]:
             _vez.notify_all()
 
 
-def processar_na_frente(tarefa_id: str, capitulo_id: int, idioma: str, motor: str) -> None:
-    """O capítulo que ela mandou processar na hora: a fila espera ele ficar pronto."""
+@contextmanager
+def _na_frente_da_fila() -> Iterator[None]:
     global _na_frente
     with _vez:
         _na_frente += 1
     try:
-        processar_capitulo(tarefa_id, capitulo_id, idioma, motor, na_frente=True)
+        yield
     finally:
         with _vez:
             _na_frente -= 1
             _vez.notify_all()
+
+
+def processar_na_frente(tarefa_id: str, capitulo_id: int, idioma: str, motor: str) -> None:
+    """O capítulo que ela mandou processar na hora: a fila espera ele ficar pronto."""
+    with _na_frente_da_fila():
+        processar_capitulo(tarefa_id, capitulo_id, idioma, motor, na_frente=True)
+
+
+def so_uma_etapa(tarefa_id: str, etapa: Callable[[str], None]) -> None:
+    """A etapa que ela pediu sozinha, no menu do capítulo."""
+    with _na_frente_da_fila(), minha_vez(tarefa_id, na_frente=True):
+        etapa(tarefa_id)
 
 
 def _pendente(capitulo_id: int, motor: str) -> dict[str, float]:
@@ -94,7 +110,7 @@ def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, motor: str
     ]
     for numero, (nome, chave, etapa) in enumerate(zip(PASSOS, tempo.ETAPAS, etapas, strict=True), start=1):
         tarefas.atualizar(tarefa_id, passo=numero, nome_passo=nome, etapa="Começando…", feito=0, total=None)
-        with _minha_vez(tarefa_id, na_frente):
+        with minha_vez(tarefa_id, na_frente):
             antes = _pendente(capitulo_id, motor)
             # Mede quanto a etapa levou, para o tempo estimado ficar certo neste computador.
             tempo.medir(chave, motor, lambda a=antes: a, etapa)

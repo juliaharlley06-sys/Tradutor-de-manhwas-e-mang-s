@@ -1,6 +1,7 @@
 """Colocar a tradução nas páginas (capítulo inteiro ou páginas avulsas), como tarefa em segundo plano."""
 
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -66,7 +67,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
             if textos and (pagina.limpeza_feita_em is None or pagina.limpeza_desatualizada):
                 por_limpar += 1
             paginas.append(
-                (pagina.id, pagina.ordem, pagina.arquivo_limpo or pagina.arquivo, pagina.arquivo, textos, outras_areas, marcas)
+                (pagina.id, pagina.arquivo_limpo or pagina.arquivo, pagina.arquivo, textos, outras_areas, marcas)
             )
 
     if por_limpar:
@@ -84,7 +85,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
     pasta = pasta_capitulo(obra_id, capitulo_id) / "traduzidas"
     pasta.mkdir(parents=True, exist_ok=True)
     colocados = apertados = 0
-    for posicao, (pagina_id, ordem, arquivo_base, arquivo_original, textos, outras_areas, marcas) in enumerate(paginas, 1):
+    for posicao, (pagina_id, arquivo_base, arquivo_original, textos, outras_areas, marcas) in enumerate(paginas, 1):
         tarefas.atualizar(
             tarefa_id,
             etapa=f"Escrevendo a tradução na página {posicao} de {len(paginas)}…",
@@ -97,7 +98,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
             resultado = motor.colocar_na_pagina(
                 DATA_DIR / arquivo_base, textos, outras_areas, DATA_DIR / arquivo_original, marcas
             )
-            caminho = pasta / f"{ordem:04d}.png"
+            caminho = pasta / f"{Path(arquivo_original).stem}.png"
             resultado.imagem.save(caminho, format="PNG")
             destino = caminho.relative_to(DATA_DIR).as_posix()
             colocados += len(resultado.colocacoes)

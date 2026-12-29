@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.comum import iniciar_tarefa_do_capitulo
+from app.api.comum import iniciar_etapa
 from app.core.db import get_db
 from app.models import schemas
 from app.models.tabelas import Capitulo, Obra, Termo
@@ -113,7 +113,7 @@ def traduzir(capitulo_id: int, dados: schemas.Traduzir, db: Session = Depends(ge
     qual_motor = dados.motor or motor_padrao(configurada)
     if qual_motor == "claude" and not configurada:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SEM_CHAVE)
-    return iniciar_tarefa_do_capitulo(
+    return iniciar_etapa(
         lambda tid: traduzir_capitulo(tid, capitulo_id, dados.refazer, qual_motor, dados.blocos), capitulo_id
     )
 

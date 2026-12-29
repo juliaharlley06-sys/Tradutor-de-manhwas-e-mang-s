@@ -156,6 +156,25 @@ def test_capitulo_ocupado_recusa_outra_tarefa(falsos):
         assert not tarefas.capitulo_ocupado(cap["id"])
 
 
+def test_etapa_sozinha_tambem_espera_a_vez(falsos):
+    """"Traduzir" no menu do capítulo, com a fila trabalhando: dois modelos grandes juntos não cabem na memória."""
+    from app.services import processamento
+
+    with TestClient(app) as client:
+        _obra, cap = _capitulo(client, "en")
+        capitulo = f"capitulos/{cap['id']}"
+        pagina = f"paginas/{client.get(f'/api/{capitulo}').json()['paginas'][0]['id']}"
+        for rota in (f"{capitulo}/ler-texto", f"{capitulo}/traduzir", f"{capitulo}/limpar", f"{capitulo}/colocar-traducao",
+                     f"{pagina}/limpar", f"{pagina}/colocar-traducao"):
+            with processamento.minha_vez():
+                tarefa_id = client.post(f"/api/{rota}", json={}).json()["tarefa_id"]
+                limite = time.time() + 5
+                while "Esperando a vez" not in tarefas.obter(tarefa_id)["etapa"] and time.time() < limite:
+                    time.sleep(0.01)
+                assert "Esperando a vez" in tarefas.obter(tarefa_id)["etapa"], rota
+            assert _esperar(client, tarefa_id)["estado"] == "concluida", rota
+
+
 def test_erro_no_meio_para_e_continua_depois(falsos, monkeypatch):
     def quebrar(*_args, **_kwargs):
         from app.pipeline.importacao import ErroImportacao
@@ -267,3 +286,54 @@ def test_uma_etapa_por_vez_e_o_que_ela_pede_passa_na_frente(monkeypatch):
     assert feitas == [(901, "ler"), (902, "ler"), (902, "traduzir"), (902, "limpar"),
                       (901, "traduzir"), (901, "limpar"), (901, "colocar")]
     assert tarefas.obter(da_fila)["estado"] == "concluida" and tarefas.obter(dela)["estado"] == "erro"
+
+
+def test_ajustes_ao_abrir_nao_rodam_junto_com_um_capitulo_nem_param_no_primeiro_erro(monkeypatch):
+    """Ela manda processar um capítulo logo que o app abre. Os ajustes mexem nos mesmos textos: ao mesmo tempo, um
+    apagava o que o outro ia mudar, e os ajustes seguintes (e a fila) ficavam para outro dia."""
+    from app.services import fila, manutencao, processamento, propaganda
+
+    feitos, na_fila, retomou = [], [], threading.Event()
+    ajustando, pode_seguir = threading.Event(), threading.Event()
+
+    def ajuste(nome, falhas=0, devolve=()):
+        def fazer():
+            feitos.append(nome)
+            if nome == "creditos":
+                ajustando.set()
+                assert pode_seguir.wait(10)
+            if feitos.count(nome) <= falhas:
+                raise RuntimeError(nome)
+            return list(devolve)
+
+        return fazer
+
+    monkeypatch.delenv("TRADUTOR_SEM_AJUSTES")
+    monkeypatch.setattr(propaganda, "rever_todas_as_obras", ajuste("repetidas"))
+    monkeypatch.setattr(manutencao, "rever_creditos", ajuste("creditos", devolve=[3]))
+    monkeypatch.setattr(manutencao, "rever_glossario_automatico", ajuste("glossario", falhas=5))
+    monkeypatch.setattr(manutencao, "rever_textos_lidos", ajuste("textos", falhas=1, devolve=[4]))
+    monkeypatch.setattr(manutencao, "rever_traducoes_antigas", ajuste("portugues"))
+    monkeypatch.setattr(manutencao, "rever_insercao_antiga", ajuste("insercao", devolve=[5]))
+    monkeypatch.setattr(manutencao, "capitulos_a_refazer", ajuste("refazer", devolve=[9, 8]))
+    monkeypatch.setattr(fila, "adicionar", lambda ids, sem_pressa=False: na_fila.append((ids, sem_pressa)))
+    monkeypatch.setattr(fila, "retomar", retomou.set)
+    monkeypatch.setattr(processamento, "ler_capitulo", lambda *a, **k: feitos.append("ler"))
+    for funcao in ("traduzir_capitulo", "limpar_capitulo", "colocar_traducao"):
+        monkeypatch.setattr(processamento, funcao, lambda *a, **k: None)
+
+    threading.Thread(target=manutencao.ajustes_em_segundo_plano, daemon=True).start()
+    assert ajustando.wait(10)
+    dela = tarefas.iniciar(lambda tid: processamento.processar_na_frente(tid, 903, "en", "local"))
+    limite = time.time() + 10
+    while "Esperando a vez" not in tarefas.obter(dela)["etapa"] and time.time() < limite:
+        time.sleep(0.01)
+    assert "Esperando a vez" in tarefas.obter(dela)["etapa"]
+    pode_seguir.set()
+    assert retomou.wait(10)
+    while tarefas.obter(dela)["estado"] == "em_andamento" and time.time() < limite:
+        time.sleep(0.01)
+    assert feitos == ["repetidas", "creditos", "glossario", "glossario", "textos", "textos", "portugues", "insercao",
+                      "refazer", "ler"]
+    assert na_fila == [([9, 8, 3, 4, 5], True)]
+    assert tarefas.obter(dela)["estado"] == "concluida"

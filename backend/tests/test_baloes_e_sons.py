@@ -124,6 +124,58 @@ def test_textos_diferentes_que_a_distancia_juntou(linhas, esperado):
     assert set(_textos(agrupar_em_blocos(linhas, "en"))) == esperado
 
 
+def _rabisco(texto: str, x0: float, x1: float, y0: float, y1: float, confianca: float) -> Linha:
+    return Linha(texto, confianca, _linha(texto, x0, x1, y0, y1).caixa)
+
+
+@pytest.mark.parametrize(
+    ("linhas", "esperado"),
+    [
+        # o mesmo som duas vezes, quase encostado: cada um fica no seu lugar, com a sua inclinação
+        ([_torta("RUB", 100, 100, 60, 30, -20), _torta("RUB", 130, 135, 60, 30, -20)], ["RUB", "RUB"]),
+        ([_linha("INHALE", 100, 190, 0, 28), _linha("EXHALE", 104, 196, 34, 62)], ["EXHALE", "INHALE"]),
+        ([_linha("Gasp", 60, 120, 0, 28), _linha("OHHH!", 70, 170, 26, 56)], ["Gasp", "OHHH!"]),
+        # em volta de uma fala: repetido, ou com outra letra
+        ([_linha("SNEER", 120, 180, 0, 22), _linha("LOOK AT", 100, 200, 24, 48), _linha("THAT GUY", 98, 205, 48, 72),
+          _linha("SNEER", 122, 182, 74, 96)], ["LOOK AT THAT GUY", "SNEER", "SNEER"]),
+        ([_linha("Haa", 60, 97, 2, 24), _linha("I LOVE", 100, 180, 0, 24), _linha("YOU SO MUCH", 80, 210, 24, 48)],
+         ["Haa", "I LOVE YOU SO MUCH"]),
+        # um coração lido como "B" e japonês desenhado, encostados na fala
+        ([_linha("I LOVE", 100, 180, 0, 24), _linha("YOU", 115, 165, 24, 48), _rabisco("B", 131, 149, 50, 70, 0.55)], ["B", "I LOVE YOU"]),
+        ([_linha("I LOVE", 100, 180, 0, 24), _linha("YOU", 115, 165, 24, 48), _linha("ドキ", 118, 162, 50, 74)], ["I LOVE YOU", "ドキ"]),
+        # cada um para um lado
+        ([_torta("LOVE", 100, 100, 54, 30, 25), _torta("HATE", 95, 160, 54, 30, -25)], ["HATE", "LOVE"]),
+        # duas falas tortas longe uma da outra: só os retângulos em volta delas se encostam
+        ([_torta("ARE YOU ALRIGHT?", 100, 100, 260, 28, 30), _torta("I AM FINE NOW", 55, 178, 200, 28, 30)],
+         ["ARE YOU ALRIGHT?", "I AM FINE NOW"]),
+    ],
+)
+def test_o_que_nao_e_da_fala_sai_dela(linhas, esperado):
+    assert sorted(_textos(agrupar_em_blocos(linhas, "en"))) == esperado
+
+
+@pytest.mark.parametrize(
+    ("linhas", "esperado"),
+    [
+        # letra que balança: o leitor pega palavra por palavra (página real: saía "look The Tristan's Marquis")
+        ([_linha("look", 356, 448, 148, 208), _linha("The", 277, 357, 154, 203), _linha("Tristan's", 371, 556, 191, 244),
+          _linha("Marquis", 210, 369, 193, 243), _linha("as he gazes at his", 184, 581, 236, 280)],
+         "The look Marquis Tristan's as he gazes at his"),
+        ([_linha("TIME", 100, 160, 0, 30), _linha("TO", 92, 130, 36, 64), _linha("BE", 120, 160, 32, 62)], "TIME TO BE"),
+        # duas linhas da mesma fala, tortas
+        ([_torta("ARE YOU", 100, 100, 130, 28, 30), _torta("ALRIGHT?", 85, 126, 130, 28, 30)], "ARE YOU ALRIGHT?"),
+        # um som que também é uma palavra da fala, e a palavrinha mal lida dela
+        ([_linha("PULL", 120, 180, 0, 24), _linha("YOURSELF", 100, 200, 24, 48), _linha("TOGETHER!", 98, 202, 48, 72)],
+         "PULL YOURSELF TOGETHER!"),
+        ([_linha("THIS IS", 100, 180, 0, 24), _rabisco("MY", 122, 158, 24, 48, 0.65), _linha("BROTHER", 95, 185, 48, 72)],
+         "THIS IS MY BROTHER"),
+        ([_linha("EEEEHH", 100, 190, 0, 28), _linha("?!", 192, 215, 0, 28)], "EEEEHH ?!"),
+    ],
+)
+def test_a_fala_continua_inteira_e_na_ordem(linhas, esperado):
+    assert _textos(agrupar_em_blocos(linhas, "en")) == [esperado]
+
+
 @pytest.mark.parametrize(
     "linhas",
     [
@@ -145,7 +197,7 @@ def test_textos_diferentes_que_a_distancia_juntou(linhas, esperado):
     ],
 )
 def test_um_balao_so_continua_um_bloco(linhas):
-    assert len(separar_baloes(linhas)) == 1
+    assert len(separar_baloes(linhas, "en")) == 1
 
 
 # ---------- Japonês desenhado numa obra em inglês ----------
@@ -212,7 +264,7 @@ def test_letra_que_a_fonte_nao_tem_e_omitida_e_nao_vira_quadradinho():
         ("KNOCK KNOCK!", "TOC TOC!"),
         ("rustle....", "farfalha...."),
         ("Ouch!", "Ai!"),
-        ("SNUGGLE", "SE ACONCHEGA"),
+        ("SNUGGLE", "ACONCHEGO"),
         ("INHALE EXHALE", "INSPIRA EXPIRA"),
         ("COUGH COUGH HAA", "COF COF HAA"),  # som da lista com outro que fica igual
         ("STROKE STRO TROKE", "ACARICIA ACARICIA ACARICIA"),  # pedaços mal lidos do mesmo som
@@ -232,9 +284,26 @@ def test_sons_desenhados_tem_traducao_pronta(original, traducao):
     assert falas_curtas.traducao_pronta(original, "en") == traducao
 
 
+@pytest.mark.parametrize("lido, traducao", [
+    # Sons desenhados de verdade, com o que a leitura entendeu (whisper, slide, grab, shock, grope…).
+    ("uhisper", "sussurra"), ("SUIDE", "DESLIZA"), ("Gvab", "Agarra"), ("SHCCK", "CHOQUE"), ("Cirope", "Apalpa"),
+    ("ffug", "abraça"), ("Flug", "Abraça"), ("MELT", "DERRETE"),
+    ("STGMP", "PISA"), ("panf", "arf"), ("Hufl...", "Arf..."), ("Carogs", "Acaricia"), ("TREMMBLE TREMMBLE", "TREME TREME"),
+    ("dlick dlick", "clic clic"), ("slunp", "slurp"), ("SHUDDEN", "TREME"), ("CRAB", "AGARRA"),
+])
+def test_som_desenhado_mal_lido(lido, traducao):
+    assert falas_curtas.traducao_pronta(lido, "en") == traducao
+
+
+@pytest.mark.parametrize("fala", ["SEOM", "GABIN", "LUCE!", "Arnolfo", "WHAT", "CRABS", "dtrg", "YUNA", "HOLD", "WAITT", "aorg"])
+def test_palavra_que_nao_e_som_mal_lido(fala):
+    assert falas_curtas.traducao_pronta(fala, "en") is None
+
+
 def test_fala_comum_nao_vira_som():
     assert falas_curtas.traducao_pronta("Click the button", "en") is None
-    assert falas_curtas.traducao_pronta("BRR BRR", "en") is None
+    assert falas_curtas.traducao_pronta("BRR BRR", "en") == "BRR BRR"
+    assert falas_curtas.traducao_pronta("ANGRY?", "en") is None  # pergunta: o tradutor vê com quem
     assert falas_curtas.traducao_pronta("SHAKE SHANE", "en") is None  # Shane é um nome
     assert falas_curtas.traducao_pronta("HE...", "en") is None  # "Ele...", não uma risada
     assert falas_curtas.traducao_pronta("lick it clean now", "en") is None

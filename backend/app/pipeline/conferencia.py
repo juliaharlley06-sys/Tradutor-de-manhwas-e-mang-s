@@ -219,6 +219,7 @@ _COM_SUBSTANTIVO = (  # "quais comidas" anda junto; "qual é", "que ele" não
 )
 _INTERROGATIVOS = r"o que|quem|aonde|onde|(?:de|com|para|pra|por) (?:onde|quem|que)|como|qual|quais|quando|quanto|at[ée] (?:onde|quando)"
 # O que o modelo traduz ao pé da letra e em português é outra coisa: (no original, o que sai, o certo).
+_DESDIZER = r"\bt(?:ak(?:e|es|ing)|ook) (?:(?:it|that|this) )?back\b"
 _AO_PE_DA_LETRA = [
     (re.compile(original, re.IGNORECASE), re.compile(errado, re.IGNORECASE), certo)
     for original, errado, certo in (
@@ -231,6 +232,11 @@ _AO_PE_DA_LETRA = [
         (r"\bwonder what\b", r"\bserá que ([^.?!…]+) o quê(?=\W*$)", r"o que será que \1"),
         (r"\bwonder\b", rf"\bserá que(?:\.{{2,}}|,)\s*({_INTERROGATIVOS})\b", r"\1"),
         (r"\blet (?:go of )?me\b", r"\b((?:solt|larg)(?:a|e|ue|ar)) eu\b(?=\s*(?:[,.!?…]|$))", r"me \1"),
+        # "You can't take that back!" → "Você não pode tirar isso de volta!"
+        (_DESDIZER, r"\btirar isso de volta\b", "voltar atrás"),
+        (_DESDIZER, r"\btir([aeo]) isso de volta\b", r"retir\1 o que disse"),
+        (_DESDIZER, r"\btir(ar|[aeo])(?= o que\b)", r"retir\1"),
+        (_DESDIZER, r"\bretrato\b", "retiro"),
     )
 ]
 
