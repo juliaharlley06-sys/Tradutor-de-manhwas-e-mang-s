@@ -1,42 +1,25 @@
-"""Tradução pronta para falas curtas ("Hey.", "Yeah.", "B-but...", "Really?!").
+"""Tradução pronta para sons desenhados, interjeições e falas curtas.
 
-O tradutor gratuito inventa muito em textos de uma ou duas palavras ("Hey." virava "Olá. O que
-foi?", "Really?" virava "Sério? - Sim."). Para essas, uma lista feita à mão funciona melhor.
+Num som sozinho o tradutor não tem em que se apoiar e às vezes inventa ("STROKE", um carinho, virava "DERRAME").
+Para esses, uma lista feita à mão funciona melhor. Em inglês, fala curta de verdade ("EXCUSE ME?!", "YEAH!") vai
+para o tradutor, que vê as falas em volta: "COMO É QUE É?!" numa briga, não "COM LICENÇA?!".
 
-Mantém a pontuação e a gagueira do original ("B-BUT...!" → "M-MAS...!") e a caixa alta.
-Interjeições e sons ("Hmmm", "Huff", "Ah") ficam como estão.
+Mantém a pontuação e a gagueira do original ("O-OUCH!" → "A-AI!") e a caixa alta.
+Interjeições e sons que são iguais em português ("Hmmm", "Ah") ficam como estão.
 """
 
 import re
+from difflib import SequenceMatcher
+
+from app.pipeline.dicionario import frequencia
 
 # Chave: a fala sem pontuação, em minúsculas e sem gagueira.
 _EN = {
-    "hey": "Ei", "hey hey": "Ei, ei", "hey you": "Ei, você", "yeah": "É", "yeah yeah": "Tá, tá",
-    "yep": "Aham", "yup": "Aham", "yes": "Sim", "no": "Não", "nope": "Não", "no no": "Não, não",
-    "no way": "Não pode ser", "but": "Mas", "and": "E", "so": "Então", "or": "Ou", "what": "O quê",
-    "huh": "Hã", "eh": "Hein", "really": "Sério", "seriously": "Sério", "for real": "Sério",
-    "is that so": "É mesmo", "i see": "Entendi", "right": "Certo", "okay": "Tá bom", "ok": "Tá bom",
-    "fine": "Tudo bem", "alright": "Tudo bem", "all right": "Tudo bem", "good": "Ótimo",
-    "wait": "Espera", "wait a minute": "Espera aí", "hold on": "Espera aí", "stop": "Para",
-    "sorry": "Desculpa", "i'm sorry": "Desculpa", "thanks": "Obrigado", "thank you": "Obrigado",
-    "please": "Por favor", "excuse me": "Com licença", "hello": "Olá", "hi": "Oi", "bye": "Tchau",
-    "goodbye": "Adeus", "why": "Por quê", "who": "Quem", "where": "Onde", "when": "Quando",
-    "how": "Como", "me": "Eu", "me too": "Eu também", "you": "Você", "here": "Aqui",
-    "there": "Ali", "now": "Agora", "help": "Socorro", "look": "Olha", "listen": "Escuta",
-    "come on": "Qual é", "let's go": "Vamos", "go": "Vai", "run": "Corre", "hurry": "Rápido",
-    "damn": "Droga", "dammit": "Droga", "damn it": "Droga", "shit": "Merda", "crap": "Droga",
-    "of course": "Claro", "sure": "Claro", "what is it": "O que foi", "what's wrong": "O que houve",
-    "what happened": "O que aconteceu", "what's this": "O que é isso", "what the": "Mas o quê",
-    "what the hell": "Mas que diabos", "oh my god": "Meu Deus", "my god": "Meu Deus",
-    "oh my": "Nossa", "wow": "Uau", "whoa": "Opa", "oops": "Opa", "yay": "Eba", "ouch": "Ai",
-    "ow": "Ai", "this": "Isto", "that": "Aquilo", "this is": "Este é", "that's": "Isso é",
-    "to be continued": "Continua", "the end": "Fim", "end": "Fim", "idiot": "Idiota",
-    "liar": "Mentiroso", "impossible": "Impossível", "of course not": "Claro que não",
-    "not really": "Na verdade, não", "maybe": "Talvez", "probably": "Provavelmente",
-    "never": "Nunca", "never mind": "Deixa pra lá", "forget it": "Esquece", "enough": "Chega",
-    "shut up": "Cala a boca", "get out": "Sai daqui", "welcome": "Bem-vindo", "congratulations": "Parabéns",
-    "woah": "Opa", "welcome back": "Bem-vindo de volta", "welcome home": "Bem-vindo de volta",
+    "to be continued": "Continua", "the end": "Fim", "end": "Fim", "wow": "Uau", "whoa": "Opa", "woah": "Opa",
+    "oops": "Opa", "yay": "Eba", "ouch": "Ai", "ow": "Ai", "oi": "Ei", "oy": "Ei",
 }
+# Palavras cortadas no meio ("WAI-", "WH-?!"). As outras ficam com `terminar_pedaco`.
+_CORTADAS = {"w": "O q", "wh": "O q", "wha": "O qu", "wai": "Espe", "sto": "Par"}
 # Onomatopeias e ações desenhadas ("CLICK", "Yawn", "Ding dong"). O tradutor trocava por frases
 # ("CLICK" → "CLIQUE NELES.", "Ding dong" → "O quê?", "THROW" → "ATIRA."). Repetidas ("CLICK CLICK",
 # "Beep beep") viram a tradução repetida; sem ponto final inventado.
@@ -48,8 +31,8 @@ _SONS_EN = {
     "kick": "Chute", "splash": "Splash", "drip": "Pinga", "drop": "Cai", "rustle": "Farfalha",
     "rattle": "Chacoalha", "creak": "Rangido", "squeak": "Rangido", "zip": "Zip", "whoosh": "Vush",
     "swish": "Vush", "flap": "Flap", "flutter": "Esvoaça", "buzz": "Bzz", "vibrate": "Vibra",
-    "yawn": "Bocejo", "sniff": "Fungada", "sob": "Soluço", "sniffle": "Fungada", "cough": "Cof",
-    "gulp": "Glup", "gasp": "Arfa", "pant": "Arfa", "giggle": "Risadinha", "chuckle": "Risadinha",
+    "yawn": "Bocejo", "sniff": "Snif", "sob": "Soluço", "sniffle": "Snif", "cough": "Cof",
+    "pant": "Arf", "giggle": "Risadinha", "chuckle": "Risadinha",
     "smile": "Sorriso", "grin": "Sorriso", "smirk": "Sorrisinho", "blush": "Cora", "nod": "Acena",
     "shake": "Treme", "shiver": "Treme", "tremble": "Treme", "twitch": "Treme", "flinch": "Estremece",
     "shock": "Choque", "stare": "Encara", "glare": "Encara", "glance": "Olha", "peek": "Espia",
@@ -58,14 +41,43 @@ _SONS_EN = {
     "sneak": "Esgueira", "tiptoe": "Pé ante pé", "step": "Passo", "stomp": "Pisa", "thrust": "Estoca",
     "turn": "Vira", "spin": "Gira", "lick": "Lambe", "kiss": "Beijo", "suck": "Chupa", "slurp": "Slurp",
     "chu": "Chu", "throb": "Pulsa", "pulse": "Pulsa", "squish": "Esmaga", "rub": "Esfrega",
-    "stroke": "Acaricia", "stir": "Mexe", "drag": "Arrasta", "fall": "Cai", "thrash": "Debate-se",
+    "stroke": "Acaricia", "stir": "Mexe", "drag": "Arrasta", "fall": "Cai", "thrash": "Se debate",
     "jolt": "Sobressalto", "startle": "Sobressalto", "stiff": "Trava", "freeze": "Congela",
     "pop": "Pop", "snap": "Estalo", "crack": "Crack", "tick": "Tique", "tock": "Taque", "ding ding": "Dim-dim",
+    "clatter": "Trec", "squelch": "Chlep", "plop": "Plof", "flop": "Plof", "bump": "Tum", "badump": "Tu-tum",
+    "ba dump": "Tu-tum", "crunch": "Croc", "munch": "Nhac", "chomp": "Nhac", "swoosh": "Vush", "fwip": "Fwip",
+    "vroom": "Vrum", "clap": "Clap", "ping": "Ping", "chirp": "Piu", "meow": "Miau", "woof": "Au-au", "hic": "Hic",
+    "huff": "Arf", "puff": "Puf", "wheeze": "Arfa", "inhale": "Inspira", "exhale": "Expira", "ahem": "Aham",
+    "mutter": "Murmura", "mumble": "Murmura", "murmur": "Murmura", "whisper": "Sussurra", "grumble": "Resmunga",
+    "whimper": "Choraminga", "whine": "Choraminga", "squeal": "Gritinho", "groan": "Grunhido", "moan": "Gemido",
+    "growl": "Rosnado", "roar": "Rugido", "chatter": "Burburinho", "silence": "Silêncio",
+    "shudder": "Treme", "quiver": "Treme", "wobble": "Balança", "sway": "Balança", "swing": "Balança",
+    "grope": "Apalpa", "gropes": "Apalpa", "caress": "Acaricia", "clench": "Aperta", "press": "Aperta",
+    "poke": "Cutuca", "pinch": "Belisca", "tickle": "Cócegas", "scratch": "Coça", "bite": "Morde",
+    "nibble": "Mordisca", "chew": "Mastiga", "swallow": "Engole", "drool": "Baba", "touch": "Toca",
+    "snuggle": "Se aconchega", "cuddle": "Se aconchega", "nuzzle": "Se aconchega", "cling": "Se agarra",
+    "fidget": "Se remexe", "squirm": "Se contorce", "writhe": "Se contorce", "wriggle": "Se contorce",
+    "struggle": "Se debate", "lean": "Se inclina", "stretch": "Se espreguiça", "slide": "Desliza",
+    "slip": "Escorrega", "trip": "Tropeça", "stumble": "Tropeça", "slump": "Desaba", "collapse": "Desaba",
+    "jump": "Pula", "shove": "Empurra", "yank": "Puxa", "rip": "Rasga", "tear": "Rasga", "peel": "Descola",
+    "flip": "Vira", "wipe": "Limpa", "pour": "Despeja", "crumple": "Amassa", "scribble": "Rabisca",
+    "stab": "Crava", "spread": "Abre", "wink": "Piscadela", "blink": "Pisca", "pout": "Faz bico",
+    "sparkle": "Brilha", "shine": "Brilha", "glint": "Brilha", "gleam": "Brilha", "twinkle": "Brilha",
+    "sweat": "Suor", "sweating": "Suando", "chill": "Calafrio", "chills": "Calafrios", "dizzy": "Tontura",
+    "startled": "Susto", "gloom": "Desânimo", "smooch": "Smack", "snatch": "Puxa", "tighten": "Aperta",
 }
+# Interjeições que em português se escrevem de outro jeito, também esticadas ("HUUUH?!"). "UM..." parecia o número.
+_INTERJEICOES = [
+    (re.compile(padrao, re.IGNORECASE), traducao)
+    for padrao, traducao in (
+        ("h+u+h+", "Hã"), ("u+h*m+", "Hum"), ("e+r+m*", "É"), ("p+h+e+w+", "Ufa"), ("s+i+g+h+", "Suspiro"),
+        ("h+m+p+h+", "Hunf"), ("g+a+s+p+", "Arfa"), ("g+u+l+p+", "Glup"),
+    )
+]
 # Sons e interjeições que funcionam iguais em português.
 _SONS = re.compile(
-    r"^(a+h+|o+h+|u+h+|e+h+|h+m+|h+u+h*|u+g+h+|h+u+f+|p+h+e+w+|t+s+k+|a+r+g+h+|g+r+|h+e+(h+e+)*h*|"
-    r"a?h+a+(h+a+)*h*|e?h+e+(h+e+)*h*|k+y+a+|e+k+|m+m+|u+m+|s+i+g+h+|g+a+s+p+|g+u+l+p+|w+a+h+|a+a+h+|n+g+h+)$",
+    r"^(a+h+|o+h+|u+h+|e+h+|h+m+|h+u+|u+g+h+|t+s+k+|t+c+h+|a+r+g+h+|a+c+k+|a+g+h+|g+r+|h+e+h+(e+h*)*|"
+    r"a?h+a+(h+a+)*h*|e+h+e+(h+e+)*h*|(f+u+)+|k+y+a+h*|e+k+|m+m+|m+h+m*|m+p+h+|w+a+h+|a+a+h+|n+g+h+|p+f+t*)$",
     re.IGNORECASE,
 )
 _JA = {
@@ -84,7 +96,11 @@ _KO = {
 _LISTAS = {"en": _EN, "ja": _JA, "ko": _KO}
 
 _PONTUACAO_FINAL = re.compile(r"[\s.!?…~,。！？、‥・―—-]*$")
-_GAGUEIRA = re.compile(r"^(?:([^\W\d_])-)+(?=[^\W\d_])", re.IGNORECASE)
+# "B-BUT", "W-W-WAIT", "WH- WHAT", "TH... THAT": o pedaço é o começo da palavra ("S-RANK", "T-SHIRT" não são).
+_GAGUEIRA = re.compile(
+    r"^(?:([^\W\d_])-\s*(?=\1)|([^\W\d_]{2,3})-\s*(?=\2[^\W\d_])|(th|wh|sh|ch|st|bu|re|wa)(?:\.{2,}|…)\s*(?=\3[^\W\d_]))+",
+    re.IGNORECASE,
+)
 
 
 def gaguejar(traducao: str, original: str) -> str:
@@ -92,7 +108,7 @@ def gaguejar(traducao: str, original: str) -> str:
     gagueira = _GAGUEIRA.match(original.strip())
     if not gagueira or not traducao[:1].isalpha():
         return traducao
-    vezes = gagueira.group(0).count("-")
+    vezes = max(1, gagueira.group(0).count("-"))
     return f"{traducao[0]}-" * vezes + traducao
 
 
@@ -100,6 +116,27 @@ def tirar_gagueira(texto: str) -> str:
     """"B-BUT I..." → "BUT I..." (o tradutor se confunde com a gagueira)."""
     texto = texto.strip()
     return _GAGUEIRA.sub("", texto, count=1)
+
+
+_PEDACO = re.compile(r"\W*([^\W\d_]{1,4})-\W*")
+
+
+def pedaco_de_palavra(texto: str) -> str | None:
+    """O começo de uma palavra que ficou no meio, sozinho no balão ("TH-", "WAI-!"). Som não conta ("HAA-")."""
+    achado = _PEDACO.fullmatch(texto.strip())
+    return achado[1] if achado and traducao_pronta(achado[1], "en") is None else None
+
+
+def terminar_pedaco(texto: str, vizinhas: list[tuple[str, str]]) -> str | None:
+    """A tradução de um pedaço de palavra, tirada da fala vizinha (original, tradução) que diz a palavra inteira:
+    "TH-" ao lado de "THIS IS..." ("ISTO É...") → "IS-". None se nenhuma diz."""
+    pedaco = pedaco_de_palavra(texto)
+    for original, traducao in vizinhas:
+        palavra = re.search(r"[^\W\d_]+", tirar_gagueira(original))
+        traduzida = re.search(r"[^\W\d_]+", tirar_gagueira(traducao))
+        if pedaco and palavra and traduzida and len(palavra[0]) > len(pedaco) and palavra[0].lower().startswith(pedaco.lower()):
+            return texto.replace(pedaco, _mesma_caixa(traduzida[0][: len(pedaco)], pedaco), 1)
+    return None
 
 
 def traducao_pronta(texto: str, idioma: str) -> str | None:
@@ -113,9 +150,11 @@ def traducao_pronta(texto: str, idioma: str) -> str | None:
     nucleo = _GAGUEIRA.sub("", miolo)
     if not nucleo:
         return None
-    if idioma == "en" and _SONS.match(nucleo):
-        return limpo  # interjeição ou som: fica igual
+    if idioma == "en" and all(map(_SONS.match, re.findall(r"[^\W\d_]+", nucleo) or [""])):
+        return limpo  # só interjeições e sons ("AH... AHAHA."): fica igual
     traducao = _LISTAS.get(idioma, {}).get(nucleo.lower().replace("’", "'"))
+    if idioma == "en":
+        traducao = _interjeicao(nucleo) or (_CORTADAS.get(nucleo.lower()) if "-" in pontuacao else None) or traducao
     if traducao is None and idioma == "en":
         som = _som_desenhado(nucleo)
         if som is not None:
@@ -127,20 +166,43 @@ def traducao_pronta(texto: str, idioma: str) -> str | None:
 
 
 def e_som(palavra: str) -> bool:
-    """Interjeição ou som ("Ahaha", "Argh", "Hmm") que fica igual em português."""
-    return bool(_SONS.match(palavra.strip()))
+    """Interjeição ou som ("Ahaha", "Argh", "Uhmm")."""
+    return bool(_SONS.match(palavra.strip()) or _interjeicao(palavra.strip()))
+
+
+def _interjeicao(palavra: str) -> str | None:
+    return next((traducao for padrao, traducao in _INTERJEICOES if padrao.fullmatch(palavra)), None)
+
+
+def _som(palavra: str) -> str | None:
+    return _SONS_EN.get(palavra) or _interjeicao(palavra) or (palavra.capitalize() if _SONS.match(palavra) else None)
+
+
+def _mais_parecido(palavra: str, sons: list[str]) -> str | None:
+    """O som de que a palavra é um pedaço mal lido ("SNIFF SNIRN SLIFF"). Palavra de verdade não conta."""
+    if frequencia(palavra, "en") >= 3:
+        return None
+    nota, som = max((SequenceMatcher(None, palavra, s).ratio(), s) for s in sons)
+    return som if nota >= 0.4 else None
 
 
 def _som_desenhado(nucleo: str) -> str | None:
     """"CLICK" → "CLIC", "Beep beep" → "Bip bip", "ding dong" → "Ding-dong", "beep CLICK" → "bip
-    CLIC" (None se alguma palavra não for um som da lista). Mantém a caixa de cada palavra."""
+    CLIC" (None se alguma palavra não for um som). Mantém a caixa de cada palavra."""
     junto = " ".join(nucleo.lower().replace("-", " ").split())
     if junto in _SONS_EN:
         return _mesma_caixa(_SONS_EN[junto], nucleo)
-    originais = nucleo.replace("-", " ").split()
-    if not originais or any(o.lower() not in _SONS_EN for o in originais):
+    originais = [o for o in re.split(r"[\s\-.,!~…]+", nucleo) if o]
+    sons = [o.lower() for o in originais if o.lower() in _SONS_EN]
+    if not sons:
         return None
-    traduzidas = [_mesma_caixa(_SONS_EN[o.lower()], o) for o in originais]
+    traduzidas = []
+    for original in originais:
+        palavra = original.lower()
+        som = _som(palavra) or _som(_mais_parecido(palavra, sons) or "")
+        if som is None:
+            return None
+        traduzidas.append(_mesma_caixa(som, original))
     # Som repetido sem caixa alta: só o primeiro com maiúscula ("Beep beep" → "Bip bip").
     for i in range(1, len(traduzidas)):
         if not originais[i].isupper():

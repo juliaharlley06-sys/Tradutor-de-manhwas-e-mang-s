@@ -152,4 +152,11 @@ def extrair_paginas(arquivos: list[tuple[str, BinaryIO]]) -> list[PaginaExtraida
         raise ErroImportacao(
             "Nenhuma página foi encontrada. Envie um arquivo CBZ, ZIP ou PDF, ou imagens PNG/JPEG."
         )
-    return paginas
+    maior = max(p.largura * p.altura for p in paginas)
+    return [p for p in paginas if not e_icone(p.largura, p.altura, maior)]
+
+
+def e_icone(largura: int, altura: int, maior: int) -> bool:
+    """Ícone de site (24×24, 48×48…) que o navegador salvou na mesma pasta das páginas. `maior` = área da
+    maior página do capítulo."""
+    return max(largura, altura) <= 200 and largura * altura < 0.02 * maior

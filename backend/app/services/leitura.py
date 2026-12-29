@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -11,7 +12,8 @@ from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.models.tabelas import Bloco, Capitulo, Pagina
 from app.pipeline.importacao import ErroImportacao
-from app.pipeline.ocr import IDIOMAS, BlocoDetectado, leitor, ordenar_blocos
+from app.pipeline.ocr import IDIOMAS, BlocoDetectado, leitor
+from app.pipeline.ordem_leitura import e_manga, e_tira, ordenar
 from app.services import tarefas
 
 
@@ -51,21 +53,31 @@ def marcar_limpeza_desatualizada(pagina: Pagina) -> None:
     marcar_insercao_desatualizada(pagina)
 
 
+@lru_cache(maxsize=64)
+def _e_manga(arquivos: tuple[str, ...]) -> bool:
+    return e_manga([DATA_DIR / a for a in arquivos])
+
+
+def na_ordem_de_leitura(pagina: Pagina, blocos: list, idioma: str | None) -> list:
+    """Os textos (blocos do banco ou recém-lidos) na ordem em que se lê a página. Mangá é lido da direita para a
+    esquerda, também em inglês."""
+    da_direita = idioma == "ja"
+    if idioma == "en" and len(blocos) > 1 and not e_tira(pagina.largura, pagina.altura):
+        da_direita = _e_manga(tuple(p.arquivo for p in pagina.capitulo.paginas if not p.propaganda))
+    return ordenar(blocos, da_direita)
+
+
 def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:
     """Recalcula a ordem de leitura dos blocos de uma página."""
-    blocos = db.scalars(select(Bloco).where(Bloco.pagina_id == pagina_id)).all()
-    if idioma:
-        ordenados = ordenar_blocos(blocos, idioma)  # usa só x, y, largura e altura
-    else:
-        ordenados = sorted(blocos, key=lambda b: (b.y, b.x))
-    for posicao, bloco in enumerate(ordenados, start=1):
+    blocos = list(db.scalars(select(Bloco).where(Bloco.pagina_id == pagina_id)).all())
+    for posicao, bloco in enumerate(na_ordem_de_leitura(db.get(Pagina, pagina_id), blocos, idioma), start=1):
         bloco.ordem = posicao
 
 
 def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -> None:
     """Lê o texto de todas as páginas do capítulo (pulando as já lidas, se refazer=False, e as
-    páginas de propaganda repetidas)."""
-    from app.services.propaganda import marcar_propaganda
+    páginas repetidas). No fim, tira as páginas que são só créditos do grupo."""
+    from app.services.propaganda import aprender_grupo, marcar_propaganda, tirar_paginas_do_grupo
 
     with SessionLocal() as db:
         capitulo = db.get(Capitulo, capitulo_id)
@@ -88,7 +100,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
         total = len(capitulo.paginas)
         propagandas = sum(1 for p in capitulo.paginas if p.propaganda)
     pulei = (
-        f" Pulei {plural(propagandas, 'página de propaganda repetida', 'páginas de propaganda repetidas')}."
+        f" Pulei {plural(propagandas, 'página que não é da história', 'páginas que não são da história')}."
         if propagandas
         else ""
     )
@@ -125,6 +137,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
                 pagina = db.get(Pagina, pagina_id)
                 if pagina is None:  # capítulo apagado no meio da leitura
                     raise ErroImportacao("O capítulo foi apagado durante a leitura.")
+                detectados = na_ordem_de_leitura(pagina, detectados, idioma)
                 for antigo in db.scalars(select(Bloco).where(Bloco.pagina_id == pagina_id)).all():
                     db.delete(antigo)
                 for ordem, detectado in enumerate(detectados, start=1):
@@ -135,6 +148,10 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
             textos_encontrados += len(detectados)
     finally:
         leitor.trava.release()
+    aprender_grupo(obra_id)
+    tiradas = tirar_paginas_do_grupo(capitulo_id)
+    if tiradas:
+        pulei += f" Tirei {plural(tiradas, 'página', 'páginas')} de créditos do grupo."
 
     tarefas.atualizar(
         tarefa_id,

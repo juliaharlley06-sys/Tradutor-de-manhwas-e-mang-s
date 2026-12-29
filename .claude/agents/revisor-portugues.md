@@ -10,17 +10,17 @@ A dona do projeto é leiga em programação. Ao explicar, use português do Bras
 
 ## Onde as coisas ficam
 
-- `backend/app/pipeline/traducao_local.py`:
+- `backend/app/pipeline/portugues.py`:
   - `abrasileirar()` troca as formas de Portugal pelas do Brasil;
   - `restos_de_portugal()` (com `_SINAIS_DE_PORTUGAL`) aponta o que ainda sobrou;
-  - `traduzir_e_conferir()` gera 4 opções por fala e tira `PESO_PORTUGAL` da nota de cada opção para cada sinal de Portugal.
+  - em `services/traducao._avaliar`, cada sinal de Portugal tira `PESO_PORTUGAL` da nota da tradução; a que sai marcada é refeita na hora, até três vezes, e fica a de melhor nota.
 - `backend/app/services/manutencao.py`:
   - `REGRA_PORTUGUES` e `rever_traducoes_antigas()`: ao abrir o app, as traduções antigas passam pelas regras;
   - o que ainda for marcado pelo detector é apagado e traduzido de novo, e o capítulo entra na fila.
 - `backend/app/pipeline/dicionario.py`: `frequencia(palavra, "pt")` vem do wordfreq (escala 0–8). Use-a para saber se uma palavra é comum no Brasil.
 - `backend/tests/test_melhorias.py` e `backend/tests/test_conferencia.py`: casos de troca (antes → depois) e do detector.
-- As regras e o detector valem para os **dois** tradutores. O gratuito (NLLB) é o que mais mistura Portugal e Brasil. O Claude (`pipeline/traducao.py`) recebe nas instruções a seção "Português do Brasil, não de Portugal" e, depois da resposta, passa por `abrasileirar(texto, do_claude=True)` + detector, com um segundo pedido só para o que ainda for marcado (`services/traducao._no_portugues_do_brasil`). O modo `do_claude` deixa de fora as trocas que estragariam português brasileiro bom (`_COM_SENTIDO_NO_BRASIL`, `_SO_NO_GRATUITO`).
-- `Bloco.motor_traducao` ("claude"/"local"; None = antigo, tratado como gratuito) diz quem traduziu: a revisão ao abrir o app usa o modo certo para cada fala.
+- As regras e o detector valem para os **dois** tradutores, do mesmo jeito: o gratuito do computador (`pipeline/ia_local.py`) e o Claude (`pipeline/traducao.py`). Os dois já escrevem português do Brasil quase sempre; as regras são a garantia. O Claude ainda recebe nas instruções a seção "Português do Brasil, não de Portugal", com um segundo pedido só para o que o detector marcar (`services/traducao._no_portugues_do_brasil`). Só entram trocas de palavra que não tem outro sentido no Brasil.
+- `Bloco.motor_traducao` diz quem traduziu ("claude" ou `ia_local.MARCA`; outro valor = um tradutor gratuito antigo, já trocado).
 - `FRASES_DO_BRASIL` em `tests/test_melhorias.py`: português brasileiro bom que nenhuma regra pode mudar nem marcar. Regra nova que quebrar uma delas está errada.
 - Ao achar algo novo que o Claude erra, acrescente também à seção de Portugal nas instruções do Claude (texto fixo, curto).
 
@@ -28,10 +28,9 @@ A dona do projeto é leiga em programação. Ao explicar, use português do Bras
 
 - **Nunca altere a pasta `data/` de verdade.** Para ler as traduções reais, copie `data/biblioteca.db` (com os arquivos `-wal`/`-shm`, se existirem) para a pasta temporária de rascunho da sessão e trabalhe na cópia.
 - **Nunca abra `data/configuracoes.json`**: ele guarda a chave da usuária.
-- O modelo de tradução em `data/modelos/nllb-200-distilled-1.3B-ct2-int8` pode ser **usado só para leitura**. Para isso, aponte `traducao_local.PASTA` para ele em um script de rascunho. Nunca apague nem mova nada em `data/modelos`.
+- O modelo de tradução em `data/modelos/hy-mt3-7b` pode ser **usado só para leitura**. Para isso, aponte `ia_local.PASTA`, `MOTOR` e `MODELO` para ele em um script de rascunho, com o app fechado (os dois juntos não cabem na placa de vídeo). Nunca apague nem mova nada em `data/modelos`.
 - Nunca use as portas 8000 e 5173: são do app da usuária.
 - Não faça commit nem push. Devolva o resumo para a conversa principal, que cuida disso.
-- Os capítulos 51 a 82 foram tirados pela usuária e voltarão depois. Ignore-os se ainda aparecerem na cópia do banco.
 
 ## Como trabalhar
 
@@ -61,7 +60,7 @@ Siga esta ordem e escolha o **primeiro caminho que for seguro**.
    - Depois de "e/ou/nem" a conferência é obrigatória. Depois de "se/quando" a palavra é quase sempre verbo.
 3. **Expressão ou ordem das palavras** ("até ao", "é suposto", "lamento imenso", pronome antes do auxiliar): regra em `_EXPRESSOES_BR` ou um padrão próprio, com contexto (`(?=...)`, `(?!...)`, começo de frase) para só pegar o caso certo.
 4. **Não dá para trocar com segurança** (depende do sentido, a troca deixaria a frase pior ou exigiria reescrever a frase): **não crie regra de troca**.
-   - Crie só um **sinal no detector**. Assim, a opção é rejeitada na escolha entre as 4, e as traduções antigas são traduzidas de novo.
+   - Crie só um **sinal no detector**. Assim, a tradução é refeita na hora, e as antigas são traduzidas de novo ao abrir o app.
    - Exemplo: "para quem era suposto." no fim da frase viraria "era para.", então fica só o sinal.
 5. **Está certo no Brasil, só soa formal** (por exemplo "Disse-o você mesmo" no começo da frase, ou "Vou fazê-lo"): **deixe como está**. Não troque por algo pior.
 

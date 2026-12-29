@@ -87,7 +87,7 @@ export function Glossarios() {
           <div className="pt-2">
             <EstadoComMascote titulo="Os glossários estão esperando" etiqueta="caderninho novo">
               <p>
-                Os termos aparecem aqui sozinhos quando você traduz um capítulo: nomes de personagens, lugares e palavras
+                Os termos aparecem aqui sozinhos quando você traduz um capítulo: nomes de personagens, lugares e golpes
                 que se repetem. Você não precisa fazer nada ♡
               </p>
             </EstadoComMascote>

@@ -6,6 +6,7 @@ import pytest
 
 from app.core.db import Base, SessionLocal, engine, migrar
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
+from app.pipeline import ia_local
 from app.services import configuracoes, fila, tempo
 
 
@@ -37,7 +38,8 @@ def _capitulo(db, lido=False, pronto=False) -> Capitulo:
         if lido or pronto:
             for n in range(3):
                 db.add(Bloco(pagina_id=pagina.id, ordem=n, texto_original="HELLO THERE.", x=0, y=0, largura=5,
-                             altura=5, confianca=0.95, vertical=False, traducao="OLÁ." if pronto else None))
+                             altura=5, confianca=0.95, vertical=False, traducao="OLÁ." if pronto else None,
+                             motor_traducao=ia_local.MARCA if pronto else None))
     db.commit()
     db.refresh(capitulo)
     return capitulo
@@ -50,7 +52,7 @@ def test_estimativa_pelo_que_falta():
         assert tempo.pendente(novo) == pytest.approx(
             {"leitura": 4.0, "traducao": 4.0 * r["textos_por_mp"], "limpeza": 4.0, "insercao": 4.0}
         )
-        esperado = (i["leitura"] + 4 * r["leitura"] + i["traducao_local"] + 4 * r["textos_por_mp"] * r["traducao_local"]
+        esperado = (i["leitura"] + 4 * r["leitura"] + i[tempo._GRATUITO] + 4 * r["textos_por_mp"] * r[tempo._GRATUITO]
                     + i["limpeza"] + 4 * r["limpeza"] + i["insercao"] + 4 * r["insercao"])
         assert tempo.segundos_estimados(novo) == round(esperado)
         assert tempo.segundos_estimados(novo, "claude") < tempo.segundos_estimados(novo, "local")
@@ -62,11 +64,15 @@ def test_estimativa_pelo_que_falta():
 
 
 def test_medidas_viram_media_e_mudam_a_estimativa(monkeypatch):
-    tempo.registrar("limpeza", 2.0)
-    assert configuracoes.tempos_medidos()["limpeza"] == 2.0
-    tempo.registrar("limpeza", 4.0)
-    assert configuracoes.tempos_medidos()["limpeza"] == pytest.approx(2.0 * 0.7 + 4.0 * 0.3)
-    assert tempo.taxas()["limpeza"] == pytest.approx(2.6)
+    comum = tempo.CAPITULO_COMUM
+    tempo.registrar("limpeza", 2.0, comum)
+    primeira = tempo.REFERENCIA["limpeza"] * 0.7 + 2.0 * 0.3
+    assert configuracoes.tempos_medidos()["limpeza"] == pytest.approx(primeira)
+    tempo.registrar("limpeza", 4.0, comum * 5)  # um capítulo enorme não pesa mais que um comum…
+    segunda = primeira * 0.7 + 4.0 * 0.3
+    assert tempo.taxas()["limpeza"] == pytest.approx(segunda)
+    tempo.registrar("limpeza", 40.0, comum / 10)  # …e um pequeno pesa menos
+    assert tempo.taxas()["limpeza"] == pytest.approx(segunda * 0.97 + 40.0 * 0.03, abs=1e-3)
 
     # medir: tira o tempo fixo de começar e divide pelo trabalho
     relogio = [100.0]
@@ -79,7 +85,9 @@ def test_medidas_viram_media_e_mudam_a_estimativa(monkeypatch):
 
     tempo.medir("insercao", "local", lambda: {"insercao": 4.0}, etapa)
     monkeypatch.undo()
-    assert feito == [1] and configuracoes.tempos_medidos()["insercao"] == pytest.approx(2.0)
+    peso = 0.3 * 4.0 / comum
+    esperado = tempo.REFERENCIA["insercao"] * (1 - peso) + 2.0 * peso
+    assert feito == [1] and configuracoes.tempos_medidos()["insercao"] == pytest.approx(esperado, abs=1e-3)
 
     # sem trabalho, nada é medido
     tempo.medir("leitura", "local", lambda: {"leitura": 0.0}, lambda: None)

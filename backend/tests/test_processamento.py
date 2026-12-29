@@ -9,16 +9,19 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.main import app
+from app.pipeline import ia_local, ocr
 from app.pipeline import limpeza as motor_limpeza
-from app.pipeline import ocr
-from app.pipeline import traducao_local as local
 from app.pipeline.ocr import BlocoDetectado, Linha
 from app.services import configuracoes, tarefas
+from tests.falsos import IAFalsa
 
 
-def _png():
+def _png(n=0):
+    """Página branca. `n` muda um ponto no canto: página igual a outra do capítulo é tirada dele."""
     buffer = io.BytesIO()
-    Image.new("RGB", (300, 400), "white").save(buffer, format="PNG")
+    imagem = Image.new("RGB", (300, 400), "white")
+    imagem.putpixel((299, 399), (n, n, n))
+    imagem.save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -36,7 +39,11 @@ class LeitorFalso:
         return [BlocoDetectado(20, 20, 181, 31, "HELLO, MY FRIEND!", 0.97, False, [Linha("HELLO, MY FRIEND!", 0.97, caixa)])]
 
 
-class TradutorFalso:
+def _tradutor():
+    return IAFalsa({"Hello, my friend!": ["Olá, meu amigo!"]})
+
+
+class ReconstrutorFalso:
     def __init__(self):
         self.trava = threading.Lock()
 
@@ -49,15 +56,6 @@ class TradutorFalso:
     def descarregar(self):
         pass
 
-    def traduzir_e_conferir(self, textos, idioma):
-        # (tradução, tradução de volta)
-        return [("Olá, meu amigo!", "Hello, my friend!") for _ in textos]
-
-    def traduzir_termos(self, termos, idioma):
-        return {}
-
-
-class ReconstrutorFalso(TradutorFalso):
     def reconstruir(self, recorte, mascara):
         return recorte
 
@@ -66,7 +64,7 @@ class ReconstrutorFalso(TradutorFalso):
 def falsos(monkeypatch):
     leitor = LeitorFalso()
     monkeypatch.setattr("app.services.leitura.leitor", leitor)
-    monkeypatch.setattr(local, "tradutor_local", TradutorFalso())
+    monkeypatch.setattr(ia_local, "tradutor_ia", _tradutor())
     monkeypatch.setattr(motor_limpeza, "reconstrutor", ReconstrutorFalso())
     monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
     configuracoes._gravar({})
@@ -87,7 +85,7 @@ def _capitulo(client, idioma=None):
     obra = client.post("/api/obras", json={"titulo": "Tudo de uma vez", "idioma_original": idioma}).json()
     cap = client.post(
         f"/api/obras/{obra['id']}/capitulos",
-        files=[("arquivos", (f"{n}.png", _png(), "image/png")) for n in (1, 2)],
+        files=[("arquivos", (f"{n}.png", _png(n), "image/png")) for n in (1, 2)],
     ).json()
     return obra, cap
 
@@ -163,7 +161,7 @@ def test_erro_no_meio_para_e_continua_depois(falsos, monkeypatch):
 
         raise ErroImportacao("Sem internet.")
 
-    monkeypatch.setattr(TradutorFalso, "traduzir_e_conferir", quebrar)
+    monkeypatch.setattr(IAFalsa, "traduzir", quebrar)
     with TestClient(app) as client:
         _obra, cap = _capitulo(client, "en")
         tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])
@@ -172,7 +170,7 @@ def test_erro_no_meio_para_e_continua_depois(falsos, monkeypatch):
 
         monkeypatch.undo()  # "a internet voltou"
         monkeypatch.setattr("app.services.leitura.leitor", falsos)
-        monkeypatch.setattr(local, "tradutor_local", TradutorFalso())
+        monkeypatch.setattr(ia_local, "tradutor_ia", _tradutor())
         monkeypatch.setattr(motor_limpeza, "reconstrutor", ReconstrutorFalso())
         monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
         tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])

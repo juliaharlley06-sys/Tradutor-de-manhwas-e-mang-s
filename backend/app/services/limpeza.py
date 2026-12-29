@@ -13,7 +13,7 @@ from app.pipeline import limpeza as motor
 from app.pipeline.importacao import ErroImportacao
 from app.pipeline.marcas import e_anuncio, e_marca_dagua
 from app.services import tarefas
-from app.services.capitulos import pasta_capitulo, sites_do_capitulo
+from app.services.capitulos import paginas_da_historia, pasta_capitulo, sites_do_capitulo
 from app.services.leitura import marcar_insercao_desatualizada
 
 
@@ -53,7 +53,7 @@ def limpar_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids:
             raise ErroImportacao("O capítulo não existe mais.")
         obra_id = capitulo.obra_id
         sites = sites_do_capitulo(capitulo)
-        candidatas = [p for p in capitulo.paginas if pagina_ids is None or p.id in pagina_ids]
+        candidatas = [p for p in paginas_da_historia(capitulo) if pagina_ids is None or p.id in pagina_ids]
         if candidatas and all(p.ocr_feito_em is None for p in candidatas):
             raise ErroImportacao("Leia o texto do capítulo antes de limpar.")
         paginas = [

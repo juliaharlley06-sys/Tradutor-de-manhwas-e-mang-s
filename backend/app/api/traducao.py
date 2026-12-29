@@ -10,7 +10,6 @@ from app.models import schemas
 from app.models.tabelas import Capitulo, Obra, Termo
 from app.pipeline import ia_local
 from app.pipeline import traducao as motor
-from app.pipeline import traducao_local as local
 from app.pipeline.importacao import ErroImportacao
 from app.services import configuracoes
 from app.services.traducao import traduzir_capitulo
@@ -42,15 +41,14 @@ def motor_padrao(claude_configurado: bool) -> str:
 
 def _configuracao() -> schemas.ConfiguracaoIA:
     configurada, origem, final = acesso_claude()
-    gratuito = ia_local if ia_local.ligada() else local
     return schemas.ConfiguracaoIA(
         configurada=configurada,
         origem=origem,
         final_da_chave=final,
         modelo=motor.MODELO,
         motor=motor_padrao(configurada),
-        local_baixado=gratuito.esta_baixado(),
-        tamanho_local=gratuito.TAMANHO_DOWNLOAD,
+        local_baixado=ia_local.esta_baixado(),
+        tamanho_local=ia_local.TAMANHO_DOWNLOAD,
     )
 
 

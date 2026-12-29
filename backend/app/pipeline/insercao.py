@@ -10,11 +10,14 @@ Para cada texto traduzido (e apagado na limpeza):
    ou se a letra grossa não cabe, usa o estilo seguro (preto no fundo claro, branco no escuro;
    sobre desenho, com contorno da cor oposta).
 
+Se a tradução é igual ao original (um nome, "AHH!", "?!"), volta a letra do próprio artista.
 A imagem limpa nunca é alterada: o resultado é salvo em outro arquivo.
 """
 
 import json
-from dataclasses import dataclass, field
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,6 +26,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from app.pipeline import estilo
+from app.pipeline.limpeza import FOLGA_MARCA_DAGUA, AreaDeTexto, espessura_das_linhas, mascara_da_area
 
 PASTA_FONTES = Path(__file__).resolve().parents[1] / "assets" / "fontes"
 # Uma fonte para cada estilo do original (todas com licença SIL OFL 1.1, que fica ao lado).
@@ -56,16 +60,22 @@ class TextoParaColocar:
     texto: str
     linhas: list[list[list[float]]] = field(default_factory=list)  # caixas das linhas do OCR
     vertical: bool = False  # o original era escrito na vertical (japonês, chinês)
+    igual: bool = False  # a tradução é igual ao original (ver `mesmo_texto`)
 
     @classmethod
     def do_bloco(
-        cls, x: int, y: int, largura: int, altura: int, texto: str, linhas_json: str, vertical: bool = False
+        cls, x: int, y: int, largura: int, altura: int, texto: str, linhas_json: str, vertical: bool = False,
+        igual: bool = False,
     ) -> "TextoParaColocar":
         try:
             linhas = [l["caixa"] for l in json.loads(linhas_json or "[]") if l.get("caixa")]
         except (json.JSONDecodeError, TypeError, KeyError, AttributeError):
             linhas = []
-        return cls(x, y, largura, altura, texto, linhas, vertical)
+        return cls(x, y, largura, altura, texto, linhas, vertical, igual)
+
+    @property
+    def area(self) -> tuple[int, int, int, int]:
+        return self.x, self.y, self.x + self.largura, self.y + self.altura
 
 
 @dataclass
@@ -175,14 +185,54 @@ def _altura_das_linhas(quantidade: int, tamanho: int, fonte: str = "normal") -> 
 
 # ---------- Quebra de linhas e tamanho ----------
 
-def quebrar_linhas(texto: str, tamanho: int, largura_max: float, fonte: str = "normal") -> tuple[list[str], bool]:
-    """Quebra o texto em linhas de até `largura_max` px. Devolve (linhas, cortou_palavra).
+# Onde uma palavra larga demais foi cortada, do melhor para o pior: em lugar nenhum, num hífen que ela já tem
+# ("MEBUKI-SAN"), entre sílabas ("PROVAVEL-MENTE"), em qualquer letra (só quando nem a menor letra cabe).
+INTEIRA, NO_HIFEN, NA_SILABA, EM_QUALQUER_LETRA = range(4)
+# Cortar só vale se a letra crescer pelo menos isso; entre sílabas, só se ela ia ficar menor que `LETRA_BOA_DE_LER`.
+GANHO_DO_CORTE = {NO_HIFEN: 1.15, NA_SILABA: 1.35}
+LETRA_BOA_DE_LER = 18
+MAIOR_QUE_AS_VIZINHAS = 1.25  # até quanto a letra de uma fala passa da letra típica das parecidas na página
+_VOGAIS = "aeiouáéíóúâêôãõàü"
+_CONSOANTES_JUNTAS = {"ch", "lh", "nh", *(c + "r" for c in "bcdfgptv"), *(c + "l" for c in "bcfgpt")}
 
-    Respeita as quebras de linha que a usuária digitou. Uma palavra que não cabe sozinha na
-    largura é cortada com hífen (e `cortou_palavra` fica True).
+
+def _entre_silabas(palavra: str) -> list[int]:
+    """Onde a palavra pode ser dividida em português, com 2+ letras de cada lado: "pro-va-vel-men-te"."""
+    minuscula = palavra.lower()
+    vogais = [i for i, letra in enumerate(minuscula) if letra in _VOGAIS]
+    cortes = []
+    for antes, depois in zip(vogais, vogais[1:], strict=False):
+        consoantes = minuscula[antes + 1 : depois]
+        if not consoantes.isalpha():  # vogais seguidas, ou pontuação no meio
+            continue
+        corte = depois - (2 if consoantes[-2:] in _CONSOANTES_JUNTAS else 1)
+        if min(sum(map(str.isalpha, lado)) for lado in (palavra[:corte], palavra[corte:])) >= 2:
+            cortes.append(corte)
+    return cortes
+
+
+def _cortar(palavra: str, cabe: Callable[[str], bool]) -> tuple[str, str, int]:
+    """Divide a palavra que não cabe na linha: (começo, com o hífen; resto; onde cortou)."""
+    hifens = [m.end() for m in re.finditer(r"(?<=\w\w\w)-(?=\w\w)", palavra)]
+    for corte in reversed(hifens):
+        if cabe(palavra[:corte]):
+            return palavra[:corte], palavra[corte:], NO_HIFEN
+    for corte in reversed(_entre_silabas(palavra)):
+        if cabe(palavra[:corte] + "-"):
+            return palavra[:corte] + "-", palavra[corte:], NA_SILABA
+    corte = 1
+    while corte + 1 < len(palavra) and cabe(palavra[: corte + 1] + "-"):
+        corte += 1
+    return palavra[:corte] + "-", palavra[corte:], EM_QUALQUER_LETRA
+
+
+def quebrar_linhas(texto: str, tamanho: int, largura_max: float, fonte: str = "normal") -> tuple[list[str], int]:
+    """Quebra o texto em linhas de até `largura_max` px. Devolve (linhas, onde cortou palavra; 0 = nenhuma).
+
+    Respeita as quebras de linha que a usuária digitou. Só é cortada a palavra que não cabe sozinha na largura.
     """
     linhas: list[str] = []
-    cortou = False
+    cortou = INTEIRA
     for paragrafo in texto.split("\n"):
         atual = ""
         for palavra in paragrafo.split():
@@ -192,13 +242,12 @@ def quebrar_linhas(texto: str, tamanho: int, largura_max: float, fonte: str = "n
                 continue
             if atual:
                 linhas.append(atual)
+            em_silabas = 0
             while len(palavra) > 1 and largura_do_texto(palavra, tamanho, fonte) > largura_max:
-                cortou = True
-                corte = 1
-                while corte + 1 < len(palavra) and largura_do_texto(palavra[: corte + 1] + "-", tamanho, fonte) <= largura_max:
-                    corte += 1
-                linhas.append(palavra[:corte] + "-")
-                palavra = palavra[corte:]
+                comeco, palavra, onde = _cortar(palavra, lambda p: largura_do_texto(p, tamanho, fonte) <= largura_max)
+                linhas.append(comeco)
+                em_silabas += onde == NA_SILABA
+                cortou = max(cortou, onde if em_silabas < 2 else EM_QUALQUER_LETRA)  # em três pedaços não dá para ler
             atual = palavra
         if atual:
             linhas.append(atual)
@@ -224,37 +273,39 @@ def encaixar(
 ) -> tuple[int, list[str], bool]:
     """Maior tamanho de letra (até `maior_letra`) em que o texto cabe na caixa.
 
-    Devolve (tamanho, linhas, coube). Se nem no menor tamanho couber, usa o menor e coube=False.
+    Uma palavra comprida num balão estreito deixaria a letra minúscula: aí ela é dividida, se a letra crescer
+    bastante com isso. Devolve (tamanho, linhas, coube). Se nem no menor tamanho couber, usa o menor e coube=False.
     """
     maior_letra = max(maior_letra, MENOR_LETRA)
 
-    def cabe(tamanho: int) -> bool:
-        linhas, cortou = quebrar_linhas(texto, tamanho, largura, fonte)
-        return not cortou and _altura_das_linhas(len(linhas), tamanho, fonte) <= altura
+    def maior_que_cabe(corte: int) -> int:
+        menor, maior, escolhido = MENOR_LETRA, maior_letra, 0
+        while menor <= maior:
+            meio = (menor + maior) // 2
+            linhas, cortou = quebrar_linhas(texto, meio, largura, fonte)
+            if cortou <= corte and _altura_das_linhas(len(linhas), meio, fonte) <= altura:
+                escolhido, menor = meio, meio + 1
+            else:
+                maior = meio - 1
+        return escolhido
 
-    menor, maior, escolhido = MENOR_LETRA, maior_letra, None
-    while menor <= maior:
-        meio = (menor + maior) // 2
-        if cabe(meio):
-            escolhido, menor = meio, meio + 1
-        else:
-            maior = meio - 1
-    if escolhido is None:
+    escolhido, corte = maior_que_cabe(INTEIRA), INTEIRA
+    for onde, ganho in GANHO_DO_CORTE.items():
+        if escolhido * ganho <= maior_letra and ("-" in texto if onde == NO_HIFEN else escolhido < LETRA_BOA_DE_LER):
+            tentativa = maior_que_cabe(onde)
+            if tentativa and tentativa >= escolhido * ganho:
+                escolhido, corte = tentativa, onde
+    if not escolhido:
         return MENOR_LETRA, quebrar_linhas(texto, MENOR_LETRA, largura, fonte)[0], False
-    quantidade = len(quebrar_linhas(texto, escolhido, largura, fonte)[0])
-    return escolhido, _equilibrar(texto, escolhido, largura, quantidade, fonte), True
+    linhas = quebrar_linhas(texto, escolhido, largura, fonte)[0]
+    return escolhido, linhas if corte else _equilibrar(texto, escolhido, largura, len(linhas), fonte), True
 
 
 def tamanho_do_original(texto: TextoParaColocar) -> float:
     """Espessura típica das linhas do texto original (altura das linhas; largura, se vertical)."""
     if not texto.linhas:
         return min(texto.largura, texto.altura) / 2
-    espessuras = []
-    for caixa in texto.linhas:
-        xs = [p[0] for p in caixa]
-        ys = [p[1] for p in caixa]
-        espessuras.append(min(max(xs) - min(xs), max(ys) - min(ys)))
-    return float(np.median(espessuras))
+    return espessura_das_linhas(texto.linhas)
 
 
 # ---------- Espaço do balão ----------
@@ -396,7 +447,7 @@ def espaco_do_balao(
 Cor = tuple[int, int, int]
 PRETO: Cor = (0, 0, 0)
 BRANCO: Cor = (255, 255, 255)
-CONTRASTE_MINIMO = 3.0  # abaixo disso a cor do original não é usada (ficaria difícil de ler)
+CONTRASTE_MINIMO = 3.0  # abaixo disso a cor do original ficaria difícil de ler (ver `_mais_forte`)
 
 
 @dataclass
@@ -431,13 +482,22 @@ def _caixas_das_linhas(texto: "TextoParaColocar") -> list[tuple[int, int, int, i
     return caixas
 
 
+def _mais_forte(cor: Cor, contra: Cor) -> Cor:
+    """A cor do original, escurecida (ou clareada) só até dar para ler sobre `contra`: verde claro no branco
+    vira um verde mais escuro, não preto."""
+    alvo = 0 if _luminancia(np.array(contra)) >= 128 else 255
+    misturas = [tuple(round(c + (alvo - c) * parte / 10) for c in cor) for parte in range(11)]
+    return next((m for m in misturas if estilo.contraste(m, contra) >= CONTRASTE_MINIMO), cor)
+
+
 def visual_do_original(
     estilo_original: estilo.Estilo | None, cor_fundo: Cor, sobre_desenho: bool
 ) -> Visual:
     """Traduz o estilo medido no original em cores e fonte, conferindo se continua legível.
 
     - Cor sem cor (preto/branco/cinza) vira preto ou branco puros, que ficam mais nítidos.
-    - Cor ou degradê com cor: usados como estão, se tiverem contraste com o fundo (ou com o contorno).
+    - Cor ou degradê com cor: usados como estão, se tiverem contraste com o fundo (ou com o contorno); senão,
+      a mesma cor mais forte.
     - Contorno do original: usado com a espessura parecida.
     - Itálico e letra grossa: fontes próprias.
     Se algo ficaria difícil de ler, volta para o estilo seguro (sem perder o itálico/grossa)."""
@@ -455,13 +515,10 @@ def visual_do_original(
         cores = [ajustada(estilo_original.cor_cima), ajustada(estilo_original.cor_baixo)]
     else:
         cores = [ajustada(estilo_original.cor)]
-    contorno = estilo_original.contorno
-    if contorno is not None:
-        contorno = ajustada(contorno)
-        legivel = all(estilo.contraste(c, contorno) >= CONTRASTE_MINIMO for c in cores)
-    else:
-        legivel = all(estilo.contraste(c, cor_fundo) >= CONTRASTE_MINIMO for c in cores)
-    if not legivel:
+    contorno = ajustada(estilo_original.contorno) if estilo_original.contorno is not None else None
+    contra = contorno or cor_fundo
+    cores = [_mais_forte(c, contra) if estilo.colorida(c) else c for c in cores]
+    if any(estilo.contraste(c, contra) < CONTRASTE_MINIMO for c in cores):
         seguro.fonte = fonte
         return seguro
     if contorno is None and sobre_desenho:
@@ -512,12 +569,18 @@ def _melhor_arranjo(
         # movimento ou desenho fino em volta).
         letras = _area_das_letras(caixa, tamanho, linhas, 0, fonte)
         dentro = espaco.fracao_livre(letras) >= 0.998 or _dentro_do_original(letras, texto)
-        arranjos.append((caixa, tamanho, linhas, coube, dentro, abs(formato - formato_original)))
+        nota = tamanho * np.exp(-0.5 * abs(formato - formato_original))
+        arranjos.append((caixa, tamanho, linhas, coube, dentro, nota))
     que_cabem = [a for a in arranjos if a[3] and a[4]] or [a for a in arranjos if a[3]]
+    # Palavra dividida em sílabas, só se nenhuma caixa dá uma letra boa de ler com as palavras inteiras.
+    inteiro = "".join(texto.texto.split())
+    que_cabem = [
+        a for a in que_cabem if a[1] >= LETRA_BOA_DE_LER and "".join(a[2]).replace(" ", "") == inteiro
+    ] or que_cabem
     if not que_cabem:  # nada coube direito: fica a caixa maior
         caixa, tamanho, linhas, coube, *_ = max(arranjos, key=lambda a: (a[0][2] - a[0][0]) * (a[0][3] - a[0][1]))
         return caixa, tamanho, linhas, coube
-    caixa, tamanho, linhas, coube, *_ = max(que_cabem, key=lambda a: a[1] * np.exp(-0.5 * a[5]))
+    caixa, tamanho, linhas, coube, *_ = max(que_cabem, key=lambda a: a[5])
     return caixa, tamanho, linhas, coube
 
 
@@ -596,29 +659,84 @@ def _escrever(imagem: Image.Image, colocacao: Colocacao, visual: Visual) -> None
         imagem.paste(tela, (ox, oy), tela)
 
 
+# ---------- Textos que não mudam ----------
+
+def mesmo_texto(original: str, traducao: str) -> bool:
+    """Só as letras contam: a pontuação a leitura erra ("UGH...!" lido como "UGH.!")."""
+    antes, depois = ("".join(c for c in t.casefold() if c.isalnum()) for t in (original, traducao))
+    return antes == depois
+
+
+def _devolver_letras(
+    pagina: np.ndarray, original: np.ndarray, iguais: Sequence[TextoParaColocar], apagadas: Sequence[AreaDeTexto]
+) -> None:
+    """Põe de volta na página a letra do artista, sem trazer junto pedaços dos textos vizinhos e das marcas
+    d'água que foram apagados (`apagadas`)."""
+    for texto in iguais:
+        x0, y0 = max(0, texto.x - 50), max(0, texto.y - 50)
+        recorte = pagina[y0 : texto.y + texto.altura + 50, x0 : texto.x + texto.largura + 50]
+        altura, largura = recorte.shape[:2]
+
+        def mascara(area: AreaDeTexto, folga: float) -> np.ndarray:
+            linhas = [[[x - x0, y - y0] for x, y in caixa] for caixa in area.linhas]
+            return mascara_da_area(replace(area, x=area.x - x0, y=area.y - y0, linhas=linhas), largura, altura, folga)
+
+        propria = AreaDeTexto(texto.x, texto.y, texto.largura, texto.altura, texto.linhas)
+        justa, com_folga = mascara(propria, 0) > 0, mascara(propria, 0.3) > 0
+        for area in apagadas:
+            if area.x < x0 + largura and x0 < area.x + area.largura and area.y < y0 + altura and y0 < area.y + area.altura:
+                justa &= mascara(area, 0) == 0
+                com_folga &= mascara(area, FOLGA_MARCA_DAGUA if area.marca_dagua else 0.3) == 0
+        volta = justa | com_folga
+        recorte[volta] = original[y0 : y0 + altura, x0 : x0 + largura][volta]
+
+
+def _igualar_letras(arranjadas: list[tuple[TextoParaColocar, Visual, Colocacao]]) -> None:
+    """Falas que têm a mesma letra no original saem com letras parecidas: a curta ("Talvez…") cresceria até o
+    limite, enquanto a comprida ao lado diminui para caber."""
+    originais = [(tamanho_do_original(texto), texto.texto.isupper()) for texto, *_ in arranjadas]
+    tamanhos = np.array([colocacao.tamanho for *_, colocacao in arranjadas])
+    for (texto, visual, colocacao), (altura, maiusculas) in zip(arranjadas, originais, strict=True):
+        parecidas = tamanhos[[outra[1] == maiusculas and 0.8 <= outra[0] / altura <= 1.25 for outra in originais]]
+        limite = int(MAIOR_QUE_AS_VIZINHAS * np.median(parecidas))
+        if len(parecidas) >= 3 and colocacao.coube and colocacao.tamanho > limite:
+            x0, y0, x1, y1 = colocacao.caixa
+            colocacao.tamanho, colocacao.linhas, colocacao.coube = encaixar(
+                texto.texto.strip(), x1 - x0, y1 - y0, limite, visual.fonte
+            )
+
+
 def colocar_na_pagina(
     caminho: Path,
     textos: list[TextoParaColocar],
-    outras_areas: list[tuple[int, int, int, int]] = (),
+    outras_areas: Sequence[tuple[int, int, int, int]] = (),
     original: Path | None = None,
+    marcas: Sequence[AreaDeTexto] = (),
 ) -> ResultadoInsercao:
     """Escreve os textos na imagem (já limpa) e devolve a imagem nova.
 
     `outras_areas` (x0,y0,x1,y1) são textos que continuam no desenho: não são invadidos.
-    `original`: a página antes da limpeza; com ela, cada texto sai no estilo do original.
+    `original`: a página antes da limpeza; com ela, cada texto sai no estilo do original, e os que não mudam
+    ficam com a letra do artista. `marcas`: marcas d'água e créditos que a limpeza apagou.
     """
     with Image.open(caminho) as aberta:
-        imagem = aberta.convert("RGB")
-    fundo = np.asarray(imagem).copy()
+        fundo = np.array(aberta.convert("RGB"))
+    altura_pag, largura_pag = fundo.shape[:2]
     paginas_originais = None
     if original is not None and Path(original) != Path(caminho) and Path(original).is_file():
         with Image.open(original) as aberta:
-            if aberta.size == imagem.size:
+            if aberta.size == (largura_pag, altura_pag):
                 paginas_originais = np.asarray(aberta.convert("RGB"))
-    altura_pag, largura_pag = fundo.shape[:2]
-    caixas_originais = [(t.x, t.y, t.x + t.largura, t.y + t.altura) for t in textos]
+    if paginas_originais is not None:
+        iguais = [t for t in textos if t.igual]
+        textos = [t for t in textos if not t.igual]
+        apagadas = [AreaDeTexto(t.x, t.y, t.largura, t.altura, t.linhas) for t in textos]
+        _devolver_letras(fundo, paginas_originais, iguais, [*apagadas, *marcas])
+        outras_areas = [*outras_areas, *(t.area for t in iguais)]
+    imagem = Image.fromarray(fundo)
+    caixas_originais = [t.area for t in textos]
     colocadas: list[tuple[int, int, int, int]] = []
-    colocacoes: list[Colocacao] = []
+    arranjadas: list[tuple[TextoParaColocar, Visual, Colocacao]] = []
 
     for indice, texto in enumerate(textos):
         texto_limpo = texto.texto.strip()
@@ -626,7 +744,9 @@ def colocar_na_pagina(
             continue
         ocupados = [c for i, c in enumerate(caixas_originais) if i != indice] + list(outras_areas) + colocadas
         espaco = espaco_do_balao(fundo, texto, ocupados)
-        maior = int(min(tamanho_do_original(texto) * 1.15, largura_pag * 0.08))
+        # A linha com minúsculas é alta por causa das hastes ("l", "p"): com a mesma conta, a letra sairia maior.
+        proporcao = 1.15 if texto_limpo.isupper() else 0.95
+        maior = int(min(tamanho_do_original(texto) * proporcao, largura_pag * 0.08))
 
         medido = None
         if paginas_originais is not None and not texto.vertical:
@@ -656,8 +776,10 @@ def colocar_na_pagina(
         colocacao = Colocacao(
             caixa, tamanho, linhas, coube, visual.contorno is not None, visual.fonte, visual.do_original
         )
-        _escrever(imagem, colocacao, visual)
-        colocacoes.append(colocacao)
+        arranjadas.append((texto, visual, colocacao))
         colocadas.append(colocacao.area_do_texto)
 
-    return ResultadoInsercao(imagem, colocacoes)
+    _igualar_letras(arranjadas)
+    for _, visual, colocacao in arranjadas:
+        _escrever(imagem, colocacao, visual)
+    return ResultadoInsercao(imagem, [colocacao for *_, colocacao in arranjadas])

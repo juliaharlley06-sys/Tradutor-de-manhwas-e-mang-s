@@ -245,8 +245,8 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
       {capitulo.paginas_propaganda > 0 && (
         <p className="mt-2 text-xs text-cacau">
           {capitulo.paginas_propaganda === 1
-            ? "Tirei 1 página de propaganda repetida (capa de outra série ou créditos do grupo)."
-            : `Tirei ${capitulo.paginas_propaganda} páginas de propaganda repetidas (capas de outras séries e créditos do grupo).`}
+            ? "Tirei 1 página que não é da história (propaganda, créditos do grupo ou página repetida)."
+            : `Tirei ${capitulo.paginas_propaganda} páginas que não são da história (propaganda, créditos do grupo e páginas repetidas).`}
         </p>
       )}
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">

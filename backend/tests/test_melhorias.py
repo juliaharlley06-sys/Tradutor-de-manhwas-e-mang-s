@@ -15,9 +15,8 @@ from app.main import app
 from app.models.tabelas import Bloco, Capitulo, Pagina
 from app.pipeline import ocr
 from app.pipeline.conferencia import sem_o_inventado
-from app.pipeline.glossario_auto import frases_candidatas
 from app.pipeline.ocr import BlocoDetectado, Linha
-from app.pipeline.traducao_local import abrasileirar
+from app.pipeline.portugues import abrasileirar
 from app.services import configuracoes, tarefas
 from app.services.leitura import ler_capitulo
 from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
@@ -28,18 +27,19 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
     [
         ("LAMENTO PELO QUE PASSASTE, MAS...", "LAMENTO PELO QUE PASSOU, MAS..."),
         ("Mas quero que acredites em mim.", "Mas quero que acredite em mim."),
-        ("NÃO TE SINTAS MUITO CONFORTÁVEL, ESTÁ BEM?", "NÃO SE SINTA MUITO CONFORTÁVEL, CERTO?"),
+        ("NÃO TE SINTAS MUITO CONFORTÁVEL, ESTÁ BEM?", "NÃO SE SINTA MUITO CONFORTÁVEL, ESTÁ BEM?"),
         ("Desde o dia em que te tornaste minha mulher...", "Desde o dia em que se tornou minha mulher..."),
         ("ELENA, POR FAVOR PÁRA DE CHORAR.", "ELENA, POR FAVOR PARE DE CHORAR."),
-        ("Sê gentil comigo, está bem?", "Seja gentil comigo, certo?"),
+        ("Sê gentil comigo, está bem?", "Seja gentil comigo, está bem?"),
         ("Então me vou embora.", "Então vou embora."),
         ("TE CONTROLA, AL.", "SE CONTROLE, AL."),
+        ("CONTROLA-SE, AL.", "CONTROLE-SE, AL."),
+        ("Espera! Acalma-se.", "Espera! Acalme-se."),
+        ("Te esconde!", "Se esconda!"),
         ("Te acalma. Não se preocupe.", "Se acalme. Não se preocupe."),
         ("PORQUE NÃO FICAM A NOITE?", "POR QUE NÃO FICAM A NOITE?"),
         ("O MEU ADORÁVEL ARNOLFO...", "MEU ADORÁVEL ARNOLFO..."),
         ("Te fiz sentir ansiosa, peço desculpa.", "Te fiz sentir ansiosa, peço desculpas."),
-        ("Está bem.", "Tudo bem."),
-        ("Os jornais falam da vossa relação.", "Os jornais falam da sua relação."),
         # Não mexe no que já é do Brasil.
         ("Eu fiz isso porque quis.", "Eu fiz isso porque quis."),
         ("Isso existe e é triste.", "Isso existe e é triste."),
@@ -53,7 +53,6 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("LIGH, LAMENTO IMENSO!", "LIGH, SINTO MUITO!"),
         ("NÃO É MUITO FORTE, POIS NÃO, LADY VIOLA?", "NÃO É MUITO FORTE, NÉ, LADY VIOLA?"),
         ("ELE É GIRO...", "ELE É FOFO..."),
-        ("MINHAS DESCULPAS PARA SI TAMBÉM", "MINHAS DESCULPAS PARA VOCÊ TAMBÉM"),
         ("LHE DISSE QUE ERA COVARDE.", "EU LHE DISSE QUE ERA COVARDE."),
         ("SE ELA TE ESTÁ INCOMODANDO, LHE DIZ.", "SE ELA ESTÁ TE INCOMODANDO, DIGA A ELA."),
         ("SÓ QUERIA SABER SE TE ESTÁ DANDO BEM COM ELA.", "SÓ QUERIA SABER SE ESTÁ SE DANDO BEM COM ELA."),
@@ -66,13 +65,11 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("T-TE ACALMA, ELENA.", "S-SE ACALME, ELENA."),
         ("TENHO MESMO DE GANHAR.", "TENHO MESMO QUE GANHAR."),
         ("EM QUE RAIO ESTÁ PENSANDO...", "EM QUE DIABOS ESTÁ PENSANDO..."),
-        ("ISTO É DIFÍCIL.", "ISSO É DIFÍCIL."),
         ("ANTES DE IRES EMBORA.", "ANTES DE IR EMBORA."),
         ("ELE ESTÁ SEMPRE METIDO EM SARILHOS!", "ELE ESTÁ SEMPRE METIDO EM ENCRENCA!"),
         ("Pensei que te tinha aborrecido...", "Pensei que tinha te aborrecido..."),
         ("O QUE SE PASSA COM ELA?", "O QUE ESTÁ ACONTECENDO COM ELA?"),
         ("PARECE LIGEIRAMENTE TORTO.", "PARECE UM POUCO TORTO."),
-        ("ESTÁ BEM, EU ACEITO.", "TUDO BEM, EU ACEITO."),
         ("DEVIAS DESCANSAR.", "DEVIA DESCANSAR."),
         ("VISITE O SÍTIO WEB:", "VISITE O SITE:"),
         # Não mexe no que já é do Brasil.
@@ -97,13 +94,11 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("Te sentes bem?", "Se sente bem?"),
         ("Ele se tinha amolecido.", "Ele tinha se amolecido."),
         ("Elas e mulheres.", "Elas e mulheres."),
-        ("Ele disse-o ontem.", "Ele o disse ontem."),
         ("Disse-o você mesmo.", "Disse-o você mesmo."),
         ("Se te sentes bem, não devias exagerar.", "Se você se sente bem, não devia exagerar."),
         ("Se te lembra algo, diga.", "Se te lembra algo, diga."),
         # Versão 5: achados lendo todas as traduções reais.
         ("SE PASSA ALGUMA COISA?", "ESTÁ ACONTECENDO ALGUMA COISA?"),
-        ("Passa-se alguma coisa?", "Está acontecendo alguma coisa?"),
         ("É DEMASIADO MOLE.", "É MOLE DEMAIS."),
         ("Demasiado lento!", "Lento demais!"),
         ("É demasiado para mim.", "É demais para mim."),
@@ -125,8 +120,6 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("Deve-se ter cansado de mim.", "Deve ter se cansado de mim."),
         ("NA ALTURA, AS GAROTAS TINHAM MEDO DE MIM.", "NA ÉPOCA, AS GAROTAS TINHAM MEDO DE MIM."),
         ("Houve uma altura em que ele mentiu.", "Houve uma época em que ele mentiu."),
-        ("NÃO TEREMOS HIPÓTESE.", "NÃO TEREMOS CHANCE."),
-        ("E PERDEU A HIPÓTESE DE FAZER UM MOVIMENTO.", "E PERDEU A CHANCE DE FAZER UM MOVIMENTO."),
         ("COMO CORREU A NOITE PASSADA?", "COMO FOI A NOITE PASSADA?"),
         ("ENTÃO TEM DE O FAZER COM O SEU CORPO!", "ENTÃO TEM QUE O FAZER COM O SEU CORPO!"),
         ("E SE APANHAS UM RESFRIADO OU ASSIM?", "E SE PEGA UM RESFRIADO OU ALGO ASSIM?"),
@@ -145,7 +138,7 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("VOCÊS OS DOIS SE DÃO BEM.", "VOCÊS DOIS SE DÃO BEM."),
         ("NÃO É ASSIM TÃO ASSUSTADOR.", "NÃO É TÃO ASSUSTADOR ASSIM."),
         ("NÃO, NÃO HÁ LÁ NADA.", "NÃO, NÃO HÁ NADA LÁ."),
-        ("QUANDO É QUE ISTO ACABA?", "QUANDO ISSO ACABA?"),
+        ("QUANDO É QUE ISTO ACABA?", "QUANDO ISTO ACABA?"),
         ("Vai-te embora.", "Vá embora."),
         ("VÁ LÁ, BEBE!", "VAMOS, BEBE!"),
         ("POR FAVOR, VEM TE SENTAR AQUI.", "POR FAVOR, VENHA SE SENTAR AQUI."),
@@ -207,7 +200,7 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("Quando fores lá, avisa.", "Quando for lá, avisa."),
         ("Serás minha.", "Será minha."),
         ("Não quero te ver a sofrer.", "Não quero te ver sofrendo."),
-        ("Ela vê-o a correr.", "Ela o vê correndo."),
+        ("Ela vê-o a correr.", "Ela vê-o correndo."),
         ("UMA VEZ, ELE FOI APANHADO A GUARDAR ESCUTAS.", "UMA VEZ, ELE FOI PEGO GUARDANDO ESCUTAS."),
         ("Não o ouças.", "Não o ouça."),
         ("Não chores.", "Não chore."),
@@ -252,7 +245,6 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("Terei de ir.", "Terei que ir."),
         ("Só um bocadinho.", "Só um pouquinho."),
         ("Ela coseu o vestido.", "Ela costurou o vestido."),
-        ("Se houver alguma hipótese.", "Se houver alguma chance."),
         # ...e o que essas regras não podem estragar
         ("Você está a par disso?", "Você está a par disso?"),
         ("Estou a favor.", "Estou a favor."),
@@ -281,11 +273,6 @@ def test_corta_o_que_o_tradutor_inventou():
     assert sem_o_inventado("Sophia!", "Sophia! Não!", "en") == "Sophia!"
     assert sem_o_inventado("Ah, yeah.", "Ah, sim. Eu...", "en") == "Ah, sim."
     assert sem_o_inventado("Hello, my friend!", "Olá, meu amigo!", "en") is None
-
-
-def test_frase_comum_nao_vira_termo():
-    assert frases_candidatas("timing", ["what kind of timing is this", "kind of timing again"]) == ["timing"]
-    assert frases_candidatas("reaper", ["the grim reaper", "grim reaper comes"])[0] == "grim reaper"
 
 
 # ---------- Páginas de propaganda repetidas ----------
@@ -336,7 +323,7 @@ def test_paginas_iguais_em_varios_capitulos_sao_propaganda(monkeypatch):
         cap3 = importar(3, (30, 30, 30))
         tarefa = _ler(cap3)
         assert leitor.lidas == 3  # só a página da história do capítulo 3
-        assert "Pulei 1 página de propaganda repetida" in tarefa["etapa"]
+        assert "Pulei 1 página que não é da história" in tarefa["etapa"]
 
         with SessionLocal() as db:
             for capitulo_id in (cap1, cap2, cap3):
@@ -353,40 +340,223 @@ def test_paginas_iguais_em_varios_capitulos_sao_propaganda(monkeypatch):
         assert leitor.lidas == 4  # o capítulo 2 lê só a página da história
 
 
-def test_termo_automatico_ruim_sai_e_o_texto_e_traduzido_de_novo():
-    from app.models.tabelas import Obra, Termo
-    from app.services.manutencao import tirar_termos_automaticos_ruins
+def test_pagina_repetida_no_mesmo_capitulo_e_icone_saem(monkeypatch):
+    """Pasta salva do navegador: cada página duas vezes e os ícones do site no meio."""
+    monkeypatch.setattr("app.services.leitura.leitor", LeitorFalso())
+    icone = io.BytesIO()
+    Image.new("RGB", (24, 24), (9, 9, 9)).save(icone, format="PNG")
+    grande = lambda tom: _pagina_grande((tom, tom, tom))  # noqa: E731
+    with TestClient(app) as client:
+        obra = client.post("/api/obras", json={"titulo": "Pasta do navegador", "idioma_original": "en"}).json()
+        imagens = [grande(10), grande(20), grande(30), grande(20), grande(10), icone.getvalue()]
+        capitulo = client.post(
+            f"/api/obras/{obra['id']}/capitulos",
+            files=[("arquivos", (f"{n}.png", dados, "image/png")) for n, dados in enumerate(imagens)],
+        ).json()
+        assert capitulo["total_paginas"] == 5  # o ícone nem entra
+        _ler(capitulo["id"])
+        detalhe = client.get(f"/api/capitulos/{capitulo['id']}").json()
+        assert [p["ordem"] for p in detalhe["paginas"]] == [1, 2, 3] and detalhe["paginas_propaganda"] == 2
 
+
+def _pagina_grande(cor):
+    buffer = io.BytesIO()
+    Image.new("RGB", (400, 600), cor).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+# ---------- Créditos do grupo de tradução ----------
+
+DO_GRUPO = [  # páginas de verdade: (textos, largura, altura)
+    (["Credits", "Raws: YearOfTheFox & Yabai Translations: Sora PR: Hazie CL/RD: Daniii& TheYaoiSlayer TS: Nilesa QC: Ashli143"], 1024, 1457),
+    (["THIS CONTRACT THE YAOI SLAYER IS SEALED", "000ee", "RAINBOW D"], 1024, 925),
+    (["OUR TRANSLATOR, SORA, MADE THIS FOR YOU XD", "ACCEPT MY RAINBOW D"], 1024, 926),
+    (["HOWRAINBOWD FELT WHILE DOING THIS CHAPTER..."], 1125, 633),
+    (["Rainbno", '"Join our dscor to find out what\'s undermeath Invite Code: 55CS7aqnyQ', "covers"], 1125, 1600),
+    (["WARNING!!!", "THIS CHAPTER DOESN'T HAVE ANY OF THAT. IF YOU ARE READING THIS EXPECTING IT, I DON'T KNOW WHAT SERIES YOU'VE "
+      "BEEN READING FOR THE LAST FIVE CHAPTERS.", "IT'S MANGA, WE GET THAT. HOWEVER, IF SOMEONE COMES AT YOU, RUN.", "LOVE~ RAINBOW D STAFF"], 1125, 593),
+    (["NGA EZ MANGA EZ MANGA", "CHAPTERS UP TO 69 ARE NOW AVAILABLE EXCLUSIVELY ON OUR WEBSITE", "EZMANGA.ORG"], 4036, 2185),
+]
+DA_HISTORIA = [
+    (["Rainbow D Translations"], 1024, 1472),  # página sem fala, com a assinatura no canto
+    (["VISIT OUR WEBSITE: EZMANGA.ORG"], 720, 1200),
+    (["LOOK, A RAINBOW!", "IT'S BEAUTIFUL..."], 1024, 1472),
+    (["HE JOINED OUR DEPARTMENT LAST YEAR.", "THE SALES DEPARTMENT?", "YES. JOIN US FOR LUNCH!"], 1024, 1472),
+    (["TL/N: SUKI MEANS LIKE OR LOVE.", "I... SUKI!"], 1024, 1472),
+    (["READ MORE CHAPTERS ON EZMANGA.ORG", "SUPPORT US!", "I'M HOME."], 700, 9000),  # tira: o anúncio é um pedaço
+]
+
+
+def _contexto_do_grupo():
+    from app.pipeline import marcas
+
+    textos = [t for pagina, *_ in DO_GRUPO for t in pagina] + ["RAINBOW D TRANSLATIONS"] * 2 + ["SORA! WAIT!", "HELLO, SORA."]
+    return marcas.ContextoDoCapitulo({"ezmanga"}, "en", marcas.nomes_do_grupo(textos))
+
+
+def test_aprende_o_nome_do_grupo_e_da_equipe():
+    from app.pipeline import marcas
+
+    nomes = _contexto_do_grupo().nomes
+    assert {"rainbowd", "theyaoislayer", "nilesa", "hazie", "ashli143", "yearofthefox"} <= nomes
+    assert "sora" not in nomes  # também é nome comum de personagem
+    # Grupo com nome de palavra comum, ou frase que não é assinatura: não vale (apagaria falas).
+    assert not marcas.nomes_do_grupo(["LOVE SCANS", "LOVE SCANS", "MY TRANSLATIONS", "MY TRANSLATIONS"])
+    # Nome que aparece muito na história é de personagem, mesmo que alguém da equipe se chame igual.
+    assert "haewon" not in marcas.nomes_do_grupo(["TL: Haewon PR: Hazie", *["HAEWON, COME HERE."] * 9])
+
+
+@pytest.mark.parametrize("pagina", DO_GRUPO, ids=lambda p: p[0][0][:20])
+def test_pagina_feita_so_pelo_grupo(pagina):
+    from app.pipeline.marcas import e_pagina_do_grupo
+
+    assert e_pagina_do_grupo(*pagina, _contexto_do_grupo())
+
+
+@pytest.mark.parametrize("pagina", DA_HISTORIA, ids=lambda p: p[0][0][:20])
+def test_pagina_da_historia_fica(pagina):
+    from app.pipeline.marcas import e_pagina_do_grupo
+
+    assert not e_pagina_do_grupo(*pagina, _contexto_do_grupo())
+
+
+def test_credito_colado_num_balao_sai_so_ele():
+    from app.pipeline.marcas import e_marca_dagua, sem_marca
+
+    contexto = _contexto_do_grupo()
+    for texto, resto in (
+        ("RAINBOW D TRANSLATIONS I MUST TAKE THE FIRST STEP, AND ASK...", "I MUST TAKE THE FIRST STEP, AND ASK..."),
+        ("TO BE CONTINUED 唱 EZ MANGA EZ MANGA", "TO BE CONTINUED"),
+        ("I LOVE THIS MANGA", "I LOVE THIS MANGA"),  # não é o nome do site
+    ):
+        assert sem_marca(texto, contexto) == resto and not e_marca_dagua(texto, contexto)
+    for texto in ("Rainbow D Translations", "RAINBOWD TRANSLATIONS", "The Yaoi Slayer", "NGAEZ MANGA 唱 EZ MANGA", "AINGA EZ MANGA 唱 EZ MANGA",
+                  "VISTT BUR WEBSITE: EZMANGAORG", "VISIT OOR WEASIT", "Rainbow PFranslatiens"):
+        assert e_marca_dagua(texto, contexto), texto
+    for texto in ("A RAINBOW!", "VISIT OUR HOUSE.", "WHAT A WEBSITE...", "JOIN OUR DEPARTMENT!", "PR/N: DOJJONKU = CAT"):
+        assert not e_marca_dagua(texto, contexto), texto
+
+
+def test_creditos_dos_capitulos_ja_lidos_saem_ao_abrir():
+    from app.models.tabelas import Obra
+    from app.services import propaganda
+    from app.services.capitulos import paginas_da_historia
+    from app.services.manutencao import rever_creditos
+
+    configuracoes._gravar({})
+    obra_id, capitulo_id, pagina_id = _obra_com_textos("Com créditos", [
+        ("HELLO THERE!", "OLÁ!", "local"), ("RAINBOW D TRANSLATIONS", "TRADUÇÕES RAINBOW D", "local"),
+        ("THE RAINBOW D TRANSLATIONS TEAM", "x", "ela"),  # corrigida por ela: não se mexe
+    ])
     with SessionLocal() as db:
-        obra = Obra(titulo="Termo ruim", idioma_original="en")
+        fichas = Pagina(capitulo_id=capitulo_id, ordem=2, arquivo="y.png", largura=1024, altura=1457, ocr_feito_em=datetime.now())
+        db.add(fichas)
+        db.flush()
+        db.add_all(Bloco(pagina_id=fichas.id, ordem=n, x=0, y=0, largura=5, altura=5, confianca=0.95, vertical=False, texto_original=t)
+                   for n, t in enumerate([*DO_GRUPO[0][0], "RAINBOW D TRANSLATIONS"]))
+        db.commit()
+    assert capitulo_id in rever_creditos()
+    with SessionLocal() as db:
+        capitulo = db.get(Capitulo, capitulo_id)
+        assert [p.ordem for p in paginas_da_historia(capitulo)] == [1]  # a ficha de créditos saiu
+        assert "rainbowd" in json.loads(db.get(Obra, obra_id).grupo_json)["nomes"]
+        pagina = db.get(Pagina, pagina_id)
+        assert [b.traducao for b in pagina.blocos] == ["OLÁ!", None, "x"]
+        assert pagina.limpeza_desatualizada and pagina.insercao_desatualizada
+    propaganda.aprender_grupo(obra_id)  # a ficha já saiu, mas o que ela ensinou fica
+    with SessionLocal() as db:
+        assert "nilesa" in db.get(Obra, obra_id).grupo_json
+    assert rever_creditos() == []  # uma vez só
+    configuracoes._gravar({})
+
+
+def _obra_com_textos(titulo: str, textos: list[tuple], termos: list[tuple] = ()) -> tuple[int, int, int]:
+    """Obra em inglês com um capítulo pronto de uma página. `textos`: (lido, tradução, quem traduziu).
+    Devolve os ids da obra, do capítulo e da página."""
+    from app.models.tabelas import Obra, Termo
+
+    agora = datetime.now()
+    with SessionLocal() as db:
+        obra = Obra(titulo=titulo, idioma_original="en")
         db.add(obra)
         db.flush()
         capitulo = Capitulo(obra_id=obra.id, numero=1)
         db.add(capitulo)
         db.flush()
         pagina = Pagina(capitulo_id=capitulo.id, ordem=1, arquivo="x.png", largura=10, altura=10,
-                        insercao_feita_em=datetime.now())
+                        ocr_feito_em=agora, limpeza_feita_em=agora, insercao_feita_em=agora)
         db.add(pagina)
         db.flush()
-        comuns = dict(pagina_id=pagina.id, x=0, y=0, largura=5, altura=5, confianca=0.95, vertical=False)
-        db.add_all([
-            Termo(obra_id=obra.id, original="Kind Of Timing", traducao="Tipo de Temporização", origem="auto"),
-            Termo(obra_id=obra.id, original="Grim Reaper", traducao="Ceifador", origem="auto"),
-            Termo(obra_id=obra.id, original="Lady of Light", traducao="Dama da Luz", origem="usuaria"),
-            Bloco(ordem=1, texto_original="IS IT THAT KIND OF TIMING?", traducao="É O TIPO DE TEMPORIZAÇÃO?", **comuns),
-            Bloco(ordem=2, texto_original="HELLO.", traducao="OLÁ.", **comuns),
-        ])
+        db.add_all(Termo(obra_id=obra.id, original=o, traducao=t, origem=g) for o, t, g in termos)
+        db.add_all(
+            Bloco(pagina_id=pagina.id, ordem=n, x=0, y=0, largura=5, altura=5, confianca=0.95, vertical=False,
+                  texto_original=o, traducao=t, motor_traducao=m, traducao_editada=m == "ela")
+            for n, (o, t, m) in enumerate(textos, start=1)
+        )
         db.commit()
-        obra_id, capitulo_id, pagina_id = obra.id, capitulo.id, pagina.id
+        return obra.id, capitulo.id, pagina.id
 
-    assert tirar_termos_automaticos_ruins() == [capitulo_id]
+
+def test_glossario_automatico_e_revisto_uma_vez():
+    from app.models.tabelas import Termo
+    from app.services.manutencao import rever_glossario_automatico
+
+    lidos = ["ARE YOU ALRIGHT, LUCE?", "LUCE IS HERE.", "THAT IS SO ADOR- ABLE.", "HOW ADOR- ABLE!", "THE GRIM REAPER CAME."]
+    obra_id, *_ = _obra_com_textos("Termos", [(t, "x", "claude") for t in lidos], [
+        ("Inhale", "inalador", "auto"),  # traduzido pelo tradutor antigo
+        ("Ador", "Ador", "auto"),  # pedaço de palavra, não é nome
+        ("Grim Reaper", "Ceifador", "auto"),  # combina com o termo dela
+        ("Reaper", "Ceifador", "usuaria"),
+        ("Moving", "Movendo", "usuaria"),  # dela: não se mexe, mesmo estranho
+    ])
+
+    def termos():
+        with SessionLocal() as db:
+            return {t.original: (t.traducao, t.origem) for t in db.scalars(select(Termo).where(Termo.obra_id == obra_id))}
+
+    configuracoes._gravar({})
+    rever_glossario_automatico()
+    certo = {"Grim Reaper": ("Ceifador", "auto"), "Reaper": ("Ceifador", "usuaria"), "Moving": ("Movendo", "usuaria"),
+             "Luce": ("Luce", "auto")}
+    assert termos() == certo
+    with SessionLocal() as db:  # uma vez só
+        db.add(Termo(obra_id=obra_id, original="Inhale", traducao="inalador", origem="auto"))
+        db.commit()
+    rever_glossario_automatico()
+    assert "Inhale" in termos()
+    configuracoes._gravar({})
+
+
+def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho(monkeypatch):
+    from app.pipeline import ia_local
+    from app.services import tempo
+    from app.services.manutencao import traduzidos_pelo_tradutor_antigo
+
+    monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
+    configuracoes._gravar({})
+    tempo._guardado = None
+    com = lambda titulo, *textos: _obra_com_textos(titulo, list(textos))[1]  # noqa: E731
+    antigo = com("Antigo", ("I'M HERE.", "ESTOU AQUI.", "local"), ("BYE.", "TCHAU.", None))
+    outro = com("Versão anterior", ("I'M HERE.", "ESTOU AQUI.", "ia"))
+    com("Em dia", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA), ("BYE.", "TCHAUZINHO.", "ela"), ("HI.", "OI.", "claude"),
+        ("VISIT OUR WEBSITE: X.ORG", "VISITE NOSSO SITE", "local"))  # créditos não são traduzidos
+    com("Sem tradução", ("I'M HERE.", None, None))  # ainda não foi processado: ela é quem manda
+    achados = traduzidos_pelo_tradutor_antigo()
+    assert [i for i in achados if i >= antigo] == [outro, antigo]  # a obra mais nova primeiro
+
     with SessionLocal() as db:
-        assert sorted(t.original for t in db.scalars(select(Termo).where(Termo.obra_id == obra_id))) == [
-            "Grim Reaper", "Lady of Light"
-        ]
-        pagina = db.get(Pagina, pagina_id)
-        assert [b.traducao for b in pagina.blocos] == [None, "OLÁ."]
-        assert pagina.insercao_desatualizada
+        capitulo = db.get(Capitulo, antigo)
+        assert tempo.pendente(capitulo, motor="local")["traducao"] == 2
+        assert tempo.pendente(capitulo, motor="local")["insercao"] > 0  # a página vai ser escrita de novo
+        assert tempo.pendente(capitulo, motor="claude")["traducao"] == 0
+        assert tempo.segundos_estimados(capitulo, "local") > 0
+
+    # Com o Claude escolhido (pago), nada é refeito sozinho.
+    configuracoes.salvar_motor("claude")
+    tempo._guardado = None
+    assert traduzidos_pelo_tradutor_antigo() == []
+    configuracoes._gravar({})
+    tempo._guardado = None
 
 
 def test_traducoes_antigas_passam_pelas_regras_novas():
@@ -417,7 +587,7 @@ def test_traducoes_antigas_passam_pelas_regras_novas():
     assert capitulo_id in rever_traducoes_antigas()
     with SessionLocal() as db:
         pagina = db.get(Pagina, pagina_id)
-        assert [b.traducao for b in pagina.blocos] == ["LAMENTO PELO QUE PASSOU.", "TUDO BEM?", "PÁRA, POR FAVOR."]
+        assert [b.traducao for b in pagina.blocos] == ["LAMENTO PELO QUE PASSOU.", "ESTÁ BEM?", "PÁRA, POR FAVOR."]
         assert pagina.blocos[1].alertas_json == "[]"
         assert pagina.insercao_desatualizada
     assert configuracoes.versao_feita("portugues") == REGRA_PORTUGUES
@@ -426,7 +596,7 @@ def test_traducoes_antigas_passam_pelas_regras_novas():
 
 
 def test_detector_de_portugal():
-    from app.pipeline.traducao_local import restos_de_portugal
+    from app.pipeline.portugues import restos_de_portugal
 
     assert restos_de_portugal("JÁ TE ACALMASTE?")
     assert restos_de_portugal("Tu és linda.")
@@ -531,30 +701,29 @@ FRASES_DO_BRASIL = [
 
 
 def test_frases_do_brasil_nao_mudam_nem_sao_marcadas():
-    from app.pipeline.traducao_local import restos_de_portugal
+    from app.pipeline.portugues import restos_de_portugal
 
     assert len(FRASES_DO_BRASIL) >= 80
     for frase in FRASES_DO_BRASIL:
         for versao in (frase, frase.upper()):  # os balões costumam vir em CAIXA ALTA
-            assert abrasileirar(versao, do_claude=True) == versao, versao
+            assert abrasileirar(versao) == versao, versao
             assert restos_de_portugal(versao) == [], versao
 
 
 @pytest.mark.parametrize(
     "antes, depois",
     [
-        # no tradutor gratuito continuam mudando (ali "perceber" é "entender", "sumo" é "suco")
-        ("Não percebeste nada?", "Não entendeu nada?"),
+        ("Não percebeste nada?", "Não percebeu nada?"),
         ("Quer um sumo de laranja?", "Quer um suco de laranja?"),
-        ("Vossa Majestade chegou.", "Sua Majestade chegou."),
-        # mas nunca nestes casos, em nenhum dos dois tradutores
+        # A mesma palavra com outro sentido fica.
+        ("Vossa Majestade chegou.", "Vossa Majestade chegou."),
         ("O Sumo Sacerdote chegou.", "O Sumo Sacerdote chegou."),
         ("A minha é maior.", "A minha é maior."),
         ("Porque eu te amo, entendeu?", "Porque eu te amo, entendeu?"),
         ("Nesta altura do campeonato, tanto faz.", "Nesta altura do campeonato, tanto faz."),
     ],
 )
-def test_abrasileirar_no_tradutor_gratuito(antes, depois):
+def test_abrasileirar_nao_estraga_outro_sentido(antes, depois):
     assert abrasileirar(antes) == depois
 
 
@@ -589,35 +758,4 @@ def test_o_que_ainda_soa_de_portugal_e_traduzido_de_novo():
         blocos = db.get(Pagina, pagina_id).blocos
         assert blocos[0].traducao is None  # a regra não conserta: vai ser traduzido de novo
         assert blocos[1].traducao == "ESTÁ COMENDO?"  # a regra conserta
-    configuracoes._gravar({})
-
-
-def test_revisao_ao_abrir_respeita_o_portugues_do_claude():
-    """O Claude já escreve em português do Brasil: a revisão não aplica a ele as trocas feitas para o
-    tradutor gratuito ("percebeu" = notou fica; no gratuito vira "entendeu")."""
-    with SessionLocal() as db:
-        from app.models.tabelas import Obra
-
-        obra = Obra(titulo="Quem traduziu", idioma_original="en")
-        db.add(obra)
-        db.flush()
-        capitulo = Capitulo(obra_id=obra.id, numero=1)
-        db.add(capitulo)
-        db.flush()
-        pagina = Pagina(capitulo_id=capitulo.id, ordem=1, arquivo="x.png", largura=10, altura=10,
-                        ocr_feito_em=datetime.now())
-        db.add(pagina)
-        db.flush()
-        comuns = dict(pagina_id=pagina.id, x=0, y=0, largura=5, altura=5, confianca=0.95, vertical=False,
-                      texto_original="NOBODY NOTICED.", traducao="NINGUÉM PERCEBEU NADA.")
-        db.add_all([Bloco(ordem=1, motor_traducao="claude", **comuns), Bloco(ordem=2, motor_traducao="local", **comuns)])
-        db.commit()
-        pagina_id = pagina.id
-
-    configuracoes._gravar({})
-    rever_traducoes_antigas()
-    with SessionLocal() as db:
-        claude, gratuito = db.get(Pagina, pagina_id).blocos
-        assert claude.traducao == "NINGUÉM PERCEBEU NADA."
-        assert gratuito.traducao == "NINGUÉM ENTENDEU NADA."
     configuracoes._gravar({})

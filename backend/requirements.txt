@@ -10,8 +10,6 @@ rapidocr
 onnxruntime
 pytest
 anthropic>=2.17
-ctranslate2
-tokenizers
 huggingface_hub
 opencv-python-headless
 wordfreq>=3.1

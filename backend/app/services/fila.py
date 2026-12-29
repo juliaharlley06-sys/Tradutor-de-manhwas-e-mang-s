@@ -4,6 +4,9 @@ em cada um), sem a usuária precisar esperar um terminar para mandar o próximo.
 Um de cada vez de propósito: os modelos (leitura, tradutor, limpeza) ocupam muita memória e a
 máquina tem 8 GB. A ordem fica no banco (`Capitulo.fila_ordem`), então a fila continua quando o
 app abre de novo (`retomar`). Cada capítulo usa o idioma da obra e o tradutor das Configurações.
+
+Capítulo que falha volta sozinho para o fim da fila (`TENTATIVAS`). O que o próprio app manda refazer
+(um tradutor melhor chegou) entra "sem pressa": espera tudo o que a usuária pediu.
 """
 
 import threading
@@ -11,26 +14,39 @@ import time
 from collections import deque
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo
 from app.services import tarefas, tempo
 
 ESPERA_SE_OCUPADO = 2.0  # segundos, quando o capítulo está ocupado por outra tarefa
+SEM_PRESSA = 1_000_000  # `fila_ordem` daqui para cima: trabalho que o próprio app pediu
+TENTATIVAS = 3  # por capítulo (a internet caiu no meio de um download, faltou memória…)
+ESPERA_DEPOIS_DE_FALHAR = 20.0  # segundos
 _trava = threading.Lock()
 _rodando = False
 _atual: dict | None = None  # {"capitulo_id", "tarefa_id"} do capítulo em processamento
 _recentes: deque = deque(maxlen=30)  # resultado dos últimos capítulos (o mais novo primeiro)
+_falhas: dict[int, int] = {}  # quantas vezes cada capítulo da fila já falhou
 
 
-def adicionar(capitulo_ids: list[int]) -> int:
-    """Põe os capítulos no fim da fila (os que já estão nela ficam onde estão). Devolve quantos entraram."""
+def _fim_da_fila(db: Session, sem_pressa: bool) -> int:
+    parte = Capitulo.fila_ordem >= SEM_PRESSA if sem_pressa else Capitulo.fila_ordem < SEM_PRESSA
+    return (db.scalar(select(func.max(Capitulo.fila_ordem)).where(parte)) or (SEM_PRESSA if sem_pressa else 0)) + 1
+
+
+def adicionar(capitulo_ids: list[int], sem_pressa: bool = False) -> int:
+    """Põe os capítulos no fim da fila (os que já estão nela ficam onde estão, a não ser que a usuária
+    peça um que estava "sem pressa"). Devolve quantos entraram."""
     entraram = 0
     with SessionLocal() as db:
-        proxima = (db.scalar(select(func.max(Capitulo.fila_ordem))) or 0) + 1
+        proxima = _fim_da_fila(db, sem_pressa)
         for capitulo_id in capitulo_ids:
             capitulo = db.get(Capitulo, capitulo_id)
-            if capitulo is None or capitulo.fila_ordem is not None:
+            if capitulo is None:
+                continue
+            if capitulo.fila_ordem is not None and (sem_pressa or capitulo.fila_ordem < SEM_PRESSA):
                 continue
             capitulo.fila_ordem = proxima
             proxima += 1
@@ -118,13 +134,28 @@ def _trabalhar() -> None:
                 return
             # Já conta como "em processamento": não dá mais para tirar da fila.
             _atual = {"capitulo_id": capitulo_id, "tarefa_id": None}
+        esperar = 0.0
         try:
-            _processar_um(capitulo_id)
+            esperar = _processar_um(capitulo_id)
         except Exception:  # noqa: BLE001  (um capítulo com problema não para a fila)
             _sair_da_fila(capitulo_id)
         finally:
             with _trava:
                 _atual = None
+        time.sleep(esperar)
+
+
+def _tentar_de_novo(capitulo_id: int) -> bool:
+    """Capítulo que falhou volta para o fim da fila. False = já tentou demais."""
+    _falhas[capitulo_id] = _falhas.get(capitulo_id, 0) + 1
+    with SessionLocal() as db:
+        capitulo = db.get(Capitulo, capitulo_id)
+        if _falhas[capitulo_id] >= TENTATIVAS or capitulo is None or capitulo.fila_ordem is None:
+            del _falhas[capitulo_id]
+            return False
+        capitulo.fila_ordem = _fim_da_fila(db, sem_pressa=capitulo.fila_ordem >= SEM_PRESSA)
+        db.commit()
+    return True
 
 
 def _sair_da_fila(capitulo_id: int) -> None:
@@ -140,7 +171,8 @@ def _registrar(descricao: dict, estado: str, mensagem: str, tarefa_id: str | Non
         _recentes.appendleft({**descricao, "estado": estado, "mensagem": mensagem, "tarefa_id": tarefa_id})
 
 
-def _processar_um(capitulo_id: int) -> None:
+def _processar_um(capitulo_id: int) -> float:
+    """Processa o capítulo e o tira da fila. Devolve quantos segundos esperar antes do próximo."""
     from app.api.traducao import SEM_CHAVE, acesso_claude, motor_padrao
     from app.services.processamento import processar_capitulo
 
@@ -158,13 +190,12 @@ def _processar_um(capitulo_id: int) -> None:
     if problema:
         _registrar(descricao, "erro", problema, None)
         _sair_da_fila(capitulo_id)
-        return
+        return 0.0
 
     try:
         tarefa_id = tarefas.criar(capitulo_id)
     except tarefas.CapituloOcupado:
-        time.sleep(ESPERA_SE_OCUPADO)  # outra tarefa está mexendo nele: tenta de novo daqui a pouco
-        return
+        return ESPERA_SE_OCUPADO  # outra tarefa está mexendo nele: tenta de novo daqui a pouco
     with _trava:
         if _atual is not None:
             _atual["tarefa_id"] = tarefa_id
@@ -174,7 +205,11 @@ def _processar_um(capitulo_id: int) -> None:
         pass
     resultado = tarefas.obter(tarefa_id) or {}
     if resultado.get("estado") == "erro":
+        if _tentar_de_novo(capitulo_id):
+            return ESPERA_DEPOIS_DE_FALHAR
         _registrar(descricao, "erro", resultado.get("erro") or "Não consegui processar.", tarefa_id)
     else:
+        _falhas.pop(capitulo_id, None)
         _registrar(descricao, "concluida", resultado.get("etapa") or "Pronto!", tarefa_id)
     _sair_da_fila(capitulo_id)
+    return 0.0

@@ -1,127 +1,11 @@
-"""Tradutor gratuito que roda no computador, sem internet depois do primeiro download.
-
-Usa o modelo NLLB-200 (Meta), versão "distilled 1.3B" já convertida para o CTranslate2 em int8
-(leve para CPU). Licença CC-BY-NC 4.0: uso pessoal, sem fins comerciais.
-
-Ele traduz cada texto sozinho (não enxerga os balões vizinhos), então a qualidade é menor que a do
-Claude. Para ajudar:
-- os nomes do glossário são trocados no texto original antes de traduzir;
-- textos em CAIXA ALTA (comum em inglês) são passados para minúsculas e voltam em maiúsculas;
-- endereços de site, marcas d'água e textos sem letras não são traduzidos.
+"""Português do Brasil: troca as formas de Portugal (`abrasileirar`) e acha o que ainda soa de lá
+(`restos_de_portugal`). Os modelos de tradução misturam as duas variantes; vale para todos os tradutores.
 """
 
-import gc
-import os
 import re
-import threading
 from collections.abc import Callable
-from dataclasses import dataclass
 
-from app.core.config import MODELOS_DIR
-from app.pipeline.importacao import ErroImportacao
-from app.pipeline.marcas import e_marca_dagua
-
-REPOSITORIO = "OpenNMT/nllb-200-distilled-1.3B-ct2-int8"
-REVISAO = "70f572adafa4794890ce7826156a4209717855af"  # versão fixa, conferida
-ARQUIVOS = ["model.bin", "config.json", "shared_vocabulary.json", "tokenizer.json", "special_tokens_map.json"]
-PASTA = MODELOS_DIR / "nllb-200-distilled-1.3B-ct2-int8"
-TAMANHO_DOWNLOAD = "1,4 GB"
-
-CODIGOS = {"ja": "jpn_Jpan", "ko": "kor_Hang", "zh": "zho_Hans", "en": "eng_Latn"}
-DESTINO = "por_Latn"
-LOTE = 8  # textos traduzidos juntos
-OPCOES = 4  # opções geradas por texto; a conferência escolhe a melhor
-EMPATE = 0.05  # opções com nota até essa distância da melhor são desempatadas pela tradução de volta
-PESO_DA_VOLTA = 0.5  # quanto a semelhança da volta com o original pesa no desempate
-PESO_PORTUGAL = 0.6  # quanto cada sinal de português de Portugal tira da nota de uma opção
-# Termos soltos (glossário automático): frases-modelo, e quanto a volta tem que lembrar o termo.
-_MODELOS_DE_TERMO = ["{}", "the {}", "The {}."]
-SEMELHANCA_DO_TERMO = 0.6
-_ARTIGOS_PT = re.compile(r"^(?:é\s+)?(?:o|a|os|as|um|uma)\s+", re.IGNORECASE)
-_ARTIGOS_EN = re.compile(r"^(?:it'?s\s+|it\s+is\s+)?(?:the|a|an|your|his|her)\s+", re.IGNORECASE)
-
-
-def _limpar_termo(texto: str, artigos: re.Pattern) -> str:
-    """'- O Ceifador .' → 'Ceifador' (tira travessão, aspas, artigo e pontuação)."""
-    texto = re.sub(r"^[\s\-–—\"“”'‘’«»]+|[\s.!?,;:\"“”'‘’«»…]+$", "", texto.strip())
-    return artigos.sub("", texto).strip()
-
-_LETRA = re.compile(r"[^\W\d_]")
-
-
-@dataclass
-class TermoTroca:
-    original: str
-    traducao: str
-
-
-def esta_baixado() -> bool:
-    return all((PASTA / nome).exists() for nome in ARQUIVOS)
-
-
-def deve_manter(texto: str) -> bool:
-    """Textos que voltam iguais: endereços de site / marcas d'água e textos sem nenhuma letra."""
-    return e_marca_dagua(texto) or not _LETRA.search(texto)
-
-
-def esta_em_caixa_alta(texto: str) -> bool:
-    letras = [c for c in texto if c.isalpha() and c.upper() != c.lower()]  # só letras com maiúscula
-    return len(letras) >= 2 and all(c.isupper() for c in letras)
-
-
-def _frase_normal(texto: str) -> str:
-    """'HELLO, MINA! I'M HUNGRY.' -> 'Hello, mina! I'm hungry.' (o tradutor erra menos assim)."""
-    texto = texto.lower()
-    texto = re.sub(r"(^|[.!?…]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), texto)
-    return re.sub(r"\bi\b", "I", texto)
-
-
-def aplicar_glossario(texto: str, glossario: list[TermoTroca]) -> str:
-    """Troca os termos do glossário pela tradução já no original (nomes passam intactos)."""
-    for termo in sorted(glossario, key=lambda t: len(t.original), reverse=True):
-        if not termo.original:
-            continue
-        if termo.original.isascii():
-            padrao = re.compile(rf"(?<!\w){re.escape(termo.original)}(?!\w)", re.IGNORECASE)
-        else:
-            padrao = re.compile(re.escape(termo.original))
-        texto = padrao.sub(lambda _m, t=termo.traducao: t, texto)
-    return texto
-
-
-# Honoríficos que o tradutor estraga (ex.: 先輩 virava "Senhoras e senhores"): viram a forma
-# romanizada antes de traduzir. No coreano, só quando a palavra está sozinha (vocativo), para não
-# mexer em palavras maiores (형 em 인형 = boneca).
-_HANGUL = "가-힣"
-_SOZINHO_KO = rf"(?<![{_HANGUL}])({{}})(?=[\s,.!?…~]|$)"
-HONORIFICOS: dict[str, list[tuple[re.Pattern, str]]] = {
-    "ja": [
-        (re.compile(r"先輩|センパイ|せんぱい"), "Senpai"),
-        (re.compile(r"お兄ちゃん|おにいちゃん"), "Onii-chan"),
-        (re.compile(r"お姉ちゃん|おねえちゃん"), "Onee-chan"),
-    ],
-    "ko": [
-        (re.compile(_SOZINHO_KO.format("선배님")), "Sunbae-nim"),
-        (re.compile(_SOZINHO_KO.format("선배")), "Sunbae"),
-        (re.compile(_SOZINHO_KO.format("오빠")), "Oppa"),
-        (re.compile(_SOZINHO_KO.format("언니")), "Unnie"),
-        (re.compile(_SOZINHO_KO.format("누나")), "Noona"),
-        (re.compile(_SOZINHO_KO.format("형")), "Hyung"),
-    ],
-}
-
-
-def preparar_texto(texto: str, glossario: list[TermoTroca], idioma: str = "") -> tuple[str, bool]:
-    """Devolve (texto pronto para o tradutor, se a resposta deve voltar em caixa alta)."""
-    texto = " ".join(texto.split())
-    caixa_alta = esta_em_caixa_alta(texto)
-    if caixa_alta:
-        texto = _frase_normal(texto)
-    texto = aplicar_glossario(texto, glossario)
-    for padrao, troca in HONORIFICOS.get(idioma, []):
-        texto = padrao.sub(troca, texto)
-    return texto, caixa_alta
-
+PESO_PORTUGAL = 0.6  # quanto cada sinal de português de Portugal tira da nota de uma tradução
 
 # ---------- Do português de Portugal para o do Brasil ----------
 # O modelo mistura as duas variantes. Estas trocas cobrem as diferenças mais comuns em diálogos.
@@ -153,9 +37,8 @@ _PALAVRAS_BR = {
     "a sério": "sério", "o que é que": "o que", "porque é que": "por que", "quando é que": "quando",
     "quem é que": "quem", "onde é que": "onde", "como é que": "como", "te metas": "se meta",
     "toda a gente": "todo mundo", "de certeza": "com certeza", "frialdade": "frieza",
-    "registo": "registro", "registos": "registros", "receção": "recepção", "perceber": "entender",
-    "percebo": "entendo", "percebi": "entendi", "percebeu": "entendeu", "a gente toda": "todo mundo",
-    "percebe": "entende", "percebem": "entendem",
+    "registo": "registro", "registos": "registros", "receção": "recepção",
+    "a gente toda": "todo mundo",
     # mais verbos com "tu" (presente e imperfeito), só formas que não são outra palavra comum
     "consegues": "consegue", "ficas": "fica", "olhas": "olha", "amas": "ama", "odeias": "odeia",
     "preferes": "prefere", "acreditas": "acredita", "confias": "confia", "mereces": "merece",
@@ -171,11 +54,10 @@ _PALAVRAS_BR = {
     "vós": "vocês", "convosco": "com vocês",
     # vocabulário (alguns de Portugal soam errado ou ofensivo no Brasil: "puto", "bicha", "rapariga")
     "sarilho": "encrenca", "sarilhos": "encrenca", "ligeiramente": "um pouco",
-    "chávena": "xícara", "talho": "açougue", "peúgas": "meias", "gajo": "cara",
-    "gaja": "garota", "gajos": "caras", "puto": "garoto", "putos": "garotos", "esquadra": "delegacia",
-    "constipado": "resfriado", "constipada": "resfriada",
-    "relva": "grama", "bicha": "fila", "camisola": "blusa",
-    "sítio web": "site", "sítio": "lugar", "sítios": "lugares", "isto": "isso", "nisto": "nisso", "disto": "disso",
+    "chávena": "xícara", "peúgas": "meias", "gajo": "cara",
+    "gaja": "garota", "gajos": "caras",
+    "relva": "grama",
+    "sítio web": "site",
     "apanhá-lo": "pegá-lo", "apanhá-la": "pegá-la", "apanhas": "pega",
     # "planear" (Portugal) → "planejar" (Brasil)
     "planear": "planejar", "planeio": "planejo", "planeia": "planeja", "planeias": "planeja",
@@ -191,7 +73,7 @@ _PALAVRAS_BR = {
     "quilómetros": "quilômetros", "anónimo": "anônimo", "anónima": "anônima", "cómico": "cômico",
     "insónia": "insônia", "matrimónio": "matrimônio", "património": "patrimônio", "demónio": "demônio",
     "demónios": "demônios", "antónia": "antônia", "antónio": "antônio",
-    # ---- Versão 6 (obras traduzidas pelo gratuito em dez/2026) ----
+    # ---- Versão 6 (obras traduzidas em dez/2026) ----
     # mais formas de "tu" (imperfeito, condicional, subjuntivo) que não são outra palavra
     "parecias": "parecia", "continuas": "continua", "chores": "chore", "atreves": "atreve", "atrevas": "atreva",
     "te atreves": "se atreve", "te atrevas": "se atreva", "serias": "seria", "terias": "teria",
@@ -205,15 +87,10 @@ _PALAVRAS_BR = {
     "paragem": "parada", "paragens": "paradas", "bocadinho": "pouquinho", "cobarde": "covarde",
     "cobardes": "covardes", "cobardia": "covardia", "coser": "costurar", "cosido": "costurado",
     "cosida": "costurada", "cosendo": "costurando", "coseu": "costurou",
+    "fartinho": "farto", "fartinha": "farta", "fartinhos": "fartos", "fartinhas": "fartas",
 }
-# Palavras da lista acima que também existem no Brasil com outro sentido ("Ninguém percebeu" = notou,
-# "o sítio do meu avô", "ficou puto", "de camisola", "a esquadra inimiga", "isto é"). No texto do
-# tradutor gratuito elas são de Portugal e mudam; no texto do Claude, que já escreve como no Brasil,
-# ficam como estão. O detector não as marca: no tradutor gratuito elas já foram trocadas antes.
-_COM_SENTIDO_NO_BRASIL = {
-    "perceber", "percebo", "percebi", "percebeu", "percebe", "percebem", "sítio", "sítios", "isto", "nisto",
-    "disto", "puto", "putos", "camisola", "constipado", "constipada", "esquadra", "bicha", "talho",
-}
+# Fora da lista, porque no Brasil têm outro sentido: "Ninguém percebeu" (= notou), "o sítio do meu avô",
+# "ficou puto", "de camisola", "a esquadra inimiga", "isto é", "constipado", "bicha", "talho".
 # Palavras de Portugal cuja troca muda o gênero: o artigo antes delas muda junto
 # ("à casa de banho" → "ao banheiro", não "à banheiro").
 _COM_GENERO = {
@@ -377,7 +254,8 @@ def _gerundio(raiz: str, fim: str) -> str:
     """"cheg" + "ar" → "chegando" (em maiúsculas se o fim do infinitivo estava em maiúsculas)."""
     novo = _GERUNDIO[fim.lower()]
     return raiz + (novo.upper() if fim.isupper() else novo)
-_ENCLISE = re.compile(r"\b(\w+)-(me|te|se|nos|lhe|lhes|o|a|os|as)\b", re.IGNORECASE)
+# "ajude-a", "Diga-me", "Sente-se" são do Brasil; só "-te" e "-lhe" são de Portugal.
+_ENCLISE = re.compile(r"\b(\w+)-(te|lhe|lhes)\b", re.IGNORECASE)
 
 
 def _mesmo_formato(modelo: str, troca: str) -> str:
@@ -386,17 +264,6 @@ def _mesmo_formato(modelo: str, troca: str) -> str:
     if modelo[:1].isupper():
         return troca[:1].upper() + troca[1:]
     return troca
-
-
-_SO_NO_GRATUITO: set[re.Pattern] = set()
-
-
-def _so_gratuito(padrao: re.Pattern) -> re.Pattern:
-    """Troca que só vale no texto do tradutor gratuito: no Brasil a forma também existe com outro
-    sentido ("Vossa Majestade", "Você está bem?" = está machucado?, "Pois não?" do atendente,
-    "guardou para si", "nenhuma hipótese" do detetive), e o Claude escolhe pelo contexto."""
-    _SO_NO_GRATUITO.add(padrao)
-    return padrao
 
 
 # ---- Versão 6: padrões usados nas trocas e no detector (achados nas obras traduzidas em dez/2026) ----
@@ -544,29 +411,19 @@ _EXPRESSOES_BR = [
     (re.compile(r"\bme\s+vou\s+embora\b", re.IGNORECASE), "vou embora"),
     (re.compile(r"\bpeço\s+desculpa\b(?!s)", re.IGNORECASE), "peço desculpas"),
     (re.compile(r"\bpara\s+além\s+disso\b", re.IGNORECASE), "além disso"),
-    (_so_gratuito(re.compile(r"\bvossa\b", re.IGNORECASE)), "sua"),
-    (_so_gratuito(re.compile(r"\bvosso\b", re.IGNORECASE)), "seu"),
-    (_so_gratuito(re.compile(r"\bvossas\b", re.IGNORECASE)), "suas"),
-    (_so_gratuito(re.compile(r"\bvossos\b", re.IGNORECASE)), "seus"),
     # "sumo" (Portugal) = "suco"; "Sumo Sacerdote", "sumo pontífice", "de suma importância" ficam
     (re.compile(r"\bsumo(s?)\b(?!\s+(?:sacerdot\w*|pontíf\w*|grau|cuidado|import\w*))", re.IGNORECASE), r"suco\1"),
     (re.compile(r"\bnuma\s+altura\s+como\s+esta\b", re.IGNORECASE), "num momento como este"),
     # "nesta altura do campeonato" (expressão do Brasil) e "nesta altura do peito" ficam
     (re.compile(r"\bnesta\s+altura\b(?!\s+(?:d[oae]s?|em)\b)", re.IGNORECASE), "neste momento"),
     (re.compile(r"\bnão\s+admira\s+que\b", re.IGNORECASE), "não é de admirar que"),
-    (_so_gratuito(re.compile(r",\s*está\s+bem\s*\?", re.IGNORECASE)), ", certo?"),
-    (_so_gratuito(re.compile(r"^\s*está\s+bem\s*([.!]*)\s*$", re.IGNORECASE)), r"Tudo bem\1"),
-    # "Está bem?" / "Está bem, Luce?" / "Bem, está bem." no começo de uma parte da frase → "Tudo bem".
-    (_so_gratuito(re.compile(r"(^|[.!?…,]\s*)está\s+bem\b", re.IGNORECASE)), r"\1tudo bem"),
     (re.compile(r"\b(?:l-)?lamento\s+(?:imenso|imensamente)\b", re.IGNORECASE), "sinto muito"),
     (re.compile(r"\b(gosto|gostei|gosta|gostava|agradeço|adoro|adorei|sofri|ri|rimos|chorei|ajudou|mudou)\s+"
                 r"(?:imenso|imensamente)\b", re.IGNORECASE), r"\1 muito"),
     (re.compile(r",\s*pois\s+não\b(?=\s*[,?])", re.IGNORECASE), ", né"),
-    (_so_gratuito(re.compile(r"^\s*pois\s+não\s*\?", re.IGNORECASE)), "Não é?"),
     (re.compile(r"\bpois\s+claro\b", re.IGNORECASE), "claro"),
     (re.compile(r"\b(é|são|era|eram|tão|mais|muito|bem|está|estava|parece|parecia|ser|fica|ficou|acho)\s+"
                 r"gir(o|a)(s?)\b", re.IGNORECASE), r"\1 fof\2\3"),
-    (_so_gratuito(re.compile(r"\b(para|por)\s+si\b(?!\s+(?:mesm|própri|só\b))", re.IGNORECASE)), r"\1 você"),
     (re.compile(r"\bo\s+que\s+(?:é\s+que\s+)?se\s+passa\b", re.IGNORECASE), "o que está acontecendo"),
     (re.compile(r"\bque\s+raio\b", re.IGNORECASE), "que diabos"),
     (re.compile(r"\bsítio\s+web\b", re.IGNORECASE), "site"),
@@ -601,11 +458,6 @@ _EXPRESSOES_BR = [
     (re.compile(r"\b(na|nessa|naquela|numa|uma|dessa|daquela)\s+altura(?=\s+em\s+que\b)", re.IGNORECASE), r"\1 época"),
     (re.compile(r"(^|[.!?…]\s+)na\s+altura(?=\s*,)", re.IGNORECASE), r"\1na época"),
     (re.compile(r"\b(nessa|naquela)\s+altura\b(?!\s+(?:d[oae]s?|em)\b)", re.IGNORECASE), r"\1 época"),
-    # "hipótese" no sentido de chance ("não teremos hipótese", "perdeu a hipótese de") → "chance"
-    (_so_gratuito(re.compile(r"\b(não\s+(?:tem|têm|temos|teremos|terá|teria|tinha|tinham|tive|teve|tiver|ter|terão|"
-                r"há|haverá|houve)\s+(?:nenhuma\s+)?|(?:perdeu|perdi|perder|perdemos|perde|perderam|dar|dá|dou|deu|dei|"
-                r"daria|dê|deram|demos)\s+(?:a|uma|outra|nenhuma)\s+|\bsem\s+|\bnenhuma\s+)hipótese\b", re.IGNORECASE)),
-     r"\1chance"),
     # "Como correu a noite?" → "Como foi a noite?" (não "Como correu tão rápido")
     (re.compile(r"\bcomo\s+(correu|correram)\b(?=\s*[?!.…]|\s+(?:a|o|as|os|tudo|isso|ontem|hoje)\b)", re.IGNORECASE),
      lambda m: "como foi" if m.group(1).lower() == "correu" else "como foram"),
@@ -669,7 +521,7 @@ _EXPRESSOES_BR = [
     (re.compile(r"\b(cheg\w+)\s+a\s+casa\b(?!\s+d)", re.IGNORECASE), r"\1 em casa"),
     # "Por quê deixar…" → "Por que deixar…" ("por quê" só no fim da frase)
     (re.compile(r"\bpor\s+quê(?=\s+[^\W\d_])", re.IGNORECASE), "por que"),
-    # ---- Versão 6 (obras traduzidas pelo gratuito em dez/2026) ----
+    # ---- Versão 6 (obras traduzidas em dez/2026) ----
     # "Bem-vindo a casa" (= welcome home) → "Bem-vindo de volta" ("bem-vindo à casa nova" fica)
     (_BEM_VINDO_A_CASA, r"\1 de volta"),
     # "Tem cuidado." / "TEM CALMA COMIGO" (imperativo com "tu") → "Tome cuidado" / "Tenha calma"
@@ -688,8 +540,6 @@ _EXPRESSOES_BR = [
     (_VOCE_TE, r"\1 se"),
     # "Sou muito boa a fazer chá" → "boa em fazer" ("o melhor a fazer", "nada melhor a fazer" ficam)
     (_BOM_A_FAZER, lambda m: _bom_em(m)),
-    # "se houver alguma hipótese" (= chance)
-    (_so_gratuito(re.compile(r"\b(houver|houvesse|haja|há)\s+alguma\s+hipótese\b", re.IGNORECASE)), r"\1 alguma chance"),
     # "perdem o controlo", "postos de controlo", "sob controlo" → "controle" ("eu o controlo" é verbo e fica)
     (_CONTROLO, lambda m: _controle(m)),
     # "apanhar um pouco de ar fresco" → "tomar um pouco de ar fresco"
@@ -843,7 +693,8 @@ _IMPERATIVOS_TU = {
     "acalma": "acalme", "controla": "controle", "atira": "atire", "apressa": "apresse", "levanta": "levante",
     "senta": "sente", "cala": "cale", "comporta": "comporte", "prepara": "prepare", "afasta": "afaste",
     "cuida": "cuide", "segura": "segure", "deita": "deite", "aproxima": "aproxime", "ajoelha": "ajoelhe",
-    "despacha": "apresse", "mexe": "mexa",  # "despachar-se" (= apressar-se) é de Portugal "esconde": "esconda", "rende": "renda", "veste": "vista",
+    "despacha": "apresse",  # "despachar-se" (= apressar-se) é de Portugal
+    "mexe": "mexa", "esconde": "esconda", "rende": "renda", "veste": "vista",
     "despede": "despeça", "decide": "decida", "lembra": "lembre", "esquece": "esqueça", "preocupa": "preocupe",
     "certifica": "certifique",
 }
@@ -855,6 +706,11 @@ _AFIRMACAO_POSSIVEL = {"lembra", "esquece", "preocupa", "cuida", "segura", "mexe
 _IMPERATIVO_TU = re.compile(
     r"(^|[.!?…]\s+|\b(?:por isso|então|agora|por favor|vamos|vá|anda),\s+|\b(?:então|por favor)\s+"
     r"|,\s+(?=te\s+[^\W\d_]+\s*(?:[.!…]|$)))(te)\s+(" + "|".join(_IMPERATIVOS_TU) + r")\b",
+    re.IGNORECASE,
+)
+# "Controla-se, Al!" mistura "tu" com "você": o certo é "Controle-se, Al!".
+_IMPERATIVO_SE = re.compile(
+    r"(?:(?<=^)|(?<=[.!?…]\s))(" + "|".join(v for v in _IMPERATIVOS_TU if v not in _AFIRMACAO_POSSIVEL) + r")(?=-se\b)",
     re.IGNORECASE,
 )
 
@@ -974,16 +830,15 @@ def _tu_para_voce(texto: str) -> str:
     texto = _FUTURO_TU.sub(futuro, texto)
     texto = _PERGUNTA_TU.sub(so_o_verbo(3.0, -9.0), texto)
     texto = _VOCE_TU.sub(so_o_verbo(3.5, 0.5), texto)
+    texto = _IMPERATIVO_SE.sub(lambda m: _como_o_original(m[0], _IMPERATIVOS_TU[m[0].lower()]), texto)
     return _IMPERATIVO_TU.sub(imperativo, texto)
 
 
-def abrasileirar(texto: str, do_claude: bool = False) -> str:
-    """Troca as formas de Portugal pelas do Brasil.
+def abrasileirar(texto: str) -> str:
+    """Troca as formas de Portugal pelas do Brasil (formas de "tu", "estar a + infinitivo", vocabulário…).
 
-    `do_claude=True` é para texto que já veio escrito em português do Brasil (o Claude): as trocas
-    que estragariam um sentido que também existe no Brasil ficam de fora ("Ninguém percebeu",
-    "Vossa Majestade", "Por favor, ajude-a!"); o resto (formas de "tu", "estar a + infinitivo",
-    vocabulário de Portugal…) vale igual."""
+    O texto já vem quase todo no português do Brasil: ficam de fora as trocas que estragariam um sentido
+    que também existe aqui ("Ninguém percebeu", "Vossa Majestade", "Por favor, ajude-a!")."""
     # "estou a comer" → "estou comendo"; "estava só a confortar" → "estava só confortando"
     def gerundio(m: re.Match) -> str:
         if not _e_verbo(m.group(4), m.group(5), m.string[m.end() :]):  # "está a par", "continuou a partir daí"
@@ -1016,16 +871,6 @@ def abrasileirar(texto: str, do_claude: bool = False) -> str:
     def inverter(m: re.Match) -> str:
         verbo, pronome = m.group(1), m.group(2)
         if pronome.lower().startswith(verbo.lower()):  # gagueira ("A-A LUCE?", "T-TE ACALMA"), não ênclise
-            return m.group(0)
-        # No texto do Claude, "ajude-a", "Diga-me", "Sente-se" são do Brasil; só "-te/-lhe" são de Portugal.
-        if do_claude and pronome.lower() not in {"te", "lhe", "lhes"}:
-            return m.group(0)
-        # "Disse-o você mesmo" no começo da frase fica: "O disse" soa errado, e a ênclise de
-        # "o/a" no começo também é o certo no Brasil.
-        if pronome.lower() in {"o", "a", "os", "as"} and re.search(r"(^|[.!?…]\s*)$", texto[:m.start()]):
-            return m.group(0)
-        # "estava fazendo-o", "colocando-a" também ficam ("estava o fazendo" soa pior no Brasil)
-        if pronome.lower() in {"o", "a", "os", "as"} and verbo.lower().endswith("ndo"):
             return m.group(0)
         if verbo[:1].isupper() and not verbo.isupper():
             return f"{pronome.capitalize()} {verbo.lower()}"
@@ -1070,8 +915,7 @@ def abrasileirar(texto: str, do_claude: bool = False) -> str:
     texto = _trocar_com_genero(texto)
     texto = _PORQUE_ACENTO.sub(lambda m: _mesmo_formato(m.group(0), "por que" if re.match(
         r"\s+[^\W\d_]", texto[m.end():]) else "por quê"), texto)
-    texto = _PADRAO_BR.sub(lambda m: m.group(1) if do_claude and m.group(1).lower() in _COM_SENTIDO_NO_BRASIL
-                           else _mesmo_formato(m.group(1), _PALAVRAS_BR[m.group(1).lower()]), texto)
+    texto = _PADRAO_BR.sub(lambda m: _mesmo_formato(m.group(1), _PALAVRAS_BR[m.group(1).lower()]), texto)
     # Pronome para depois do auxiliar só agora, com "podes/estás" já trocados por "pode/está"
     # ("não me podes perdoar" → "não pode me perdoar").
     texto = _PRONOME_ANTES_DO_AUXILIAR.sub(depois_do_auxiliar, texto)
@@ -1092,8 +936,6 @@ def abrasileirar(texto: str, do_claude: bool = False) -> str:
                               and m.group(2).lower() in {"lembrar", "esquecer", "lembre", "esqueça"}
                               else f"{m.group(1)} {_mesmo_formato(m.group(0).split()[-1], 'se')} ", texto)
     for padrao, troca in _EXPRESSOES_BR:
-        if do_claude and padrao in _SO_NO_GRATUITO:
-            continue
         texto = padrao.sub(lambda m, t=troca: _como_o_original(m.group(0), t(m) if callable(t) else m.expand(t)), texto)
     texto = _PORQUE_PERGUNTA.sub(lambda m: m.group(1) + _mesmo_formato(m.group(2), "por que"), texto)
     texto = _PORQUE_NAO.sub(lambda m: m.group(1) + _mesmo_formato(m.group(2), "por que"), texto)
@@ -1125,8 +967,7 @@ class _Sinal:
 
 _SINAIS_DE_PORTUGAL = [
     ("palavra de Portugal", re.compile(
-        r"(?<!\w)(" + "|".join(sorted(map(re.escape, (k for k in _PALAVRAS_BR if k not in _COM_SENTIDO_NO_BRASIL)),
-                                      key=len, reverse=True)) + r")(?!\w)", re.IGNORECASE)),
+        r"(?<!\w)(" + "|".join(sorted(map(re.escape, _PALAVRAS_BR), key=len, reverse=True)) + r")(?!\w)", re.IGNORECASE)),
     ("palavra de Portugal", re.compile(r"\bsumos?\b(?!\s+(?:sacerdot\w*|pontíf\w*|grau|cuidado|import\w*))",
                                        re.IGNORECASE)),
     ("ênclise de Portugal", re.compile(r"\b(?!(\w+)-\1)\w{2,}-(te|lhe|lhes|vos)\b", re.IGNORECASE)),
@@ -1171,7 +1012,7 @@ _SINAIS_DE_PORTUGAL = [
         r"|\bpor\s+quê\s+[^\W\d_]|\bnão\s+(?:tem|precisa)\s+(?:que\s+)?te\s+(?:afastar|desculpar|refrear|conter|"
         r"controlar)\b",
         re.IGNORECASE)),
-    # Versão 6: obras traduzidas pelo gratuito em dez/2026 (cada troca nova tem seu sinal).
+    # Versão 6: obras traduzidas em dez/2026 (cada troca nova tem seu sinal).
     ("expressão de Portugal", _BEM_VINDO_A_CASA),
     ("expressão de Portugal", _TEM_CUIDADO),
     ("expressão de Portugal", _DEITAR_FORA),
@@ -1304,168 +1145,3 @@ def restos_de_portugal(texto: str) -> list[str]:
     if _verbo_com_tu(texto):
         achados.append("verbo com tu")
     return list(dict.fromkeys(achados))
-
-
-class TradutorLocal:
-    def __init__(self) -> None:
-        self.trava = threading.Lock()  # uma tradução local por vez
-        self._modelo = None
-        self._tokenizador = None
-
-    def baixar(self, ao_avisar: Callable[[str], None] = lambda _m: None) -> None:
-        if esta_baixado():
-            return
-        ao_avisar(f"Baixando o tradutor gratuito (só na primeira vez, cerca de {TAMANHO_DOWNLOAD})…")
-        try:
-            from huggingface_hub import snapshot_download
-
-            snapshot_download(
-                repo_id=REPOSITORIO, revision=REVISAO, local_dir=PASTA, allow_patterns=ARQUIVOS
-            )
-        except Exception as erro:  # noqa: BLE001
-            raise ErroImportacao(
-                "Não consegui baixar o tradutor gratuito. Confira a internet e tente de novo "
-                "(o download continua de onde parou)."
-            ) from erro
-
-    def carregar(self) -> None:
-        if self._modelo is not None:
-            return
-        import ctranslate2
-        from tokenizers import Tokenizer
-
-        threads = max(1, (os.cpu_count() or 2) - 1)
-        self._modelo = ctranslate2.Translator(
-            str(PASTA), device="cpu", compute_type="int8", intra_threads=threads
-        )
-        self._tokenizador = Tokenizer.from_file(str(PASTA / "tokenizer.json"))
-
-    def descarregar(self) -> None:
-        """Libera a memória (o modelo ocupa cerca de 1,5 GB)."""
-        self._modelo = None
-        self._tokenizador = None
-        gc.collect()
-
-    def _gerar(self, textos: list[str], origem: str, destino: str, opcoes: int) -> list[list[tuple[str, float]]]:
-        """Traduz e devolve, para cada texto, as `opcoes` melhores (texto, nota do modelo)."""
-        tok = self._tokenizador
-        fontes = [[origem, *tok.encode(t, add_special_tokens=False).tokens, "</s>"] for t in textos]
-        resultados = self._modelo.translate_batch(
-            fontes,
-            target_prefix=[[destino]] * len(fontes),
-            beam_size=max(4, opcoes),
-            num_hypotheses=opcoes,
-            return_scores=True,
-            max_batch_size=LOTE,
-            max_decoding_length=256,
-            repetition_penalty=1.1,
-        )
-        saida = []
-        for resultado in resultados:
-            hipoteses = []
-            for tokens, nota in zip(resultado.hypotheses, resultado.scores, strict=True):
-                ids = [i for i in (tok.token_to_id(t) for t in tokens if t != destino) if i is not None]
-                hipoteses.append((tok.decode(ids, skip_special_tokens=True), nota))
-            saida.append(hipoteses)
-        return saida
-
-    def traduzir(self, textos: list[str], idioma: str) -> list[str]:
-        """Traduz textos já preparados (ver preparar_texto). Precisa de carregar() antes.
-
-        O tradutor gera algumas opções por texto e fica a que tem menos problemas (coisa
-        inventada, nome trocado, sentido diferente…), segundo a conferência.
-        """
-        return [traducao for traducao, _volta in self.traduzir_e_conferir(textos, idioma)]
-
-    def traduzir_e_conferir(self, textos: list[str], idioma: str) -> list[tuple[str, str]]:
-        """Como `traduzir`, mas devolve também a tradução de volta da opção escolhida
-        (para o alerta de sentido).
-
-        1. o tradutor gera algumas opções por texto; cada uma ganha uma nota (a do próprio tradutor,
-           menos os problemas que a conferência acha: coisa inventada, nome trocado…, e menos o que
-           ainda soa como português de Portugal depois das trocas);
-        2. as opções quase empatadas com a melhor são traduzidas de volta, e ganha a que volta mais
-           parecida com o original (desempata "O perdedor…" × "O vencedor…").
-        """
-        from app.pipeline import conferencia
-
-        finalistas: list[list[tuple[str, float]]] = []
-        for fonte, opcoes in zip(textos, self._gerar(textos, CODIGOS[idioma], DESTINO, OPCOES), strict=True):
-            notas: dict[str, float] = {}
-            for traducao, nota_do_modelo in opcoes:
-                if not fonte.lstrip().startswith(("-", "–", "—")):
-                    traducao = re.sub(r"^\s*[-–—]\s+", "", traducao)  # travessão inventado
-                traducao = conferencia.devolver_nomes(fonte, abrasileirar(traducao), idioma)
-                nota = conferencia.nota_da_opcao(fonte, traducao, nota_do_modelo, idioma)
-                # Entre opções parecidas, fica a mais brasileira.
-                nota -= PESO_PORTUGAL * len(restos_de_portugal(traducao))
-                if traducao and nota > notas.get(traducao, -1e9):
-                    notas[traducao] = nota
-            melhor = max(notas.values(), default=0.0)
-            finalistas.append(
-                sorted(((t, n) for t, n in notas.items() if n >= melhor - EMPATE), key=lambda x: -x[1])[:3]
-            )
-
-        todas = [traducao for opcoes in finalistas for traducao, _ in opcoes]
-        voltas = iter(self.traduzir_de_volta(todas, idioma))
-        saida = []
-        for fonte, opcoes in zip(textos, finalistas, strict=True):
-            avaliadas = [(t, n + PESO_DA_VOLTA * conferencia.semelhanca(fonte, v), v) for (t, n), v in zip(opcoes, voltas)]
-            if not avaliadas:
-                saida.append(("", ""))
-                continue
-            traducao, _nota, volta = max(avaliadas, key=lambda x: x[1])
-            saida.append((traducao, volta))
-        return saida
-
-    def traduzir_termos(self, termos: list[str], idioma: str) -> dict[str, str]:
-        """Tradução de termos soltos ("Grim Reaper" → "Ceifador"), só as que passam na prova.
-
-        O tradutor erra muito com palavra solta ("reaper" → "Requeijão"), então: cada termo é
-        traduzido em alguns modelos de frase ("the Grim Reaper"), cada opção é limpa (sem artigo nem
-        pontuação) e traduzida de volta; só vale a opção sem palavra em inglês cuja volta é
-        parecida com o termo. Termo sem opção boa fica de fora do resultado.
-        """
-        from app.pipeline import conferencia
-        from app.pipeline.dicionario import palavras, parece_ingles
-
-        if not termos:
-            return {}
-        fontes = [(termo, modelo.format(termo)) for termo in termos for modelo in _MODELOS_DE_TERMO]
-        opcoes: dict[str, dict[str, float]] = {termo: {} for termo in termos}
-        geradas = self._gerar([fonte for _, fonte in fontes], CODIGOS[idioma], DESTINO, OPCOES)
-        for (termo, _), hipoteses in zip(fontes, geradas, strict=True):
-            for texto, nota in hipoteses:
-                candidata = _limpar_termo(abrasileirar(texto), _ARTIGOS_PT)
-                if not candidata or len(palavras(candidata)) > len(palavras(termo)) + 2:
-                    continue
-                if any(parece_ingles(p.lower()) for p in palavras(candidata)):
-                    continue
-                opcoes[termo][candidata] = max(nota, opcoes[termo].get(candidata, -1e9))
-
-        pares = [(termo, candidata) for termo in termos for candidata in opcoes[termo]]
-        # Volta da opção sozinha e com artigo ("Caçador" → "Hunting", "O Caçador" → "The Hunter").
-        voltas = self.traduzir_de_volta(
-            [c for _, c in pares] + [f"O {c}." for _, c in pares], idioma
-        )
-        sozinhas, com_artigo = voltas[: len(pares)], voltas[len(pares) :]
-        melhores: dict[str, tuple[float, str]] = {}
-        for (termo, candidata), v1, v2 in zip(pares, sozinhas, com_artigo, strict=True):
-            parecida = max(
-                conferencia.semelhanca(termo, _limpar_termo(v, _ARTIGOS_EN)) for v in (v1, v2)
-            )
-            if parecida < SEMELHANCA_DO_TERMO:
-                continue
-            nota = opcoes[termo][candidata] + parecida
-            if termo not in melhores or nota > melhores[termo][0]:
-                melhores[termo] = (nota, candidata)
-        return {termo: candidata for termo, (_, candidata) in melhores.items()}
-
-    def traduzir_de_volta(self, traducoes: list[str], idioma: str) -> list[str]:
-        """Traduz do português de volta para o idioma original (para conferir o sentido)."""
-        if not traducoes:
-            return []
-        return [opcoes[0][0] for opcoes in self._gerar(traducoes, DESTINO, CODIGOS[idioma], 1)]
-
-
-tradutor_local = TradutorLocal()

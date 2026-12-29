@@ -11,12 +11,13 @@ import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Bloco, Pagina
 from app.pipeline import limpeza as motor
+from app.pipeline.insercao import FONTES
 
 MODELO_REAL = Path(__file__).resolve().parents[2] / "data" / "modelos" / "lama-manga-onnx-dynamic"
 
@@ -122,6 +123,46 @@ def test_limpar_pagina_balao_liso_e_texto_sobre_desenho(tmp_path, reconstrutor_f
     np.testing.assert_array_equal(limpo[260:370], original[260:370])
     # O arquivo original não foi tocado.
     np.testing.assert_array_equal(np.array(Image.open(caminho).convert("RGB")), original)
+
+
+def _reticula(tamanho: tuple[int, int]) -> Image.Image:
+    fundo = Image.new("L", tamanho, 200)
+    for y in range(0, tamanho[1], 6):
+        for x in range(y % 12 // 2, tamanho[0], 6):
+            fundo.paste(90, (x, y, x + 3, y + 3))
+    return fundo.convert("RGB")
+
+
+def _escrever(imagem: Image.Image, texto: str, x: int, y: int, **estilo) -> motor.AreaDeTexto:
+    """Escreve o texto e devolve a área que o OCR leria (a caixa justa da linha)."""
+    fonte = ImageFont.truetype(str(FONTES["normal"]), 30)
+    desenho = ImageDraw.Draw(imagem)
+    x0, y0, x1, y1 = map(int, desenho.textbbox((x, y), texto, font=fonte))
+    desenho.text((x, y), texto, font=fonte, fill=(0, 0, 0), **estilo)
+    return motor.AreaDeTexto(x0, y0, x1 - x0, y1 - y0, [_caixa(x0, y0, x1, y1)])
+
+
+def test_balao_pequeno_continua_inteiro(tmp_path, reconstrutor_falso):
+    """O texto quase enche o balão: só as letras somem, e a borda fica igual (antes o balão era reconstruído)."""
+    vazia = _reticula((300, 200))
+    ImageDraw.Draw(vazia).rounded_rectangle((92, 70, 212, 122), 14, fill=(255, 255, 255), outline=(0, 0, 0), width=3)
+    cheia = vazia.copy()
+    area = _escrever(cheia, "COUGH", 102, 78)
+    cheia.save(tmp_path / "p.png")
+    resultado = motor.limpar_pagina(tmp_path / "p.png", [area])
+    assert (resultado.lisas, resultado.reconstruidas) == (1, 0)
+    assert np.abs(np.asarray(resultado.imagem).astype(int) - np.asarray(vazia).astype(int)).max() <= 4
+
+
+def test_texto_em_cima_do_desenho_continua_sendo_reconstruido(tmp_path, reconstrutor_falso):
+    reticula = _reticula((300, 200))
+    com_contorno = Image.new("RGB", (300, 200), (255, 255, 255))
+    for x in range(0, 300, 9):  # fios de cabelo
+        ImageDraw.Draw(com_contorno).line((x, 0, x + 40, 200), fill=(20, 20, 20), width=3)
+    for pagina, estilo in ((reticula, {}), (com_contorno, {"stroke_width": 3, "stroke_fill": (255, 255, 255)})):
+        area = _escrever(pagina, "SLIDE", 100, 80, **estilo)
+        pagina.save(tmp_path / "p.png")
+        assert motor.limpar_pagina(tmp_path / "p.png", [area]).reconstruidas == 1
 
 
 def test_fundo_com_degrade_vira_degrade_sem_mancha():

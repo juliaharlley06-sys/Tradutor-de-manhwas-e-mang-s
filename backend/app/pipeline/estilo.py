@@ -24,6 +24,7 @@ GROSSA = 0.3  # espessura do traço / altura da linha a partir da qual a letra �
 INCLINACAO_ITALICO = 0.26  # inclinação (deslocamento por altura) a partir da qual é itálico
 GANHO_ITALICO = 1.04  # o alinhamento inclinado tem que ser melhor que o reto
 DEGRADE_MINIMO = 45  # diferença entre a cor de cima e a de baixo das linhas para ser degradê
+DUAS_CORES = 150  # distância entre a cor da letra e a do contorno para medir cada uma separada
 CROMA_COLORIDA = 40  # diferença entre o maior e o menor canal para a cor contar como "colorida"
 
 Cor = tuple[int, int, int]
@@ -56,6 +57,22 @@ def _e_mistura(cor: np.ndarray, letra: np.ndarray, fundo: np.ndarray) -> bool:
         return True
     t = float(np.clip((cor.astype(float) - fundo) @ eixo / tamanho, 0, 1))
     return _distancia(cor, fundo + t * eixo) < 35
+
+
+def _letra_com_contorno(pixels: np.ndarray, na_borda: np.ndarray) -> np.ndarray | None:
+    """A cor da letra, quando ela e o contorno (ou a sombra) têm cores bem diferentes; None = uma cor só.
+    O contorno é a cor que encosta no fundo (`na_borda`), e a letra, a de dentro."""
+    cv2.setRNGSeed(1)
+    criterio = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
+    _, grupo, cores = cv2.kmeans(pixels.astype(np.float32), 2, None, criterio, 3, cv2.KMEANS_PP_CENTERS)
+    segundo = grupo.ravel() == 1
+    parte = segundo.mean()
+    if _distancia(*cores) < DUAS_CORES or not 0.15 <= parte <= 0.85 or not na_borda.any():
+        return None
+    sobra_na_borda = segundo[na_borda].mean() - parte  # quanto a segunda cor aparece mais na borda do que no todo
+    if abs(sobra_na_borda) < 0.1:
+        return None
+    return np.median(pixels[segundo if sobra_na_borda < 0 else ~segundo], axis=0)
 
 
 def _para_tupla(cor: np.ndarray) -> Cor:
@@ -152,6 +169,9 @@ def estilo_do_original(
 
     # Contorno: pixels de letra com cor longe do miolo que não são só mistura com o fundo.
     pixels = antes[letras > 0].reshape(-1, 3).astype(float)
+    com_contorno = _letra_com_contorno(pixels, valores <= 1.5)
+    if com_contorno is not None and not _e_mistura(com_contorno, cor_miolo, fundo):
+        cor_miolo = com_contorno
     longe_do_miolo = np.linalg.norm(pixels - cor_miolo, axis=1) > 90
     contorno = None
     contorno_relativo = 0.0

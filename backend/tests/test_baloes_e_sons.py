@@ -2,24 +2,23 @@
 
 - balões encostados que viravam um texto só, com as linhas misturadas;
 - japonês desenhado (título da capa, placas) traduzido, apagado e escrito com quadradinhos;
-- termos errados aprendidos sozinhos pelo glossário ("Moving" → "Movendo", "Click" → "Clique em");
 - sons desenhados virando frases ("CLICK" → "CLIQUE NELES.", "Ding dong" → "O quê?") e parênteses
   ou ponto final inventados ("Dash (Dash)", "SMA.").
 """
 
 import json
+import math
 from datetime import datetime
 
 import pytest
-from sqlalchemy import select
 
 from app.core.db import SessionLocal
-from app.models.tabelas import Bloco, Capitulo, Obra, Pagina, Termo
-from app.pipeline import falas_curtas, glossario_auto
+from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
+from app.pipeline import falas_curtas
 from app.pipeline.conferencia import sem_parenteses_inventados, sem_ponto_inventado
 from app.pipeline.limpeza import sera_apagado
 from app.pipeline.marcas import ContextoDoCapitulo, de_outra_escrita
-from app.pipeline.ocr import Linha, agrupar_em_blocos, separar_colunas
+from app.pipeline.ocr import Linha, agrupar_em_blocos, separar_baloes
 from app.services import configuracoes
 from app.services.capitulos import precisa_traduzir, sites_do_capitulo
 
@@ -88,6 +87,41 @@ def test_baloes_em_diagonal():
     ]
 
 
+def _torta(texto: str, x: float, y: float, largura: float, altura: float, graus: float) -> Linha:
+    """Uma linha inclinada, a partir do canto de cima à esquerda."""
+    cos, sen = math.cos(math.radians(graus)), math.sin(math.radians(graus))
+    cantos = [(0, 0), (largura, 0), (largura, altura), (0, altura)]
+    return Linha(texto, 0.95, [[x + a * cos - b * sen, y + a * sen + b * cos] for a, b in cantos])
+
+
+@pytest.mark.parametrize(
+    ("linhas", "esperado"),
+    [
+        # os dois lados de um balão só (página real: "Condom ...?" em cima, à direita)
+        ([_linha("Sorry,", 1053, 1163, 219, 253), _linha("I don't", 935, 1040, 251, 293), _linha("have", 945, 1029, 288, 323),
+          _linha("those", 940, 1036, 316, 352), _linha("things.", 934, 1041, 344, 387)],
+         {"Sorry,", "I don't have those things."}),
+        # um som ao lado da fala, no meio das linhas dela
+        ([_linha("THANK", 100, 200, 0, 30), _linha("YOU SO MUCH", 80, 220, 30, 60), _linha("EXHALE", 235, 300, 32, 60),
+          _linha("FOR THAT!", 95, 205, 60, 90)],
+         {"THANK YOU SO MUCH FOR THAT!", "EXHALE"}),
+        # texto solto no pé de um balão (página real): tem largura em comum, mas em outro eixo
+        ([_linha("I PACKED A LOT", 766, 868, 806, 822), _linha("OF SNACKS EARLIER", 754, 882, 822, 838),
+          _linha("DURING PRACTICE IN CASE", 735, 901, 836, 852), _linha("MY BLOOD SUGAR", 762, 874, 851, 867),
+          _linha("DROPPED.", 784, 850, 866, 882), _linha("YOU HAVE TO", 855, 931, 891, 908),
+          _linha("EAT WELL WHEN YOU", 836, 950, 907, 924), _linha("EXERCISE", 862, 924, 925, 941)],
+         {"I PACKED A LOT OF SNACKS EARLIER DURING PRACTICE IN CASE MY BLOOD SUGAR DROPPED.",
+          "YOU HAVE TO EAT WELL WHEN YOU EXERCISE"}),
+        # um aviso torto em cima da fala
+        ([_linha("AH... WELL THIS", 100, 230, 60, 84), _linha("TIME AROUND, I", 102, 228, 84, 108), _torta("COUGHS", 60, 20, 80, 24, 18),
+          _torta("SOFTLY", 58, 42, 72, 24, 17), _linha("GOT SICK...", 115, 215, 108, 132)],
+         {"AH... WELL THIS TIME AROUND, I GOT SICK...", "COUGHS SOFTLY"}),
+    ],
+)
+def test_textos_diferentes_que_a_distancia_juntou(linhas, esperado):
+    assert set(_textos(agrupar_em_blocos(linhas, "en"))) == esperado
+
+
 @pytest.mark.parametrize(
     "linhas",
     [
@@ -100,10 +134,16 @@ def test_baloes_em_diagonal():
         # uma linha que o OCR partiu em dois pedaços, numa fala de duas linhas
         [_linha("Hey,", 100, 150, 0, 30), _linha("by the way", 165, 280, 0, 30),
          _linha("did you", 120, 220, 32, 62), _linha("eat?", 150, 200, 64, 94)],
+        # a pontuação lida à parte é da fala
+        [_linha("WHAT", 100, 180, 0, 30), _linha("?!", 188, 210, 2, 30)],
+        # fala inteira inclinada: as linhas andam para o lado, mas no eixo dela
+        [_torta("SO HE SAW", 100, 0, 150, 30, 25), _torta("THAT", 125, 45, 60, 30, 26), _torta("AGAIN, HUH?", 73, 58, 150, 30, 24)],
+        # texto vertical: as colunas nunca têm largura em comum
+        [_linha("隣の人は", 100, 130, 0, 140), _linha("どこへ", 60, 90, 0, 110)],
     ],
 )
 def test_um_balao_so_continua_um_bloco(linhas):
-    assert len(separar_colunas(linhas)) == 1
+    assert len(separar_baloes(linhas)) == 1
 
 
 # ---------- Japonês desenhado numa obra em inglês ----------
@@ -169,7 +209,21 @@ def test_letra_que_a_fonte_nao_tem_e_omitida_e_nao_vira_quadradinho():
         ("beep CLICK", "bip CLIC"),
         ("KNOCK KNOCK!", "TOC TOC!"),
         ("rustle....", "farfalha...."),
-        ("Hey!", "Ei!"),
+        ("Ouch!", "Ai!"),
+        ("SNUGGLE", "SE ACONCHEGA"),
+        ("INHALE EXHALE", "INSPIRA EXPIRA"),
+        ("COUGH COUGH HAA", "COF COF HAA"),  # som da lista com outro que fica igual
+        ("STROKE STRO TROKE", "ACARICIA ACARICIA ACARICIA"),  # pedaços mal lidos do mesmo som
+        ("SHAKE SHAKL", "TREME TREME"),
+        ("HUH?!", "Hã?!"),
+        ("Huuuh?", "Hã?"),
+        ("Um...", "Hum..."),  # "Um..." parecia o número
+        ("Sigh.", "Suspiro."),
+        ("Phew!", "Ufa!"),
+        ("Hmph!", "Hunf!"),
+        ("Mmph!", "Mmph!"),  # grito abafado
+        ("Fufu", "Fufu"),
+        ("AH... AHAHA.", "AH... AHAHA."),
     ],
 )
 def test_sons_desenhados_tem_traducao_pronta(original, traducao):
@@ -179,6 +233,29 @@ def test_sons_desenhados_tem_traducao_pronta(original, traducao):
 def test_fala_comum_nao_vira_som():
     assert falas_curtas.traducao_pronta("Click the button", "en") is None
     assert falas_curtas.traducao_pronta("BRR BRR", "en") is None
+    assert falas_curtas.traducao_pronta("SHAKE SHANE", "en") is None  # Shane é um nome
+    assert falas_curtas.traducao_pronta("HE...", "en") is None  # "Ele...", não uma risada
+    assert falas_curtas.traducao_pronta("lick it clean now", "en") is None
+    assert falas_curtas.traducao_pronta("STEP BACK. NOW.", "en") is None
+
+
+@pytest.mark.parametrize(
+    "original, traducao",
+    [("Wai-", "Espe-"), ("WH-?!", "O q-?!"), ("Wha-", "O qu-"), ("STO-!", "Par-!"), ("W-", "O q-"), ("W", None), ("TH-", None)],
+)
+def test_palavra_cortada_no_meio(original, traducao):
+    assert falas_curtas.traducao_pronta(original, "en") == traducao
+
+
+def test_pedaco_de_palavra_sozinho_no_balao():
+    assert falas_curtas.pedaco_de_palavra("TH-!") == "TH"
+    assert falas_curtas.pedaco_de_palavra("HAA-") is None  # som
+    assert falas_curtas.pedaco_de_palavra("T-shirt") is None
+    # A palavra inteira está na fala do lado, às vezes gaguejada.
+    vizinhas = [("I KNOW.", "EU SEI."), ("TH-THIS IS BAD.", "I-ISSO É RUIM.")]
+    assert falas_curtas.terminar_pedaco("TH-", vizinhas) == "IS-"
+    assert falas_curtas.terminar_pedaco("Th-", [("This is bad.", "Isso é ruim.")]) == "Is-"
+    assert falas_curtas.terminar_pedaco("BU-", vizinhas) is None
 
 
 def test_parenteses_e_ponto_inventados_saem():
@@ -190,48 +267,6 @@ def test_parenteses_e_ponto_inventados_saem():
     assert sem_ponto_inventado("wait", "espera...") == "espera..."
 
 
-# ---------- Glossário que aprende sozinho ----------
-
-TEXTOS = [
-    "No, it's just that I'm moving.",
-    "This is the white Cat Moving Company customer's careline",
-    "CLICK", "CLiCK CLiCK Click", "Flap", "Beep beep",
-    "The Grim Reaper came for him.", "Only the grim reaper knows.",
-    "You drink tea gifted by a stalker...?!", "Miss Stalker gifted me some tea.",
-]
-
-
-@pytest.mark.parametrize("termo", ["Moving", "Click", "Strip", "Timing", "Fwin Twin", "Yabai Soggy Loaf", "Flap", "Aaa"])
-def test_termo_recusado(termo):
-    assert not glossario_auto.termo_aceitavel(termo, TEXTOS)
-
-
-@pytest.mark.parametrize("termo", ["Grim Reaper", "Stalker"])
-def test_termo_aceito(termo):
-    assert glossario_auto.termo_aceitavel(termo, TEXTOS)
-
-
-@pytest.mark.parametrize(
-    "termo, traducao, aceita",
-    [
-        ("Grim Reaper", "Ceifador", True),
-        ("Stalker", "perseguidor", True),
-        ("Sneak", "Se esgueirar", False),
-        ("Click", "Clique em", False),
-        ("Moving", "Movendo", False),
-        ("Fwin Twin", "Gémeo Fwin", False),
-    ],
-)
-def test_traducao_do_termo(termo, traducao, aceita):
-    assert glossario_auto.traducao_aceitavel(termo, traducao) is aceita
-
-
-def test_nome_que_fica_igual_nao_e_termo_ruim():
-    assert not glossario_auto.termo_automatico_ruim("Hehe", "Hehe", TEXTOS)
-    assert not glossario_auto.termo_automatico_ruim("Eliza", "Eliza", TEXTOS)
-    assert glossario_auto.termo_automatico_ruim("Moving", "Movendo", TEXTOS)
-
-
 # ---------- Ajustes nos capítulos já feitos ----------
 
 def _caixa_json(linhas: list[Linha]) -> str:
@@ -239,7 +274,7 @@ def _caixa_json(linhas: list[Linha]) -> str:
 
 
 def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
-    from app.services.manutencao import REGRA_TEXTOS, rever_textos_lidos, tirar_termos_automaticos_ruins
+    from app.services.manutencao import REGRA_TEXTOS, rever_textos_lidos
 
     agora = datetime.now()
     with SessionLocal() as db:
@@ -264,8 +299,6 @@ def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
 
         grudado = " ".join(l.texto for l in DOIS_BALOES)
         db.add_all([
-            Termo(obra_id=obra.id, original="Moving", traducao="Movendo", origem="auto"),
-            Termo(obra_id=obra.id, original="Hehe", traducao="Hehe", origem="auto"),
             bloco(paginas[0], 1, grudado, "Você suspeito- deve ser pious…", DOIS_BALOES),
             bloco(paginas[0], 2, "Hey, by the way", "A propósito..."),
             bloco(paginas[1], 1, "号 の隣人は 鍵束一", "号 の隣人は 鍵束一 (o número do vizinho)"),
@@ -279,13 +312,11 @@ def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
         ids = [p.id for p in paginas]
 
     configuracoes._gravar({})
-    assert tirar_termos_automaticos_ruins() == [capitulo_id]
     assert capitulo_id in rever_textos_lidos()
     assert configuracoes.versao_feita("textos") == REGRA_TEXTOS
     assert rever_textos_lidos() == []  # uma vez só
 
     with SessionLocal() as db:
-        assert [t.original for t in db.scalars(select(Termo).join(Obra).where(Obra.titulo == "O vizinho (teste)"))] == ["Hehe"]
         um, dois, tres = (db.get(Pagina, i) for i in ids)
         assert {(b.texto_original, b.traducao) for b in um.blocos} == {
             ("Sus- picious people?", None),
@@ -296,4 +327,4 @@ def test_capitulo_ja_feito_e_consertado_ao_abrir_o_app():
         assert um.insercao_desatualizada and not um.limpeza_desatualizada  # a área apagada é a mesma
         assert [b.traducao for b in sorted(dois.blocos, key=lambda b: b.ordem)] == [None, "Ding-dong", "Corre"]
         assert dois.limpeza_desatualizada  # o japonês volta ao desenho
-        assert [b.traducao for b in sorted(tres.blocos, key=lambda b: b.ordem)] == [None, "CLIQUE NELES."]
+        assert [b.traducao for b in sorted(tres.blocos, key=lambda b: b.ordem)] == ["Não, é só que sou Movendo.", "CLIQUE NELES."]

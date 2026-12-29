@@ -275,7 +275,7 @@ function Preparar({
       ) : motor === "local" ? (
         <p className="mt-4 rounded-2xl bg-menta/50 px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
           <span aria-hidden="true">♡ </span>
-          Grátis. Ele traduz balão por balão, vai aprendendo sozinho os nomes da obra e confere cada tradução
+          Grátis. Ele lê as falas em volta para entender a cena, aprende os nomes da obra e confere cada tradução
           sozinho.
         </p>
       ) : null}

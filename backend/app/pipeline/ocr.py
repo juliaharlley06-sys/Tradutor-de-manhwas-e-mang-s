@@ -10,14 +10,17 @@ O OCR encontra *linhas* de texto; aqui elas são agrupadas em *blocos* (um balã
 Os modelos são baixados da internet na primeira vez que cada idioma é usado.
 """
 
-import functools
+import math
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from PIL import Image
 
 from app.pipeline.importacao import ErroImportacao
+from app.pipeline.ordem_leitura import ordenar
 
 IDIOMAS = {
     "ja": "japonês",
@@ -74,6 +77,18 @@ class Linha:
         """Altura da letra: a menor dimensão da linha."""
         return min(self.largura, self.altura)
 
+    @property
+    def inclinacao(self) -> float:
+        """Em graus, pelo lado de cima da caixa."""
+        (x0, y0), (x1, y1) = self.caixa[0], self.caixa[1]
+        return math.degrees(math.atan2(y1 - y0, x1 - x0))
+
+    @property
+    def mede_inclinacao(self) -> bool:
+        """Numa palavra curta a inclinação da caixa é quase sorteada."""
+        comprimento, altura = math.dist(*self.caixa[:2]), math.dist(*self.caixa[1:3])
+        return comprimento >= 2 * altura and sum(map(str.isalpha, self.texto)) >= 3
+
 
 @dataclass
 class BlocoDetectado:
@@ -119,27 +134,113 @@ def agrupar_em_blocos(linhas: list[Linha], idioma: str) -> list[BlocoDetectado]:
     for i, linha in enumerate(linhas):
         grupos.setdefault(raiz(i), []).append(linha)
 
-    blocos = [_montar_bloco(parte, idioma) for grupo in grupos.values() for parte in separar_colunas(grupo)]
-    return ordenar_blocos(blocos, idioma)
+    blocos = [_montar_bloco(parte, idioma) for grupo in grupos.values() for parte in separar_baloes(grupo)]
+    return ordenar(blocos, da_direita=idioma == "ja")
 
 
 # ---------- Balões encostados ----------
-# No mangá, dois balões vizinhos ficam a poucos pixels um do outro (às vezes grudados, dividindo a
-# borda). Pela distância, as linhas dos dois viravam um bloco só e o texto saía misturado ("You
-# Sus- should picious probably be people?"). Mas num balão o texto fica empilhado (centralizado ou
-# alinhado), então todas as linhas têm alguma largura em comum; duas colunas lado a lado, sem
-# nenhuma largura em comum, são dois balões.
-
+# Dois balões vizinhos ficam a poucos pixels um do outro (às vezes grudados, ou são os dois lados de um
+# balão só), e em cima da fala há sons desenhados. Pela distância, as linhas viravam um bloco só, e o
+# texto saía misturado ("You Sus- should picious probably be people?"). O que os separa é que num balão
+# o texto fica empilhado: as linhas têm a mesma inclinação, o mesmo eixo e quase toda a largura em comum.
+# Limites medidos nos 8.480 blocos de 2+ linhas da biblioteca (dez/2026), olhando os casos duvidosos na página.
 # Os blocos já lidos antes disso são separados ao abrir o app (manutencao.rever_textos_lidos).
 
+OUTRA_INCLINACAO = 12.0  # graus
+POUCA_LARGURA_EM_COMUM = 0.45  # da largura do grupo mais estreito
+OUTRO_EIXO = 2.2  # distância entre os meios, em alturas de letra
 
-def separar_colunas(linhas: list[Linha]) -> list[list[Linha]]:
-    """Separa um grupo de linhas em colunas lado a lado (balões encostados), quantas houver."""
-    partes = _dividir_em_duas_colunas(linhas)
-    if partes is None:
-        return [linhas]
-    esquerda, direita = partes
-    return separar_colunas(esquerda) + separar_colunas(direita)
+_SO_PONTUACAO = re.compile(r"[\s.,!?…~♥♡★☆♪-]*")
+
+
+def separar_baloes(linhas: list[Linha]) -> list[list[Linha]]:
+    """Separa um grupo de linhas próximas em textos, um por balão."""
+    for dividir in (_por_inclinacao, _dividir_em_duas_colunas, _em_diagonal):
+        partes = dividir(linhas)
+        if partes is not None:
+            return [texto for parte in partes for texto in separar_baloes(parte)]
+    return [linhas]
+
+
+def _por_inclinacao(linhas: list[Linha]) -> tuple[list[Linha], list[Linha]] | None:
+    """Um salto na inclinação das linhas: um som desenhado em cima da fala, ou um balão torto ao lado de outro."""
+    medidas = sorted(l.inclinacao for l in linhas if l.mede_inclinacao)
+    salto, limite = max(((b - a, (a + b) / 2) for a, b in zip(medidas, medidas[1:])), default=(0.0, 0.0))
+    if salto < OUTRA_INCLINACAO:
+        return None
+    return [l for l in linhas if l.inclinacao < limite], [l for l in linhas if l.inclinacao >= limite]
+
+
+def _em_diagonal(linhas: list[Linha]) -> tuple[list[Linha], list[Linha]] | None:
+    """Dois grupos quase sem largura em comum (balões em diagonal, um som ao lado da fala), ou um embaixo do
+    outro, cada um centralizado num eixo bem longe do outro (texto solto no pé de um balão)."""
+    if len(linhas) < 2 or any(l.vertical for l in linhas):
+        return None
+    faixas = _endireitar(linhas)
+    por_altura = _divisoes(sorted(faixas, key=lambda f: f.y))
+    melhor = min(
+        (*_divisoes(sorted(faixas, key=lambda f: f.x0)), *_divisoes(sorted(faixas, key=lambda f: f.x1)), *por_altura),
+        key=lambda d: _largura_em_comum(*d),
+    )
+    if _largura_em_comum(*melhor) > POUCA_LARGURA_EM_COMUM:
+        espessura = sorted(l.espessura for l in linhas)[len(linhas) // 2]
+        melhor = max(por_altura, key=lambda d: _distancia_dos_eixos(*d, espessura))
+        if _distancia_dos_eixos(*melhor, espessura) < OUTRO_EIXO:
+            return None
+    um, outro = ([f.linha for f in parte] for parte in melhor)
+    if any(all(_SO_PONTUACAO.fullmatch(l.texto) for l in parte) for parte in (um, outro)):
+        return None  # "WHAT" + "?!" é uma fala só
+    return um, outro
+
+
+class _Faixa(NamedTuple):
+    """Uma linha vista com o texto na horizontal: de x0 a x1, com o meio na altura y."""
+
+    x0: float
+    x1: float
+    y: float
+    linha: Linha
+
+
+def _endireitar(linhas: list[Linha]) -> list[_Faixa]:
+    inclinacoes = sorted(l.inclinacao for l in linhas if l.mede_inclinacao)
+    angulo = math.radians(inclinacoes[len(inclinacoes) // 2]) if inclinacoes else 0.0
+    cos, sen = math.cos(angulo), math.sin(angulo)
+    faixas = []
+    for linha in linhas:
+        xs = [x * cos + y * sen for x, y in linha.caixa]
+        ys = [y * cos - x * sen for x, y in linha.caixa]
+        faixas.append(_Faixa(min(xs), max(xs), (min(ys) + max(ys)) / 2, linha))
+    return faixas
+
+
+def _divisoes(em_ordem: list[_Faixa]) -> list[tuple[list[_Faixa], list[_Faixa]]]:
+    return [(em_ordem[:i], em_ordem[i:]) for i in range(1, len(em_ordem))]
+
+
+def _largura_em_comum(a: list[_Faixa], b: list[_Faixa]) -> float:
+    """Parte da largura do grupo mais estreito que o outro também ocupa (negativa: há um vão entre eles)."""
+    (a0, a1), (b0, b1) = ((min(f.x0 for f in g), max(f.x1 for f in g)) for g in (a, b))
+    return (min(a1, b1) - max(a0, b0)) / max(1.0, min(a1 - a0, b1 - b0))
+
+
+def _distancia_dos_eixos(a: list[_Faixa], b: list[_Faixa], espessura: float) -> float:
+    """Distância entre os meios de dois grupos centralizados, em alturas de letra. 0 se algum não é centralizado
+    ou se os dois começam (ou terminam) no mesmo lugar: aí é um texto só, alinhado de um lado."""
+
+    def meio(valores: list[float]) -> float:
+        return sorted(valores)[len(valores) // 2]
+
+    eixos = []
+    for grupo in (a, b):
+        meios = [(f.x0 + f.x1) / 2 for f in grupo]
+        eixos.append(meio(meios))
+        if max(abs(m - eixos[-1]) for m in meios) > 0.35 * espessura:
+            return 0.0
+    for lado in ("x0", "x1"):
+        if abs(meio([getattr(f, lado) for f in a]) - meio([getattr(f, lado) for f in b])) < 0.8 * espessura:
+            return 0.0
+    return abs(eixos[0] - eixos[1]) / espessura
 
 
 def _dividir_em_duas_colunas(linhas: list[Linha]) -> tuple[list[Linha], list[Linha]] | None:
@@ -253,21 +354,6 @@ def _montar_bloco(linhas: list[Linha], idioma: str) -> BlocoDetectado:
         vertical=vertical,
         linhas=linhas,
     )
-
-
-def ordenar_blocos(blocos: list[BlocoDetectado], idioma: str) -> list[BlocoDetectado]:
-    """De cima para baixo; blocos lado a lado seguem a direção de leitura
-    (direita→esquerda no mangá japonês, esquerda→direita nos demais)."""
-
-    def comparar(a: BlocoDetectado, b: BlocoDetectado) -> float:
-        sobreposicao = min(a.y + a.altura, b.y + b.altura) - max(a.y, b.y)
-        if sobreposicao > 0.5 * min(a.altura, b.altura):
-            if idioma == "ja":
-                return (b.x + b.largura) - (a.x + a.largura)
-            return a.x - b.x
-        return a.y - b.y
-
-    return sorted(blocos, key=functools.cmp_to_key(comparar))
 
 
 def _sobreposicao_relativa(a: Linha, b: Linha) -> float:

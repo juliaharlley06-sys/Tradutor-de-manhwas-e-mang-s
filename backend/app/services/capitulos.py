@@ -1,6 +1,7 @@
 """Gravação de capítulos importados (usada pela importação por arquivo e por link)."""
 
 import hashlib
+import json
 import shutil
 from pathlib import Path
 
@@ -8,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import DATA_DIR, OBRAS_DIR
-from app.models.tabelas import Capitulo, Pagina
+from app.models.tabelas import Bloco, Capitulo, Pagina
+from app.pipeline import ia_local
 from app.pipeline.importacao import PaginaExtraida
 from app.pipeline.marcas import (
     ContextoDoCapitulo,
@@ -29,10 +31,15 @@ def formatar_numero(numero: float) -> str:
 
 
 def sites_do_capitulo(capitulo: Capitulo) -> frozenset[str]:
-    """Nomes de sites citados no capítulo ("ezmanga"), para reconhecer pedaços soltos de marca d'água,
-    junto com o idioma da obra (para o texto de outra escrita, ver `marcas.de_outra_escrita`)."""
+    """Nomes de sites citados no capítulo ("ezmanga") ou que a obra já aprendeu, para reconhecer pedaços soltos
+    de marca d'água, junto com o idioma da obra (para o texto de outra escrita, ver `marcas.de_outra_escrita`) e
+    os nomes do grupo de tradução (ver `propaganda.aprender_grupo`)."""
     sites = sites_nos_textos(b.texto_original for p in capitulo.paginas for b in p.blocos)
-    return ContextoDoCapitulo(sites, capitulo.obra.idioma_original if capitulo.obra else None)
+    obra = capitulo.obra
+    if obra is None:
+        return ContextoDoCapitulo(sites)
+    grupo = json.loads(obra.grupo_json)
+    return ContextoDoCapitulo(sites.union(grupo.get("sites", [])), obra.idioma_original, grupo.get("nomes", []))
 
 
 def precisa_traduzir(texto: str, sites: frozenset[str]) -> bool:
@@ -45,10 +52,17 @@ def precisa_traduzir(texto: str, sites: frozenset[str]) -> bool:
     )
 
 
+def falta_traduzir(bloco: Bloco, motor: str) -> bool:
+    """Sem tradução, ou traduzido por um tradutor gratuito que o app já trocou por um melhor (`motor` =
+    quem vai traduzir agora: o Claude, que é pago, não refaz). Nunca o que a usuária corrigiu à mão."""
+    if bloco.traducao_editada:
+        return False
+    return not bloco.traducao or (motor != "claude" and bloco.motor_traducao not in ("claude", ia_local.MARCA))
+
+
 def paginas_da_historia(capitulo: Capitulo) -> list[Pagina]:
-    """As páginas do capítulo sem as de propaganda repetida (capas de outras obras, créditos do
-    grupo): essas são tiradas do capítulo, como os créditos escritos nas páginas. Os arquivos
-    originais continuam guardados, só não aparecem (nem na leitura, nem na revisão)."""
+    """As páginas do capítulo sem as que não são da história (propaganda, créditos do grupo, páginas
+    repetidas: ver services/propaganda.py). Os arquivos originais continuam guardados, só não aparecem."""
     return [p for p in capitulo.paginas if not p.propaganda]
 
 

@@ -1,13 +1,14 @@
-"""Tradutor gratuito principal: uma I.A. de tradução que roda no computador, na placa de vídeo.
+"""Tradutor gratuito: uma I.A. de tradução que roda no computador, na placa de vídeo.
 
-Usa o Hy-MT2 1.8B (Tencent, maio/2026, licença Apache 2.0) no llama.cpp (llama-server, versão Vulkan:
-31 MB, serve para NVIDIA/AMD). Diferente do NLLB (`traducao_local`, que ficou de reserva), ele recebe as
-falas anteriores do capítulo e segue instruções ("português do Brasil"). Escolhido num teste com 105 falas
-reais contra um gabarito: 62,7 (NLLB 56,8; TranslateGemma 4B 59,6 e seis vezes mais lento). Usa ~2,2 GB da
-placa de vídeo e leva ~0,4 s por fala numa GTX 1650.
+Usa o Hy-MT3 7B (Tencent, novembro/2026, licença Apache 2.0) no llama.cpp (llama-server, versão Vulkan: 31 MB,
+serve para NVIDIA e AMD). Ele traduz falas seguidas de uma vez, lê as anteriores do capítulo e segue instruções
+("português do Brasil"). Foi o melhor de um teste com 203 falas reais contra dois gabaritos (nota chrF, no
+gabarito usado para ajustar e no que ficou de fora): 71 e 71; Hy-MT2 1.8B, o de antes, 65 e 65; NLLB 57 e 60.
 
-O contexto vai como uma conversa (fala → tradução já feita). O modelo pequeno se confunde com o contexto
-escrito dentro do pedido: ele traduz as falas anteriores junto.
+O modelo inteiro ocupa quase toda uma placa de 4 GB. O que não couber na memória livre vai no processador, e se
+ela faltar no meio do trabalho o programa é ligado de novo com menos partes na placa.
+
+O contexto vai como uma conversa (falas → tradução já feita). Escrito dentro do pedido, ele era traduzido junto.
 """
 
 import atexit
@@ -17,9 +18,11 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from collections.abc import Callable, Sequence
@@ -30,8 +33,11 @@ import httpx
 from app.core.config import DATA_DIR, MODELOS_DIR
 from app.pipeline.importacao import ErroImportacao
 
-TAMANHO_DOWNLOAD = "2 GB"
-PASTA = MODELOS_DIR / "hy-mt2-1.8b"
+MARCA = "ia2"  # quem traduziu (Bloco.motor_traducao). Muda quando entra um modelo melhor: o app refaz o antigo.
+IDIOMAS = ("en", "ja", "ko", "zh")
+TAMANHO_DOWNLOAD = "3,6 GB"
+PASTA = MODELOS_DIR / "hy-mt3-7b"
+MODELOS_ANTIGOS = ("nllb-200-distilled-1.3B-ct2-int8", "hy-mt2-1.8b")  # trocados por este: são apagados do disco
 
 # Versões fixas, conferidas pelo SHA-256 depois de baixar.
 VERSAO_MOTOR = "b13759"
@@ -42,30 +48,32 @@ MOTOR_URL = (
 MOTOR_SHA256 = "fd87831806e9cfb0287c46d0d923fd31fc040abbc57b0e3c72177a800963d8b8"
 MOTOR = PASTA / f"motor-{VERSAO_MOTOR}" / "llama-server.exe"
 MODELO_URL = (
-    "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/"
-    "6c541cd9ceb0f6ae60efb2c29fb597a498203db1/Hy-MT2-1.8B-Q8_0.gguf"
+    "https://huggingface.co/mradermacher/Hy-MT3-7B-i1-GGUF/resolve/"
+    "9426810141f5ab1052a4e623bb12f4f30879c83d/Hy-MT3-7B.i1-IQ3_M.gguf"
 )
-MODELO_SHA256 = "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4"
-MODELO = PASTA / "Hy-MT2-1.8B-Q8_0.gguf"
+MODELO_SHA256 = "fdef0cb75a04ee90eda37a732dd6b5f625da90df7fcd7ba5257c73662f7a44ab"
+MODELO = PASTA / "Hy-MT3-7B-IQ3_M.gguf"
 
 PEDIDO = (
     "Translate the following text into Brazilian Portuguese. Note that you should only output the "
     "translated result without any additional explanation:\n\n{}"
 )
-# Quantas falas anteriores vão junto: de FALAS_ANTES a FALAS_ANTES + PASSO - 1. A janela anda de PASSO em
-# PASSO para o começo do pedido ficar igual entre uma fala e outra (o servidor reaproveita o que já leu).
-FALAS_ANTES = 6
-PASSO = 12
-CONTEXTO = 4096  # tokens
-MEMORIA_DE_VIDEO = 2500  # MiB livres para rodar na placa de vídeo
+# Quantos grupos de falas anteriores vão junto: de GRUPOS_ANTES a GRUPOS_ANTES + PASSO - 1. A janela anda de
+# PASSO em PASSO para o começo do pedido ficar igual entre um grupo e outro (o servidor reaproveita o que já leu).
+GRUPOS_ANTES = 2
+PASSO = 3
+CONTEXTO = 2560  # tokens (com 4096, um pedido comprido deixava a placa de 4 GB sem memória)
+
+# O modelo tem 33 camadas. Cada uma roda na placa de vídeo ou, se ela não tiver espaço, no processador.
+CAMADAS = 33
+MINIMO_DE_CAMADAS = 6  # menos que isso na placa não compensa
+MEMORIA_TODA = 3750  # MiB da placa com o modelo inteiro e um pedido comprido
+MEMORIA_POR_CAMADA = 100
+MENOS_CAMADAS = 5  # quantas saem da placa cada vez que falta memória nela
+RELIGADAS = 4  # vezes que o programa é ligado de novo por causa de um mesmo pedido
 _PLACA_DEDICADA = re.compile(r"nvidia|geforce|\brtx\b|\bgtx\b|radeon\s+rx|\barc\b", re.IGNORECASE)
 
 registro = logging.getLogger(__name__)
-
-
-def ligada() -> bool:
-    """Só no Windows (o motor baixado é o do Windows). Os testes desligam, para não baixar 2 GB."""
-    return sys.platform == "win32" and not os.environ.get("TRADUTOR_SEM_IA_LOCAL")
 
 
 def esta_baixado() -> bool:
@@ -90,9 +98,19 @@ def que_cabem(texto: str, antes: Sequence[tuple[str, str]], resposta: int) -> li
     return list(antes[len(antes) - cabem :])
 
 
+def camadas_que_cabem(memoria_livre: int) -> int:
+    """Quantas camadas vão na placa de vídeo (0 = tudo no processador)."""
+    falta = max(0, MEMORIA_TODA - memoria_livre)
+    return _na_placa(CAMADAS - -(-falta // MEMORIA_POR_CAMADA))
+
+
+def _na_placa(camadas: int) -> int:
+    return camadas if camadas >= MINIMO_DE_CAMADAS else 0
+
+
 def janela(posicao: int) -> int:
-    """Onde começa o contexto da fala número `posicao` (contando do zero)."""
-    return max(0, posicao // PASSO * PASSO - FALAS_ANTES)
+    """Onde começa o contexto do grupo número `posicao` (contando do zero)."""
+    return max(0, posicao // PASSO * PASSO - GRUPOS_ANTES)
 
 
 _ASPAS = str.maketrans({"“": '"', "”": '"', "«": '"', "»": '"', "‘": "'", "’": "'"})
@@ -128,13 +146,30 @@ def _sha256(arquivo: Path) -> str:
     return conta.hexdigest()
 
 
+TENTATIVAS_DE_DOWNLOAD = 6
+ESPERA_DO_DOWNLOAD = 5.0  # segundos antes de tentar de novo (dobra a cada vez)
+
+
 def _baixar_arquivo(url: str, destino: Path, sha256: str, ao_avisar: Callable[[str], None]) -> None:
+    """Baixa e confere. Conexão que cai ou trava no meio (30 s sem nada chegar) é tentada de novo sozinha,
+    de onde parou."""
+    for tentativa in range(TENTATIVAS_DE_DOWNLOAD):
+        try:
+            return _baixar_de_uma_vez(url, destino, sha256, ao_avisar)
+        except (httpx.HTTPError, ValueError):
+            if tentativa == TENTATIVAS_DE_DOWNLOAD - 1:
+                raise
+            registro.warning("O download de %s parou; tentando de novo", destino.name)
+            time.sleep(ESPERA_DO_DOWNLOAD * 2**tentativa)
+
+
+def _baixar_de_uma_vez(url: str, destino: Path, sha256: str, ao_avisar: Callable[[str], None]) -> None:
     """Baixa para `<destino>.parte` (continua de onde parou), confere e só então põe no lugar."""
     destino.parent.mkdir(parents=True, exist_ok=True)
     parte = destino.with_name(destino.name + ".parte")
     ja_tem = parte.stat().st_size if parte.exists() else 0
     cabecalho = {"Range": f"bytes={ja_tem}-"} if ja_tem else {}
-    with httpx.stream("GET", url, headers=cabecalho, follow_redirects=True, timeout=60) as resposta:
+    with httpx.stream("GET", url, headers=cabecalho, follow_redirects=True, timeout=30) as resposta:
         if resposta.status_code != 416:  # 416 = já estava inteiro
             resposta.raise_for_status()
             continua = resposta.status_code == 206
@@ -160,25 +195,44 @@ def _baixar_arquivo(url: str, destino: Path, sha256: str, ao_avisar: Callable[[s
 
 # ---------- Programa que roda o modelo ----------
 
-def _placa_de_video() -> str | None:
-    """Nome ("Vulkan1") da placa de vídeo dedicada com memória livre, ou None (roda no processador).
-
-    A placa escolhida vai no comando: sem isso, o llama.cpp divide o modelo com a placa integrada, lenta."""
+def _rodar(*comando: str) -> str:
     try:
         saida = subprocess.run(
-            [str(MOTOR), "--list-devices"], capture_output=True, text=True, errors="replace", timeout=60,
+            comando, capture_output=True, text=True, errors="replace", timeout=60,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    return escolher_placa(saida.stdout + saida.stderr)
+        return ""
+    return saida.stdout + saida.stderr
 
 
-def escolher_placa(lista: str) -> str | None:
+def _placa_de_video() -> tuple[str | None, int]:
+    """Nome ("Vulkan1") e memória livre (MiB) da placa de vídeo dedicada; (None, 0) se não houver.
+
+    A placa escolhida vai no comando: sem isso, o llama.cpp divide o modelo com a placa integrada, lenta."""
+    placa, livre, e_nvidia = escolher_placa(_rodar(str(MOTOR), "--list-devices"))
+    if e_nvidia:
+        # O número do llama.cpp não conta o que os outros programas estão usando; o da NVIDIA, sim.
+        medida = _rodar("nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits").split()
+        if medida and medida[0].isdigit():
+            livre = int(medida[0])
+    return placa, livre
+
+
+def escolher_placa(lista: str) -> tuple[str | None, int, bool]:
+    """(nome, memória livre em MiB, é da NVIDIA?) da primeira placa dedicada da lista do llama.cpp."""
     for m in re.finditer(r"^\s*(\w+):\s+(.+?)\s+\(\d+ MiB, (\d+) MiB free\)", lista, re.MULTILINE):
-        if _PLACA_DEDICADA.search(m.group(2)) and int(m.group(3)) >= MEMORIA_DE_VIDEO:
-            return m.group(1)
-    return None
+        if _PLACA_DEDICADA.search(m.group(2)):
+            return m.group(1), int(m.group(3)), "nvidia" in m.group(2).lower()
+    return None, 0, False
+
+
+def apagar_modelos_antigos() -> None:
+    """Os modelos dos tradutores anteriores ocupavam mais de 3 GB do disco à toa."""
+    for nome in MODELOS_ANTIGOS:
+        if (MODELOS_DIR / nome).is_dir():
+            shutil.rmtree(MODELOS_DIR / nome, ignore_errors=True)
+            registro.info("Apaguei o modelo antigo %s", nome)
 
 
 def _prender_ao_app(processo: subprocess.Popen):
@@ -231,13 +285,19 @@ _FALHAS = (httpx.HTTPError, json.JSONDecodeError, KeyError, IndexError, TypeErro
 
 class TradutorIA:
     def __init__(self) -> None:
+        self.trava = threading.Lock()  # uma tradução por vez
         self._processo: subprocess.Popen | None = None
         self._job = None
         self._cliente: httpx.Client | None = None
+        self._camadas = CAMADAS  # quantas estão na placa de vídeo
+        # Os personagens do capítulo, antes das falas em todo pedido. Continua se o programa for religado no meio.
+        self.apresentacao: tuple[str, str] | None = None
 
     def baixar(self, ao_avisar: Callable[[str], None] = lambda _m: None) -> None:
         if esta_baixado():
             return
+        if sys.platform != "win32" or os.environ.get("TRADUTOR_SEM_IA_LOCAL"):  # os testes não baixam nada
+            raise ErroImportacao("O tradutor gratuito só funciona no Windows.")
         try:
             if not MOTOR.exists():
                 pacote = PASTA / "motor.zip"
@@ -254,23 +314,38 @@ class TradutorIA:
             ) from erro
 
     def carregar(self) -> None:
-        """Liga o modelo na placa de vídeo; se não der, no processador (mais lento)."""
+        """Liga o modelo com o que couber na placa de vídeo; o resto vai no processador, mais lento."""
         if self._processo is not None and self._processo.poll() is None:
             return
-        placa = _placa_de_video()
-        for onde in dict.fromkeys([placa, None]):
-            if self._ligar(onde):
-                return
-            self.descarregar()
-        raise ErroImportacao("Não consegui ligar o tradutor gratuito neste computador.")
+        self._ligar_ate_conseguir(CAMADAS)
+        apagar_modelos_antigos()
 
-    def _ligar(self, placa: str | None) -> bool:
+    def _ligar_ate_conseguir(self, maximo: int) -> None:
+        placa, livre = _placa_de_video()
+        camadas = min(maximo, camadas_que_cabem(livre)) if placa else 0
+        while not self._ligar(placa, camadas):
+            self.descarregar()
+            if not camadas:
+                raise ErroImportacao("Não consegui ligar o tradutor gratuito neste computador.")
+            camadas = _na_placa(camadas - MENOS_CAMADAS)
+        self._camadas = camadas
+
+    def _religar(self) -> None:
+        """Depois de uma falha. A mais comum é faltar memória na placa: volta com menos camadas nela."""
+        self.descarregar()
+        self._ligar_ate_conseguir(_na_placa(self._camadas - MENOS_CAMADAS))
+
+    def _ligar(self, placa: str | None, camadas: int) -> bool:
         porta, senha = _porta_livre(), secrets.token_hex(16)
         comando = [
             str(MOTOR), "-m", str(MODELO), "--host", "127.0.0.1", "--port", str(porta),
-            "-c", str(CONTEXTO), "-np", "1", "--jinja", "--offline",
+            "-c", str(CONTEXTO), "-np", "1", "--jinja", "--skip-chat-parsing", "--offline",
+            # Na placa: sem deixar uma cópia do modelo na memória do computador (3,2 GB). No processador ela é
+            # necessária, mas como arquivo, que o Windows solta se outro programa precisar.
+            "--load-mode", "none" if camadas else "mmap",
             "-cram", "0",  # sem guardar pedidos antigos na memória do computador (o padrão são 8 GB)
-            "--device", placa or "none", "-ngl", "99" if placa else "0",
+            "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on", "-ub", "256",  # para caber na placa de 4 GB
+            "--device", placa if camadas else "none", "-ngl", str(camadas),
         ]
         pasta_logs = DATA_DIR / "logs"
         pasta_logs.mkdir(parents=True, exist_ok=True)
@@ -288,10 +363,10 @@ class TradutorIA:
         self._job = _prender_ao_app(self._processo)
         # trust_env=False: um proxy do sistema não pode ficar no meio de uma conversa local.
         self._cliente = httpx.Client(
-            base_url=f"http://127.0.0.1:{porta}", headers={"Authorization": f"Bearer {senha}"}, timeout=120,
+            base_url=f"http://127.0.0.1:{porta}", headers={"Authorization": f"Bearer {senha}"}, timeout=600,
             trust_env=False,
         )
-        limite = time.monotonic() + 120
+        limite = time.monotonic() + 180
         while time.monotonic() < limite and self._processo.poll() is None:
             try:
                 if self._cliente.get("/health", timeout=3).status_code == 200:
@@ -318,13 +393,26 @@ class TradutorIA:
             ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(self._job))
         self._processo = self._job = self._cliente = None
 
+    def traduzir_juntas(self, textos: Sequence[str], antes: Sequence[tuple[str, str]] = ()) -> list[str]:
+        """Traduz falas seguidas num pedido só, uma por linha: o modelo vê também o que vem depois (metade
+        das falas compridas continua no balão seguinte). [] = as linhas não bateram."""
+        linhas = [linha for linha in self._traduzir("\n".join(textos), antes, 0).split("\n") if linha.strip()]
+        if len(linhas) != len(textos):
+            return []
+        return [arrumar(texto, linha) for texto, linha in zip(textos, linhas)]
+
     def traduzir(self, texto: str, antes: Sequence[tuple[str, str]] = (), tentativa: int = 0) -> str:
         """Traduz uma fala já preparada ("" = ele não conseguiu com esta). `antes` = falas anteriores e suas
         traduções. A tentativa 0 é a mais provável; as outras sorteiam (sempre igual para a mesma
         tentativa) para dar opções."""
+        return arrumar(texto, self._traduzir(texto, antes, tentativa))
+
+    def _traduzir(self, texto: str, antes: Sequence[tuple[str, str]], tentativa: int) -> str:
         resposta_maxima = min(1200, 60 + len(texto))
         conversa = []
-        for original, traducao in que_cabem(texto, antes, resposta_maxima):
+        apresentacao = [self.apresentacao] if self.apresentacao else []
+        ocupa = sum(tamanho_estimado(t) for par in apresentacao for t in par)
+        for original, traducao in [*apresentacao, *que_cabem(texto, antes, resposta_maxima + ocupa)]:
             conversa.append({"role": "user", "content": PEDIDO.format(original)})
             conversa.append({"role": "assistant", "content": traducao})
         conversa.append({"role": "user", "content": PEDIDO.format(texto)})
@@ -333,21 +421,20 @@ class TradutorIA:
         pedido["temperature"] = 0
         if tentativa:
             pedido |= {"temperature": 0.7, "top_p": 0.6, "top_k": 20, "seed": tentativa}
-        try:
-            return arrumar(texto, self._pedir(pedido))
-        except httpx.HTTPStatusError as erro:
-            if erro.response.status_code < 500:  # recusou esta fala; o programa continua bem
-                registro.warning("O tradutor gratuito recusou uma fala: %s", erro.response.text[:300])
-                return ""
-            registro.exception("O tradutor gratuito falhou; ligando de novo")
-        except _FALHAS:
-            registro.exception("O tradutor gratuito parou; ligando de novo")
-        self.descarregar()
-        self.carregar()
-        try:
-            return arrumar(texto, self._pedir(pedido))
-        except _FALHAS as erro:
-            raise ErroImportacao("O tradutor gratuito parou de responder.") from erro
+        for religadas in range(RELIGADAS + 1):
+            try:
+                return self._pedir(pedido)
+            except _FALHAS as erro:
+                resposta = erro.response if isinstance(erro, httpx.HTTPStatusError) else None
+                explicacao = resposta.text[:300] if resposta is not None else repr(erro)
+                if resposta is not None and resposta.status_code < 500:  # recusou esta fala; o programa continua bem
+                    registro.warning("O tradutor gratuito recusou uma fala: %s", explicacao)
+                    return ""
+                if religadas == RELIGADAS:
+                    raise ErroImportacao("O tradutor gratuito parou de responder.") from erro
+                registro.warning("O tradutor gratuito parou (%s camadas na placa); ligando de novo: %s", self._camadas, explicacao)
+                self._religar()
+        raise AssertionError  # o laço sempre devolve ou levanta
 
     def _pedir(self, pedido: dict) -> str:
         resposta = self._cliente.post("/v1/chat/completions", json=pedido)

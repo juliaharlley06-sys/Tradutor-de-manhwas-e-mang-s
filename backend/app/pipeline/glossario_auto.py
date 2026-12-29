@@ -1,25 +1,23 @@
-"""Glossário que aprende sozinho (tradutor gratuito, obras em inglês).
+"""Nomes que o glossário da obra aprende sozinho (tradutor do computador, obras em inglês).
 
-Duas fontes de termos novos para o glossário da obra, sem a usuária precisar fazer nada:
-- **nomes**: palavras que se repetem no capítulo e têm frequência parecida em inglês e em português
-  (nomes de pessoas: "Carlo", "Luce", "Arnolfo"). Entram como "fica igual", o que deixa os nomes
-  do mesmo jeito em todos os capítulos (e ajuda o Claude, se ele for usado depois);
-- **termos que o tradutor não conhece**: palavras que ficaram em inglês na tradução ("REAPER").
-  `frases_candidatas` acha a expressão inteira em volta ("grim reaper"), e o tradutor traduz o
-  termo sozinho (ver `TradutorLocal.traduzir_termos`), com uma prova: a tradução, traduzida de
-  volta, tem que dar o termo original. Assim "reaper" → "Requeijão" é recusado e "Grim Reaper" →
-  "Ceifador" é aceito.
+Nome de pessoa ou lugar tem frequência parecida em inglês e em português ("Carlo", "Luce", "Arnolfo") e se
+repete na obra. Entra no glossário como "fica igual" (origem "auto"): sem isso, num texto em CAIXA ALTA o
+tradutor não tem como saber que é nome ("MINA" → "minha"), e o mesmo nome mudaria de um capítulo para outro.
+O que a usuária escreveu à mão nunca é trocado.
 
-Os termos entram no glossário com origem "auto" e valem para todos os próximos capítulos. O que a
-usuária escreveu à mão nunca é trocado.
+A melhor prova é o tratamento: "VISCOUNT ASTUTO", "ASAHINA-SAN". Sem ela, uma palavra errada faz mal (fica em
+inglês na obra toda), então não valem pedaço de palavra cortada ("ADOR- ABLE", "STA-RE"), som ("Fwip"), nem
+palavra que vem depois de "the", "my", "other"… ("THE OTHER MOLES" são pintas, não nome).
 """
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 
+from app.pipeline.correcao_ocr import corrigir_texto_lido, parece_erro_de_leitura
 from app.pipeline.dicionario import frequencia, palavras, sem_acentos
 
-# Palavras que nunca começam nem terminam um termo, nem viram nome.
+# Palavras que nunca viram nome.
 FUNCIONAIS = {
     "the", "a", "an", "of", "to", "in", "on", "at", "by", "for", "with", "and", "or", "but", "is", "are",
     "was", "were", "be", "been", "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us",
@@ -27,10 +25,21 @@ FUNCIONAIS = {
     "so", "not", "no", "do", "did", "does", "have", "has", "had", "will", "would", "can", "could",
     "what", "who", "how", "why", "when", "where", "all", "just", "very", "too", "if", "then", "than",
     "there", "here", "up", "out", "about", "into", "over", "now", "oh", "hey", "yes", "yeah", "okay",
+    "www", "com", "org", "net", "mister", "missus", "madam", "lady", "lord", "sir",
 }
-_PEDACO = re.compile(r"[^,.!?…;:—–\"“”()\[\]]+")  # trechos sem pontuação (termo não atravessa vírgula)
+# Antes de um nome, estas são raras; antes de uma palavra comum, são o normal.
+_ANTES_DE_PALAVRA = {
+    "the", "a", "an", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those", "other",
+    "another", "some", "any", "no", "every", "each", "more", "many", "much", "few", "such", "own", "of", "to", "be",
+}
 _VOGAIS = set("aeiouy")
-MAXIMO_DE_PALAVRAS = 3
+_HONORIFICOS = r"(?:san|chan|kun|sama|senpai|sensei|dono|nim|ssi)"
+# O que sobrou cortado no fim da linha ou por um hífen ("SE- COND", "STA-RE"); "MINA-SAN" fica.
+_CORTADA = re.compile(rf"[^\W\d_]+(?:-\s*(?!{_HONORIFICOS}\b)[^\W\d_]+)+", re.IGNORECASE)
+_COM_TITULO = re.compile(
+    r"\b(?:lady|lord|count(?:ess)?|prince(?:ss)?|marquis|marquess|viscount(?:ess)?|duke|duchess|baron(?:ess)?|king|queen|"
+    r"mrs?|ms|miss|sir|dr|doctor|professor|detective|officer|director|president)\b\.?\s+([^\W\d_]{3,})", re.IGNORECASE)
+_COM_HONORIFICO = re.compile(rf"\b([^\W\d_]{{3,}})-{_HONORIFICOS}\b", re.IGNORECASE)
 
 
 def _normal(texto: str) -> str:
@@ -38,89 +47,12 @@ def _normal(texto: str) -> str:
 
 
 def _parece_palavra(palavra: str) -> bool:
-    """Exclui lixo de leitura ("ptpbmjfxcj"): vogais na medida e sem 4 consoantes seguidas."""
-    if not 3 <= len(palavra) <= 14:
+    """Exclui lixo de leitura ("ptpbmjfxcj") e fala esticada ("saaan"): vogais na medida, sem 4 consoantes
+    seguidas nem a mesma letra três vezes."""
+    if not 3 <= len(palavra) <= 14 or re.search(r"(.)\1\1", palavra):
         return False
     vogais = sum(c in _VOGAIS for c in palavra)
     return 0.25 <= vogais / len(palavra) <= 0.75 and not re.search(r"[^aeiouy]{4}", palavra)
-
-
-def nomes_provaveis(textos: list[str], ja_no_glossario: set[str]) -> list[str]:
-    """Nomes (em minúsculas) que aparecem em 2 ou mais textos do capítulo."""
-    em_quantos = Counter()
-    for texto in textos:
-        em_quantos.update({_normal(p) for p in palavras(texto)})
-    nomes = []
-    for palavra, vezes in em_quantos.items():
-        if vezes < 2 or palavra in FUNCIONAIS or palavra in ja_no_glossario or "'" in palavra:
-            continue
-        if not palavra.isascii() or not _parece_palavra(palavra):
-            continue
-        en, pt = frequencia(palavra, "en"), frequencia(palavra, "pt")
-        # Comum em inglês (≥ 3,8) é palavra, não nome; diferença grande entre as línguas também.
-        if en >= 3.8 or abs(en - pt) >= 0.35:
-            continue
-        # Desconhecida nas duas línguas: nome inventado da obra ("Arnolfo") — só se aparecer bastante.
-        if en == 0 and pt == 0 and vezes < 3:
-            continue
-        nomes.append(palavra)
-    return sorted(nomes)
-
-
-def frases_candidatas(palavra: str, textos: list[str]) -> list[str]:
-    """Expressões (até 3 palavras) em volta de `palavra` que aparecem em TODAS as vezes que ela
-    aparece. Ordem: das mais longas para a palavra sozinha; entre as do mesmo tamanho, primeiro a
-    que termina na palavra (em inglês o substantivo principal vem no fim: "grim reaper")."""
-    alvo = _normal(palavra)
-    contagem: Counter = Counter()
-    ocorrencias = 0
-    for texto in textos:
-        for pedaco in _PEDACO.findall(texto):
-            tokens = [_normal(p) for p in palavras(pedaco)]
-            for i, token in enumerate(tokens):
-                if token != alvo:
-                    continue
-                ocorrencias += 1
-                vistas = set()
-                for inicio in range(max(0, i - MAXIMO_DE_PALAVRAS + 1), i + 1):
-                    for fim in range(i + 1, min(len(tokens), inicio + MAXIMO_DE_PALAVRAS) + 1):
-                        grupo = tuple(tokens[inicio:fim])
-                        # Nem no meio: "kind of timing" é uma frase comum, não um termo.
-                        if any(t in FUNCIONAIS for t in grupo):
-                            continue
-                        vistas.add(grupo)
-                contagem.update(vistas)
-    if not ocorrencias:
-        return []
-    sempre = [g for g, n in contagem.items() if n == ocorrencias]
-    sempre.sort(key=lambda g: (-len(g), g[-1] != alvo, g))
-    return [" ".join(g) for g in sempre]
-
-
-def forma_de_exibir(termo: str) -> str:
-    """"grim reaper" → "Grim Reaper" (como fica guardado no glossário)."""
-    return " ".join(p[:1].upper() + p[1:] for p in termo.split())
-
-
-def contem_termo(texto: str, termo: str) -> bool:
-    """O texto tem o termo (palavra inteira, sem ligar para acentos e maiúsculas)?"""
-    return re.search(rf"(?<!\w){re.escape(_normal(termo))}(?!\w)", _normal(texto)) is not None
-
-
-# ---------- O que pode virar termo traduzido ----------
-# O tradutor gratuito deixa em inglês sobretudo nomes, siglas, erros de leitura, marcas ("Discord") e
-# sons desenhados ("Click", "Flap"), não substantivos que ele não conhece. Traduzir esses sozinhos dava
-# termos errados que valiam para a obra toda: "Moving" → "Movendo" ("I'm moving" → "sou Movendo"),
-# "Click" → "Clique em", "Yabai Soggy Loaf" → "Pão de Açúcar Yabai". Por isso só vira termo o que
-# passa nestas provas.
-
-# Mais comum que isso é palavra do dia a dia, que muda com a frase ("moving", "click", "timing");
-# menos comum (ou desconhecida) é nome, sigla ou erro de leitura ("Fwin", "Yabai").
-FREQUENCIA_MAXIMA_DE_TERMO = 4.0
-FREQUENCIA_MINIMA_DE_TERMO = 2.0
-_PRONOMES_NO_COMECO = {"se", "me", "te", "lhe", "nos", "vos"}
-_PREPOSICOES_NO_FIM = {"de", "em", "a", "para", "por", "com", "do", "da", "no", "na", "ao", "o", "um", "uma"}
-_GERUNDIO = re.compile(r"(?:ando|endo|indo)$")
 
 
 def parece_som(palavra: str) -> bool:
@@ -131,45 +63,61 @@ def parece_som(palavra: str) -> bool:
     return len(set(normal)) <= 2 or e_som(normal)
 
 
-def termo_aceitavel(termo: str, textos: list[str]) -> bool:
-    """O termo (em inglês) pode virar um termo traduzido fixo do glossário da obra? Toda palavra
-    dele tem que ser inglês conhecido mas pouco comum, sem ser som; e o termo tem que aparecer dentro
-    de frases (som desenhado aparece sozinho: "Click", "Beep beep")."""
-    partes = [_normal(p) for p in palavras(termo)]
-    if not partes:
-        return False
-    for parte in partes:
-        if parece_som(parte):
-            return False
-        if not FREQUENCIA_MINIMA_DE_TERMO <= frequencia(parte, "en") <= FREQUENCIA_MAXIMA_DE_TERMO:
-            return False
-    com_termo = [t for t in textos if contem_termo(t, termo)]
-    sozinho = sum(1 for t in com_termo if len([p for p in palavras(t) if _normal(p) not in partes]) < 2)
-    return not com_termo or sozinho < len(com_termo) / 2
+def _ilegivel(texto: str) -> bool:
+    """Letra desenhada que a leitura não entendeu ("nezrurn jun hurt·k hegrurin qun"): metade não é palavra."""
+    lidas = {p.lower() for p in palavras(texto) if len(p) > 1}
+    return len(lidas) >= 4 and 2 * sum(frequencia(p, "en") < 2 for p in lidas) >= len(lidas)
 
 
-def traducao_aceitavel(termo: str, traducao: str) -> bool:
-    """A tradução do termo tem cara de termo em português do Brasil? Recusa pedaço sem traduzir
-    ("Fwin Twin" → "Gémeo Fwin"), verbo ("Se esgueirar", "Movendo"), preposição no fim ("Clique em")
-    e o que soa de Portugal."""
-    from app.pipeline.traducao_local import restos_de_portugal
+def nomes_provaveis(textos: Iterable[str], ja_no_glossario: set[str] = frozenset()) -> list[str]:
+    """Nomes (em minúsculas) que aparecem em 2 ou mais textos da obra."""
+    em_quantos: Counter = Counter()
+    em_frases: Counter = Counter()  # com outras palavras em volta (som desenhado aparece sozinho)
+    ocorrencias: Counter = Counter()
+    como_palavra: Counter = Counter()  # depois de "the", "my"…
+    com_titulo: Counter = Counter()
+    com_honorifico: Counter = Counter()
+    textos = [" ".join(t.split()) for t in textos]
+    # Palavra que não existe mas se repete é nome da obra: o corretor não a separa ("HAEWON", não "HAE WON").
+    lidas_cruas = Counter(p for t in textos for p in {_normal(p) for p in palavras(t)})
+    manter = {p for p, n in lidas_cruas.items() if n >= 3 and frequencia(p, "en") == 0}
+    for texto in textos:
+        texto = _CORTADA.sub(" ", corrigir_texto_lido(texto, "en", manter))
+        if _ilegivel(texto):
+            continue
+        com_titulo.update({_normal(p) for p in _COM_TITULO.findall(texto)})
+        com_honorifico.update({_normal(p) for p in _COM_HONORIFICO.findall(texto)})
+        lidas = [_normal(p) for p in palavras(texto)]
+        em_quantos.update(set(lidas))
+        if len(set(lidas)) >= 3:
+            em_frases.update(set(lidas))
+        ocorrencias.update(lidas)
+        como_palavra.update(b for a, b in zip(lidas, lidas[1:]) if a in _ANTES_DE_PALAVRA)
+    nomes = []
+    for palavra, vezes in em_quantos.items():
+        if vezes < 2 or palavra in FUNCIONAIS or palavra in ja_no_glossario or "'" in palavra:
+            continue
+        if not palavra.isascii() or not _parece_palavra(palavra) or parece_som(palavra):
+            continue
+        en, pt = frequencia(palavra, "en"), frequencia(palavra, "pt")
+        if en >= 3.8 or parece_erro_de_leitura(palavra):  # comum em inglês é palavra, não nome
+            continue
+        # "Miss Neighbor" é um jeito de chamar: palavra do inglês depois do título não vira nome.
+        if com_honorifico[palavra] >= 2 or (com_titulo[palavra] >= 2 and en - pt < 0.45):
+            nomes.append(palavra)
+            continue
+        if abs(en - pt) >= 0.35:  # diferença grande entre as línguas também é palavra
+            continue
+        # Desconhecida nas duas línguas ("Haewon"), muito curta ou fim de palavra ("Ling", de "TICK- LING"): só se
+        # aparecer bastante.
+        if vezes < 3 and (len(palavra) == 3 or palavra.endswith("ing") or (en == 0 and pt == 0)):
+            continue
+        if em_frases[palavra] < vezes / 3 or como_palavra[palavra] > ocorrencias[palavra] / 3:
+            continue
+        nomes.append(palavra)
+    return sorted(nomes)
 
-    pt = [_normal(p) for p in palavras(traducao)]
-    en = {_normal(p) for p in palavras(termo)}
-    if not pt:
-        return False
-    if _normal(traducao) != _normal(termo) and any(p in en for p in pt):
-        return False
-    if pt[0] in _PRONOMES_NO_COMECO or pt[-1] in _PREPOSICOES_NO_FIM or _GERUNDIO.search(pt[-1]):
-        return False
-    return not restos_de_portugal(traducao)
 
-
-def termo_automatico_ruim(original: str, traducao: str, textos: list[str]) -> bool:
-    """Termo aprendido sozinho (com uma regra antiga) que as regras de agora recusam."""
-    partes = original.split()
-    if len(partes) > 1 and any(p.lower() in FUNCIONAIS for p in partes):
-        return True  # expressão com palavra funcional ("Kind Of Timing")
-    if _normal(original) == _normal(traducao):
-        return False  # fica igual (nome, som): protege a palavra dentro das frases
-    return not termo_aceitavel(original, textos) or not traducao_aceitavel(original, traducao)
+def forma_de_exibir(termo: str) -> str:
+    """"grim reaper" → "Grim Reaper" (como fica guardado no glossário)."""
+    return " ".join(p[:1].upper() + p[1:] for p in termo.split())

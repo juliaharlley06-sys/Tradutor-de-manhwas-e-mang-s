@@ -11,9 +11,9 @@ from app.core.texto import plural
 from app.models.tabelas import Capitulo, Pagina
 from app.pipeline import insercao as motor
 from app.pipeline.importacao import ErroImportacao
-from app.pipeline.limpeza import sera_apagado
+from app.pipeline.limpeza import AreaDeTexto, sera_apagado
 from app.services import tarefas
-from app.services.capitulos import pasta_capitulo, precisa_traduzir, sites_do_capitulo
+from app.services.capitulos import paginas_da_historia, pasta_capitulo, precisa_traduzir, sites_do_capitulo
 
 
 def _precisa_colocar(pagina: Pagina, refazer: bool) -> bool:
@@ -38,7 +38,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
             raise ErroImportacao("O capítulo não existe mais.")
         obra_id = capitulo.obra_id
         sites = sites_do_capitulo(capitulo)
-        candidatas = [p for p in capitulo.paginas if pagina_ids is None or p.id in pagina_ids]
+        candidatas = [p for p in paginas_da_historia(capitulo) if pagina_ids is None or p.id in pagina_ids]
         if candidatas and all(p.ocr_feito_em is None for p in candidatas):
             raise ErroImportacao("Leia o texto do capítulo antes de colocar a tradução.")
 
@@ -48,16 +48,17 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
         for pagina in candidatas:
             if not _precisa_colocar(pagina, refazer or pagina_ids is not None):
                 continue
-            textos, outras_areas = [], []
+            textos, outras_areas, marcas = [], [], []
             for b in pagina.blocos:
                 if not sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites):
                     outras_areas.append((b.x, b.y, b.x + b.largura, b.y + b.altura))
-                elif not precisa_traduzir(b.texto_original, sites):
-                    continue  # marca d'água / créditos: apagados, nada a escrever no lugar
+                elif not precisa_traduzir(b.texto_original, sites):  # apagadas, nada a escrever no lugar
+                    marcas.append(AreaDeTexto.do_bloco(b.x, b.y, b.largura, b.altura, b.linhas_json, marca_dagua=True))
                 elif (b.traducao or "").strip():
                     textos.append(
                         motor.TextoParaColocar.do_bloco(
-                            b.x, b.y, b.largura, b.altura, b.traducao, b.linhas_json, b.vertical
+                            b.x, b.y, b.largura, b.altura, b.traducao, b.linhas_json, b.vertical,
+                            igual=motor.mesmo_texto(b.texto_original, b.traducao),
                         )
                     )
                 else:
@@ -65,7 +66,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
             if textos and (pagina.limpeza_feita_em is None or pagina.limpeza_desatualizada):
                 por_limpar += 1
             paginas.append(
-                (pagina.id, pagina.ordem, pagina.arquivo_limpo or pagina.arquivo, pagina.arquivo, textos, outras_areas)
+                (pagina.id, pagina.ordem, pagina.arquivo_limpo or pagina.arquivo, pagina.arquivo, textos, outras_areas, marcas)
             )
 
     if por_limpar:
@@ -77,13 +78,13 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
             tarefa_id, estado="concluida", etapa="A tradução já está em todas as páginas.", capitulo_id=capitulo_id
         )
         return
-    if sem_traducao and not any(textos for *_, textos, _ in paginas):
+    if sem_traducao and not any(textos for *_, textos, _, _ in paginas):
         raise ErroImportacao("Traduza o capítulo antes de colocar a tradução.")
 
     pasta = pasta_capitulo(obra_id, capitulo_id) / "traduzidas"
     pasta.mkdir(parents=True, exist_ok=True)
     colocados = apertados = 0
-    for posicao, (pagina_id, ordem, arquivo_base, arquivo_original, textos, outras_areas) in enumerate(paginas, start=1):
+    for posicao, (pagina_id, ordem, arquivo_base, arquivo_original, textos, outras_areas, marcas) in enumerate(paginas, 1):
         tarefas.atualizar(
             tarefa_id,
             etapa=f"Escrevendo a tradução na página {posicao} de {len(paginas)}…",
@@ -94,7 +95,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
         if textos:
             # Com a página original, cada texto sai no estilo dele (cor, contorno, itálico).
             resultado = motor.colocar_na_pagina(
-                DATA_DIR / arquivo_base, textos, outras_areas, original=DATA_DIR / arquivo_original
+                DATA_DIR / arquivo_base, textos, outras_areas, DATA_DIR / arquivo_original, marcas
             )
             caminho = pasta / f"{ordem:04d}.png"
             resultado.imagem.save(caminho, format="PNG")

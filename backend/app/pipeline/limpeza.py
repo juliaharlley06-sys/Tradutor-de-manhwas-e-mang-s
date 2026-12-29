@@ -5,13 +5,16 @@ Para cada área de texto:
    para pegar a borda suave das letras;
 2. olha o "anel" de pixels em volta da máscara. Se o fundo for liso (o branco de um balão), pinta
    a máscara com essa cor: rápido e sem nenhum borrão;
-3. se não for liso (texto sobre desenho, retícula, degradê), usa o LaMa treinado em mangá/anime
+3. se em volta das letras só há papel limpo, mas perto passa um traço (a borda de um balão pequeno),
+   pinta só as letras (`so_as_letras`);
+4. se não for liso (texto sobre desenho, retícula, degradê), usa o LaMa treinado em mangá/anime
    (ONNX na CPU) só num recorte em volta do texto, e cola de volta só os pixels da máscara.
 
 A imagem original nunca é alterada: o resultado é salvo em outro arquivo.
 """
 
 import json
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,7 +38,8 @@ MAIOR_LADO_LAMA = 1024  # recortes maiores são reduzidos antes do LaMa (memóri
 # Versão das regras de "o que apagar". Ao subir, as páginas limpas com regras antigas são revistas
 # quando o app abre (services/manutencao.py). 2 = marcas d'água e créditos passaram a ser apagados.
 # 3 = "VISIT OUR WEBSITE" lido com erro ("VISIT QUR/GUR WEBSITE") também conta como marca d'água.
-REGRA_LIMPEZA = 3
+# 4 = balão pequeno e traço perto do texto ficam intactos (`so_as_letras`); só muda página de mangá.
+REGRA_LIMPEZA = 4
 TOLERANCIA_FUNDO_LISO = 18
 FOLGA_MARCA_DAGUA = 0.6  # marcas d'água têm contorno e brilho: máscara bem mais larga
 # Painel de anúncio: linhas "lisas" (variação de cor até isso) seguidas que separam os quadros, e
@@ -57,16 +61,18 @@ class AreaDeTexto:
     linhas: list[list[list[float]]] = field(default_factory=list)
     # Marca d'água: letra estilizada (contorno grosso, brilho), apagada com mais folga.
     marca_dagua: bool = False
+    letras: int = 0  # quantas o OCR leu (0 = não se sabe)
 
     @classmethod
     def do_bloco(
         cls, x: int, y: int, largura: int, altura: int, linhas_json: str, marca_dagua: bool = False
     ) -> "AreaDeTexto":
         try:
-            linhas = [l["caixa"] for l in json.loads(linhas_json or "[]") if l.get("caixa")]
-        except (json.JSONDecodeError, TypeError, KeyError):
-            linhas = []
-        return cls(x, y, largura, altura, linhas, marca_dagua)
+            lidas = [l for l in json.loads(linhas_json or "[]") if l.get("caixa")]
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            lidas = []
+        letras = sum(c.isalnum() for l in lidas for c in l.get("texto") or "")
+        return cls(x, y, largura, altura, [l["caixa"] for l in lidas], marca_dagua, letras)
 
 
 @dataclass
@@ -121,15 +127,19 @@ def sera_apagado(
 
 # ---------- Máscara ----------
 
+def espessura_das_linhas(linhas: list[list[list[float]]]) -> float:
+    """Espessura típica das linhas de texto (4 cantos cada): a altura; a largura, se vertical. Medida pelos lados
+    da caixa, porque a linha pode ser inclinada."""
+
+    def espessura(caixa: list[list[float]]) -> float:
+        lados = [math.dist(caixa[i], caixa[(i + 1) % 4]) for i in range(4)]
+        return min(lados[0] + lados[2], lados[1] + lados[3]) / 2
+
+    return float(np.median([espessura(caixa) for caixa in linhas]))
+
+
 def _altura_tipica(area: AreaDeTexto) -> float:
-    if not area.linhas:
-        return min(area.altura, area.largura) / 2
-    alturas = []
-    for caixa in area.linhas:
-        xs = [p[0] for p in caixa]
-        ys = [p[1] for p in caixa]
-        alturas.append(min(max(xs) - min(xs), max(ys) - min(ys)))  # linhas verticais também
-    return float(np.median(alturas))
+    return espessura_das_linhas(area.linhas) if area.linhas else min(area.altura, area.largura) / 2
 
 
 def mascara_da_area(area: AreaDeTexto, largura: int, altura: int, folga: float = 0.15) -> np.ndarray:
@@ -145,13 +155,15 @@ def mascara_da_area(area: AreaDeTexto, largura: int, altura: int, folga: float =
     else:
         cv2.rectangle(mascara, (area.x, area.y), (area.x + area.largura - 1, area.y + area.altura - 1), 255, -1)
     raio = int(max(2, min(24, round(_altura_tipica(area) * folga))))
-    nucleo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * raio + 1, 2 * raio + 1))
-    return cv2.dilate(mascara, nucleo)
+    return cv2.dilate(mascara, _circulo(raio))
+
+
+def _circulo(raio: int) -> np.ndarray:
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * raio + 1, 2 * raio + 1))
 
 
 def _anel(mascara: np.ndarray, raio: int) -> np.ndarray:
-    nucleo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * raio + 1, 2 * raio + 1))
-    return cv2.dilate(mascara, nucleo) & ~mascara
+    return cv2.dilate(mascara, _circulo(raio)) & ~mascara
 
 
 def _acertar_cor(novo: np.ndarray, original: np.ndarray, mascara: np.ndarray) -> np.ndarray:
@@ -207,6 +219,83 @@ def preencher_fundo_liso(recorte: np.ndarray, mascara: np.ndarray) -> np.ndarray
     valores = termos(mx.astype(np.float32), my.astype(np.float32)) @ coeficientes
     novo[my, mx] = np.clip(np.round(valores), 0, 255).astype(np.uint8)
     return novo
+
+
+# ---------- Só as letras ----------
+
+def _so_ha_letras(letras: np.ndarray, tinta: np.ndarray, linhas: np.ndarray, altura_da_letra: float, todas: bool) -> bool:
+    """As letras achadas são todas as do texto? Sobrar tinta no meio delas é letra encostada num traço.
+    `todas`: já se achou tantas quantas o OCR leu."""
+
+    def sobra(onde: np.ndarray) -> bool:
+        dentro = tinta & (onde > 0)
+        return not dentro.any() or (dentro & ~letras).sum() > 0.03 * dentro.sum()
+
+    # Na beirada das linhas passa a borda do balão, quando o texto é inclinado: vale só o miolo.
+    if not sobra(cv2.erode(linhas, _circulo(round(0.22 * altura_da_letra)))):
+        return True
+    # Num balão muito pequeno, a caixa da linha pega até o lado de fora dele: vale o contorno em volta das letras.
+    contorno = cv2.convexHull(cv2.findNonZero(letras.astype(np.uint8)))
+    return todas and not sobra(cv2.fillConvexPoly(np.zeros_like(linhas), contorno, 255))
+
+
+def so_as_letras(
+    recorte: np.ndarray,
+    mascara: np.ndarray,
+    linhas: np.ndarray,
+    altura_da_letra: float,
+    quantas_lidas: int = 0,
+    na_borda: tuple[bool, bool, bool, bool] = (False,) * 4,
+) -> np.ndarray | None:
+    """Máscara só das letras, quando em volta delas só há papel limpo, mas perto passa um traço (a borda do balão
+    que o texto quase enche, a borda do quadro). Reconstruir a área toda apagaria ou borraria esse traço.
+
+    `linhas`: a máscara justa das linhas de texto. `quantas_lidas`: as letras que o OCR leu. `na_borda`: os
+    lados do recorte (cima, baixo, esquerda, direita) que são a borda da página. None = o texto está mesmo
+    em cima do desenho: letra encostada num traço, retícula, ou letra com contorno próprio.
+    """
+    dentro = recorte[linhas > 0].astype(np.int16)
+    if len(dentro) < 20:
+        return None
+    grupos, quantos = np.unique(dentro // 16, axis=0, return_counts=True)
+    cor = np.median(dentro[(dentro // 16 == grupos[quantos.argmax()]).all(axis=1)], axis=0)
+    papel = (np.abs(recorte.astype(np.int16) - cor).max(axis=2) <= TOLERANCIA_FUNDO_LISO).astype(np.uint8)
+    no_texto = papel[linhas > 0]
+    if no_texto.mean() < 0.4:
+        return None
+    _, partes = cv2.connectedComponents(papel, connectivity=4)
+    contagem = np.bincount(partes[linhas > 0])
+    contagem[0] = 0  # o que não é papel
+    maior = int(contagem.argmax())
+    if contagem[maior] < 0.8 * no_texto.sum():
+        return None
+    livre = (partes == maior).astype(np.uint8)
+    contornos, _ = cv2.findContours(livre, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    ilhas = cv2.drawContours(np.zeros_like(livre), contornos, -1, 1, cv2.FILLED) & (1 - livre)
+    # Letra = ilha no papel que cabe na máscara (ou a enfeitada, que passa dela, mas fica quase toda na linha).
+    quantas, marcas = cv2.connectedComponents(ilhas, connectivity=8)
+    area = np.bincount(marcas.ravel(), minlength=quantas)
+    e_letra = (np.bincount(marcas[mascara > 0], minlength=quantas) >= 0.98 * area) | (
+        np.bincount(marcas[linhas > 0], minlength=quantas) >= 0.5 * area
+    )
+    e_letra[0] = False
+    pontinhos = e_letra & (area <= (0.12 * altura_da_letra) ** 2 + 4)
+    todas = 0 < 0.8 * quantas_lidas <= (e_letra & ~pontinhos).sum()
+    if not e_letra.any() or not _so_ha_letras(e_letra[marcas], papel == 0, linhas, altura_da_letra, todas):
+        return None
+    # Pontinhos longe das letras são retícula (perto delas, só sujeira da imagem comprimida).
+    longe = cv2.dilate((e_letra & ~pontinhos)[marcas].astype(np.uint8), np.ones((9, 9), np.uint8)) == 0
+    if len(np.unique(marcas[longe & pontinhos[marcas]])) > 5 + (e_letra & ~pontinhos).sum():
+        return None
+    letras = cv2.dilate(e_letra[marcas].astype(np.uint8), np.ones((5, 5), np.uint8))
+    em_volta = (cv2.dilate(letras, _circulo(max(4, round(0.2 * altura_da_letra)))) > 0) & (letras == 0)
+    # Papel que não sai do recorte é balão, e a borda dele pode passar bem perto das letras. No papel aberto, traço
+    # tão perto assim quer dizer letra com contorno próprio em cima do desenho.
+    lados = (livre[0], livre[-1], livre[:, 0], livre[:, -1])
+    aberto = any(lado.any() and not borda for lado, borda in zip(lados, na_borda, strict=True))
+    if livre[em_volta].mean() < (0.93 if aberto else 0.65):
+        return None
+    return letras * 255
 
 
 # ---------- LaMa ----------
@@ -369,6 +458,14 @@ def limpar_pagina(
         # ainda nas marcas d'água, com contorno e brilho).
         folga = FOLGA_MARCA_DAGUA if area.marca_dagua else 0.3
         masc = mascara_da_area(area, largura, altura, folga=folga)[ry0:ry1, rx0:rx1]
+        justa = mascara_da_area(area, largura, altura, folga=0)[ry0:ry1, rx0:rx1]
+        na_borda = (ry0 == 0, ry1 == altura, rx0 == 0, rx1 == largura)
+        letras = so_as_letras(recorte, masc, justa, _altura_tipica(area), area.letras, na_borda)
+        if letras is not None:
+            novo = preencher_fundo_liso(recorte, letras)
+            recorte[letras > 0] = novo[letras > 0]
+            resultado.lisas += 1
+            continue
         if usar_lama:
             novo = reconstrutor.reconstruir(recorte.copy(), masc)
         else:

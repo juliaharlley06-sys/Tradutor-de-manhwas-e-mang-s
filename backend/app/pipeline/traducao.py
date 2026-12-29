@@ -6,7 +6,7 @@
 - As instruções fixas e o glossário vão no "system" com cache, para baratear os pedidos seguintes.
 - Os textos são mandados em partes (até TAMANHO_PARTE por pedido), na ordem de leitura.
 - As instruções explicam as armadilhas do português de Portugal; depois, o serviço passa cada
-  tradução pelas regras do Brasil (traducao_local.abrasileirar) e manda de volta, uma vez, só as que
+  tradução pelas regras do Brasil (portugues.abrasileirar) e manda de volta, uma vez, só as que
   o detector ainda marcar (montar_pedido_de_revisao).
 """
 
@@ -202,7 +202,7 @@ def montar_pedido(textos: list[TextoParaTraduzir], contexto_anterior: list[tuple
     return "\n".join(partes)
 
 
-# Explicação curta de cada sinal do detector de Portugal (traducao_local.restos_de_portugal), usada no
+# Explicação curta de cada sinal do detector de Portugal (portugues.restos_de_portugal), usada no
 # pedido de revisão das traduções que ainda soaram de Portugal.
 EXPLICACAO_DOS_SINAIS = {
     "palavra de Portugal": "palavra ou forma de verbo de Portugal (ex.: tu, estás, rapariga, casa de banho, porquê)",

@@ -16,6 +16,8 @@ class Obra(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     # Capa escolhida pela usuária (relativa a data/). None = automática (a do primeiro capítulo).
     capa_arquivo: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # O grupo de tradução, aprendido nos créditos (ver propaganda.aprender_grupo): {"nomes": […], "sites": […]}.
+    grupo_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
 
     capitulos: Mapped[list["Capitulo"]] = relationship(
         back_populates="obra",
@@ -105,8 +107,8 @@ class Pagina(Base):
     insercao_desatualizada: Mapped[bool] = mapped_column(Boolean, default=False)
     # Impressão digital do arquivo original (para achar páginas iguais em vários capítulos).
     hash_imagem: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    # Página de propaganda repetida (capa de outra obra, créditos do grupo): não é lida, traduzida
-    # nem limpa; fica como o original. Ver services/propaganda.py.
+    # Página que não é da história (capa de outra obra, créditos do grupo, página repetida): não é lida,
+    # traduzida, limpa nem mostrada; o arquivo original fica guardado. Ver services/propaganda.py.
     propaganda: Mapped[bool] = mapped_column(Boolean, default=False)
 
     capitulo: Mapped[Capitulo] = relationship(back_populates="paginas")

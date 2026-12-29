@@ -136,7 +136,7 @@ class LerTexto(BaseModel):
 class CapituloDetalhe(CapituloResumo):
     obra_id: int
     obra_titulo: str
-    # Só as páginas da história. As de propaganda repetida (capas de outras obras, créditos do
+    # Só as páginas da história. As que não são da história (capas de outras obras, créditos do
     # grupo) são tiradas do capítulo; aqui vai só quantas foram tiradas.
     paginas: list[PaginaOut]
     paginas_propaganda: int = 0

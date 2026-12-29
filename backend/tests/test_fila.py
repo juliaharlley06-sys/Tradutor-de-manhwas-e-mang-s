@@ -96,6 +96,7 @@ def processamento_falso(monkeypatch):
 
     monkeypatch.setattr("app.services.processamento.processar_capitulo", processar)
     monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
+    monkeypatch.setattr(fila, "ESPERA_DEPOIS_DE_FALHAR", 0.0)
     configuracoes._gravar({})
     yield feitos, falhar, liberar
     liberar.set()
@@ -144,15 +145,52 @@ def test_fila_processa_um_de_cada_vez_na_ordem_e_continua_depois_de_erro(process
 
         liberar.set()
         _esperar_fila_vazia()
-        assert feitos == ids
+        # O que falhou volta para o fim da fila e tenta mais duas vezes antes de desistir.
+        assert feitos == [ids[0], ids[1], ids[2], ids[1], ids[1]]
         recentes = client.get("/api/fila").json()["recentes"][:3]
         assert [(r["capitulo_id"], r["estado"]) for r in recentes] == [
-            (ids[2], "concluida"),
             (ids[1], "erro"),
+            (ids[2], "concluida"),
             (ids[0], "concluida"),
         ]
         with SessionLocal() as db:
             assert all(db.get(Capitulo, i).fila_ordem is None for i in ids)
+
+
+def test_falha_passageira_se_resolve_sozinha(processamento_falso):
+    feitos, falhar, liberar = processamento_falso
+    with TestClient(app) as client:
+        _, [um, dois] = _obra_com_capitulos(client, [1, 2])
+        falhar.add(um)
+        liberar.clear()
+        client.post("/api/fila", json={"capitulo_ids": [um, dois]})
+        liberar.set()
+        for _ in range(500):
+            if dois in feitos:
+                falhar.clear()  # "a internet voltou"
+                break
+            time.sleep(0.001)
+        _esperar_fila_vazia()
+        recentes = client.get("/api/fila").json()["recentes"]
+        assert next(r["estado"] for r in recentes if r["capitulo_id"] == um) == "concluida"
+        assert fila._falhas == {}
+
+
+def test_o_que_o_app_manda_refazer_espera_o_que_ela_pediu(processamento_falso):
+    feitos, _, liberar = processamento_falso
+    with TestClient(app) as client:
+        _, ids = _obra_com_capitulos(client, [1, 2, 3, 4])
+        liberar.clear()
+        assert fila.adicionar(ids[:3], sem_pressa=True) == 3
+        for _ in range(500):
+            if fila._atual:
+                break
+            time.sleep(0.01)
+        assert fila.adicionar(ids[:3], sem_pressa=True) == 0  # já estão na fila
+        assert client.post("/api/fila", json={"capitulo_ids": [ids[3], ids[2]]}).json() == {"adicionados": 2}
+        liberar.set()
+        _esperar_fila_vazia()
+    assert feitos == [ids[0], ids[3], ids[2], ids[1]]
 
 
 def test_tirar_da_fila(processamento_falso):

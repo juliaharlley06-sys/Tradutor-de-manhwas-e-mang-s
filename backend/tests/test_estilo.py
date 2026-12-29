@@ -4,7 +4,7 @@ from datetime import datetime
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, Obra, Pagina
@@ -70,6 +70,21 @@ def test_contorno_do_original():
     assert medido.contorno_relativo > 0.04
 
 
+def test_letra_branca_com_sombra_preta_nao_sai_invertida():
+    """A sombra larga e borrada enche os vãos entre as letras: o ponto mais "por dentro" da mancha é ela."""
+    fundo = Image.new("RGB", (420, 120), (115, 83, 181))
+    letra = ImageFont.truetype(str(FONTES["normal"]), 26)
+    sombra = Image.new("L", fundo.size, 0)
+    ImageDraw.Draw(sombra).text((30, 40), "SUCH A SWEET SISTER", font=letra, fill=255, stroke_width=4, stroke_fill=255)
+    original = Image.composite(Image.new("RGB", fundo.size, (0, 0, 0)), fundo, sombra.filter(ImageFilter.GaussianBlur(2)))
+    desenho = ImageDraw.Draw(original)
+    desenho.text((30, 40), "SUCH A SWEET SISTER", font=letra, fill=(255, 255, 255))
+    linhas = [desenho.textbbox((30, 40), "SUCH A SWEET SISTER", font=letra, stroke_width=4)]
+    medido = estilo.estilo_do_original(np.asarray(original), np.asarray(fundo), _caixa(linhas), linhas)
+    visual = visual_do_original(medido, (115, 83, 181), False)
+    assert visual.cor == BRANCO and visual.contorno == PRETO
+
+
 def test_italico_do_original():
     original, limpa, linhas = _paginas(texto="HILT HELLO\nWORLD LINE", cor=(0, 0, 0), fonte="italico")
     medido = estilo.estilo_do_original(original, limpa, _caixa(linhas), linhas)
@@ -91,11 +106,18 @@ def test_sem_diferenca_entre_as_imagens_nao_tem_estilo():
     assert estilo.estilo_do_original(limpa, limpa, _caixa(linhas), linhas) is None
 
 
-def test_cor_dificil_de_ler_volta_para_o_estilo_seguro():
-    medido = estilo.Estilo((245, 240, 120), None, None, None, 0.0, False, True, 0.1, 0.36, 1.2)  # amarelo claro
+def test_cor_dificil_de_ler_fica_mais_forte_ou_segura():
+    medido = estilo.Estilo((120, 220, 130), None, None, None, 0.0, False, True, 0.1, 0.36, 1.2)  # verde claro
     visual = visual_do_original(medido, FUNDO, False)
-    assert visual.cor == PRETO and not visual.do_original
-    assert visual.fonte == "italico"  # o itálico continua
+    r, g, b = visual.cor
+    assert g > r + 30 and g > b + 30  # continua verde
+    assert 3 <= estilo.contraste(visual.cor, FUNDO) < 4.5  # só o bastante para ler
+    assert visual.fonte == "italico"
+    no_escuro = estilo.Estilo((90, 20, 60), None, None, None, 0.0, False, False, 0.1, 0.0, 1.0)
+    assert estilo.contraste(visual_do_original(no_escuro, (30, 20, 40), False).cor, (30, 20, 40)) >= 3
+    sem_cor = estilo.Estilo((90, 90, 90), None, None, None, 0.0, False, True, 0.1, 0.36, 1.2)
+    visual = visual_do_original(sem_cor, (60, 60, 60), False)
+    assert visual.cor == BRANCO and not visual.do_original  # cinza no fundo escuro: estilo seguro
     colorida = estilo.Estilo((150, 30, 90), None, None, None, 0.0, False, False, 0.1, 0.0, 1.0)
     visual = visual_do_original(colorida, FUNDO, False)
     assert visual.cor == (150, 30, 90) and visual.do_original

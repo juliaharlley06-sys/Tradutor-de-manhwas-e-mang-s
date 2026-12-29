@@ -83,9 +83,9 @@ export interface Pagina {
 export interface CapituloDetalhe extends CapituloResumo {
   obra_id: number;
   obra_titulo: string;
-  /** Só as páginas da história: as de propaganda repetida (capas de outras séries, créditos do grupo) são tiradas. */
+  /** Só as páginas da história: propaganda, créditos do grupo e páginas repetidas são tiradas. */
   paginas: Pagina[];
-  /** Quantas páginas de propaganda repetida foram tiradas do capítulo. */
+  /** Quantas páginas que não são da história foram tiradas do capítulo. */
   paginas_propaganda: number;
   capitulo_anterior_id: number | null;
   proximo_capitulo_id: number | null;
@@ -189,7 +189,7 @@ export interface ConfiguracaoIA {
   motor: Motor;
   /** O tradutor gratuito já foi baixado? */
   local_baixado: boolean;
-  /** Tamanho do download do tradutor gratuito, ex.: "2 GB". */
+  /** Tamanho do download do tradutor gratuito, ex.: "3,6 GB". */
   tamanho_local: string;
 }
 

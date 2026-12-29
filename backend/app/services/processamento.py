@@ -19,24 +19,25 @@ PASSOS = ["Ler o texto", "Traduzir", "Limpar as páginas", "Colocar a tradução
 ETAPAS = ["leitura", "traducao", "limpeza", "insercao"]  # nomes em services/tempo.py
 
 
-def _pendente(capitulo_id: int) -> dict[str, float]:
+def _pendente(capitulo_id: int, motor: str) -> dict[str, float]:
     with SessionLocal() as db:
         capitulo = db.scalar(
             select(Capitulo).where(Capitulo.id == capitulo_id)
             .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
         )
-        return tempo.pendente(capitulo) if capitulo else dict.fromkeys(ETAPAS, 0.0)
+        return tempo.pendente(capitulo, motor=motor) if capitulo else dict.fromkeys(ETAPAS, 0.0)
 
 
-def _medir_textos_por_megapixel(capitulo_id: int, antes: dict[str, float]) -> None:
+def _medir_textos_por_megapixel(capitulo_id: int, antes: dict[str, float], motor: str) -> None:
     """Depois da leitura: quantos textos para traduzir cada megapixel lido tinha (para estimar a
     tradução de capítulos ainda não lidos)."""
     if antes["leitura"] < 0.05:
         return
     conhecidos_antes = antes["traducao"] - antes["leitura"] * tempo.taxas()["textos_por_mp"]
-    depois = _pendente(capitulo_id)
+    depois = _pendente(capitulo_id, motor)
     if depois["leitura"] < 0.01:
-        tempo.registrar("textos_por_mp", max(0.0, depois["traducao"] - conhecidos_antes) / antes["leitura"])
+        medida = max(0.0, depois["traducao"] - conhecidos_antes) / antes["leitura"]
+        tempo.registrar("textos_por_mp", medida, antes["leitura"])
 
 
 def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, motor: str) -> None:
@@ -49,11 +50,11 @@ def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, motor: str
     ]
     for numero, (nome, chave, etapa) in enumerate(zip(PASSOS, ETAPAS, etapas, strict=True), start=1):
         tarefas.atualizar(tarefa_id, passo=numero, nome_passo=nome, etapa="Começando…", feito=0, total=None)
-        antes = _pendente(capitulo_id)
+        antes = _pendente(capitulo_id, motor)
         # Mede quanto a etapa levou, para o tempo estimado ficar certo neste computador.
         tempo.medir(chave, motor, lambda a=antes: a, etapa)
         if chave == "leitura":
-            _medir_textos_por_megapixel(capitulo_id, antes)
+            _medir_textos_por_megapixel(capitulo_id, antes, motor)
 
     tarefas.atualizar(tarefa_id, encadeada=False)  # antes do fim, senão o fim seria guardado como etapa
     andamento = tarefas.obter(tarefa_id)

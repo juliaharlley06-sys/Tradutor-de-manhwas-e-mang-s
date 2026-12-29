@@ -9,14 +9,14 @@ from sqlalchemy.orm import selectinload
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, Pagina
 from app.pipeline.limpeza import REGRA_LIMPEZA, sera_apagado
-from app.pipeline.marcas import e_marca_dagua
+from app.pipeline.marcas import e_marca_dagua, sem_marca
 from app.services.capitulos import sites_do_capitulo
 from app.services.leitura import marcar_limpeza_desatualizada
 
 
-# Sobe quando as regras de português do Brasil (traducao_local.abrasileirar) ou o corte do que o
+# Sobe quando as regras de português do Brasil (portugues.abrasileirar) ou o corte do que o
 # tradutor inventou (conferencia.sem_o_inventado) melhoram: as traduções antigas são revistas.
-# 3 = muito mais regras + o que ainda soar de Portugal (traducao_local.restos_de_portugal) é
+# 3 = muito mais regras + o que ainda soar de Portugal (portugues.restos_de_portugal) é
 # traduzido de novo, escolhendo a opção mais brasileira.
 # 4 = regras achadas lendo traduções reais ("acabámos", "até ao", "é suposto", "te escolher a você").
 # 5 = leitura de todas as traduções reais: "à banheiro" → "ao banheiro" (artigo muda com a palavra),
@@ -41,7 +41,7 @@ def rever_traducoes_antigas() -> list[int]:
 
     from app.pipeline import conferencia
     from app.pipeline.correcao_ocr import corrigir_texto_lido
-    from app.pipeline.traducao_local import abrasileirar, restos_de_portugal
+    from app.pipeline.portugues import abrasileirar, restos_de_portugal
     from app.services import configuracoes, tarefas
     from app.services.leitura import marcar_insercao_desatualizada
 
@@ -61,9 +61,7 @@ def rever_traducoes_antigas() -> list[int]:
                 for bloco in pagina.blocos:
                     if not bloco.traducao or bloco.traducao_editada:
                         continue
-                    # As trocas feitas para o tradutor antigo estragariam o português do Claude e da I.A. do
-                    # computador ("percebeu").
-                    nova = abrasileirar(bloco.traducao, do_claude=bloco.motor_traducao in ("claude", "ia"))
+                    nova = abrasileirar(bloco.traducao)
                     alertas = json.loads(bloco.alertas_json or "[]")
                     if any(a.get("tipo") == "a_mais" for a in alertas):
                         original = corrigir_texto_lido(bloco.texto_original, idioma)
@@ -90,7 +88,8 @@ def rever_traducoes_antigas() -> list[int]:
 
 # Sobe quando o jeito de escrever a tradução na página melhora (pipeline/insercao.py): as páginas
 # já prontas são escritas de novo. 1 = estilo do original (cor, degradê, contorno, itálico, grossa).
-REGRA_INSERCAO = 1
+# 2 = texto que não muda (um nome, "AHH!") fica com a letra do artista.
+REGRA_INSERCAO = 2
 
 
 def rever_insercao_antiga() -> list[int]:
@@ -116,12 +115,14 @@ def rever_insercao_antiga() -> list[int]:
     return sorted(refazer)
 
 
-# Sobe quando melhora o jeito de separar os textos lidos (ocr.separar_colunas) ou o que fica no
+# Sobe quando melhora o jeito de separar os textos lidos (ocr.separar_baloes) ou o que fica no
 # desenho (marcas.de_outra_escrita) ou as listas prontas de falas curtas e sons (falas_curtas): os
 # capítulos já lidos são revistos, sem ler de novo.
 # 1 = balões encostados viram blocos separados; japonês numa obra em inglês fica no desenho; sons
 # desenhados ("CLICK" → "CLIC", não "CLIQUE NELES.") e sem parênteses inventados ("Dash (Dash)").
-REGRA_TEXTOS = 1
+# 2 = separa também balões em diagonal, sons ao lado da fala e textos com outra inclinação; as páginas de
+# mangá são lidas da direita para a esquerda, também em inglês.
+REGRA_TEXTOS = 2
 
 
 def rever_textos_lidos() -> list[int]:
@@ -135,17 +136,19 @@ def rever_textos_lidos() -> list[int]:
       novo para ele voltar ao desenho;
     - nas traduções do gratuito: fala curta ou som com tradução pronta (`falas_curtas`) recebe a
       tradução da lista, e os parênteses que o tradutor inventou saem (e, nas páginas que vão ser
-      escritas de novo, o ponto final que ele pôs onde o original não tinha).
+      escritas de novo, o ponto final que ele pôs onde o original não tinha);
+    - os textos das páginas de mangá ganham a ordem de leitura de hoje.
 
     Devolve os capítulos a pôr na fila (traduzir os blocos novos e escrever de novo)."""
     import json
 
     from app.models.tabelas import Bloco
-    from app.pipeline import traducao_local as local
     from app.pipeline.conferencia import sem_ponto_inventado
     from app.pipeline.limpeza import parece_desenho
     from app.pipeline.marcas import de_outra_escrita
-    from app.pipeline.ocr import Linha, _montar_bloco, separar_colunas
+    from app.pipeline.ocr import Linha, _montar_bloco, separar_baloes
+    from app.pipeline.ordem_leitura import e_tira
+    from app.pipeline.preparo import TermoTroca
     from app.services import configuracoes, tarefas
     from app.services.leitura import marcar_insercao_desatualizada, novo_bloco, renumerar_blocos
 
@@ -163,7 +166,7 @@ def rever_textos_lidos() -> list[int]:
                 continue
             idioma = capitulo.obra.idioma_original or "en"
             sites = sites_do_capitulo(capitulo)
-            trocas = [local.TermoTroca(t.original, t.traducao) for t in capitulo.obra.termos]
+            trocas = [TermoTroca(t.original, t.traducao) for t in capitulo.obra.termos]
             for pagina in capitulo.paginas:
                 separou = traduzida = False
                 for bloco in list(pagina.blocos):
@@ -193,7 +196,7 @@ def rever_textos_lidos() -> list[int]:
                         linhas = [Linha(l["texto"], l["confianca"], l["caixa"]) for l in json.loads(bloco.linhas_json)]
                     except (ValueError, TypeError, KeyError):
                         continue
-                    partes = separar_colunas(linhas)
+                    partes = separar_baloes(linhas)
                     if len(partes) < 2:
                         continue
                     for parte in partes:
@@ -207,6 +210,8 @@ def rever_textos_lidos() -> list[int]:
                     marcar_insercao_desatualizada(pagina)
                     if traduzida:  # capítulo ainda não traduzido: a fila o pega quando ela pedir
                         refazer.add(capitulo.id)
+                elif not e_tira(pagina.largura, pagina.altura):
+                    renumerar_blocos(db, pagina.id, idioma)
                 if pagina.insercao_desatualizada:
                     # A página vai ser escrita de novo de qualquer jeito: sai o ponto final inventado.
                     for bloco in db.scalars(select(Bloco).where(Bloco.pagina_id == pagina.id)).all():
@@ -222,93 +227,172 @@ def _traducao_consertada(original: str, traducao: str, idioma: str, trocas: list
     """A tradução do gratuito com os consertos de hoje que não precisam do tradutor: a lista pronta
     de falas curtas e sons (se o glossário não mexe no texto, como na hora de traduzir) e sem os
     parênteses inventados."""
-    from app.pipeline import falas_curtas
-    from app.pipeline import traducao_local as local
+    from app.pipeline import falas_curtas, preparo
     from app.pipeline.conferencia import sem_parenteses_inventados
 
-    if local.aplicar_glossario(original, trocas).lower() == original.lower():
+    if preparo.aplicar_glossario(original, trocas).lower() == original.lower():
         pronta = falas_curtas.traducao_pronta(original.strip(), idioma)
         if pronta:
-            return pronta.upper() if local.esta_em_caixa_alta(original) else pronta
+            return pronta.upper() if preparo.esta_em_caixa_alta(original) else pronta
     return sem_parenteses_inventados(original, traducao)
 
 
-def tirar_termos_automaticos_ruins() -> list[int]:
-    """Termos que o glossário aprendeu sozinho com uma regra antiga e que a regra atual recusa
-    (`glossario_auto.termo_automatico_ruim`: "Kind Of Timing" → "Tipo de Temporização", "Moving" →
-    "Movendo", "Click" → "Clique em", "Yabai Soggy Loaf" → "Pão de Açúcar Yabai"): saem do
-    glossário, e os textos traduzidos com eles (não corrigidos à mão) ficam sem tradução para serem
-    traduzidos de novo. Termos da usuária nunca são mexidos. Devolve os capítulos a refazer."""
-    from app.models.tabelas import Bloco, Termo
-    from app.pipeline.glossario_auto import contem_termo, termo_automatico_ruim
-    from app.services import tarefas
-    from app.services.leitura import marcar_insercao_desatualizada
+# Sobe quando melhora o jeito de reconhecer os créditos do grupo (pipeline/marcas.py).
+# 1 = o app aprende o nome do grupo e da equipe, e tira do capítulo as páginas que são só deles.
+REGRA_CREDITOS = 1
 
-    refazer: set[int] = set()
+
+def rever_creditos() -> list[int]:
+    """Uma vez por `REGRA_CREDITOS`: tira dos capítulos já lidos as páginas feitas só pelo grupo de tradução, e
+    nas páginas da história apaga os créditos que antes passavam por fala (tinham até tradução). Devolve os
+    capítulos com página para limpar de novo."""
+    from app.services import configuracoes, propaganda, tarefas
+
+    if configuracoes.versao_feita("creditos") >= REGRA_CREDITOS:
+        return []
+    refazer = set()
+    ocupado = False
     with SessionLocal() as db:
-        textos_da_obra: dict[int, list[str]] = {}
-
-        def textos(obra_id: int) -> list[str]:
-            if obra_id not in textos_da_obra:
-                textos_da_obra[obra_id] = list(
-                    db.scalars(
-                        select(Bloco.texto_original).join(Pagina).join(Capitulo).where(Capitulo.obra_id == obra_id)
-                    ).all()
+        obras: dict[int, list[int]] = {}
+        for id_, obra_id in db.execute(select(Capitulo.id, Capitulo.obra_id).order_by(Capitulo.numero)):
+            obras.setdefault(obra_id, []).append(id_)
+    for obra_id, capitulos in obras.items():
+        propaganda.aprender_grupo(obra_id)
+        for capitulo_id in capitulos:
+            if tarefas.capitulo_ocupado(capitulo_id):
+                ocupado = True  # esse fica para a próxima vez que o app abrir
+                continue
+            propaganda.tirar_paginas_do_grupo(capitulo_id)
+            with SessionLocal() as db:
+                capitulo = db.scalar(
+                    select(Capitulo)
+                    .where(Capitulo.id == capitulo_id)
+                    .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
                 )
-            return textos_da_obra[obra_id]
-
-        ruins = [
-            t
-            for t in db.scalars(select(Termo).where(Termo.origem == "auto")).all()
-            if termo_automatico_ruim(t.original, t.traducao, textos(t.obra_id))
-        ]
-        for termo in ruins:
-            blocos = db.scalars(
-                select(Bloco).join(Pagina).join(Capitulo).where(Capitulo.obra_id == termo.obra_id)
-            ).all()
-            for bloco in blocos:
-                if bloco.traducao and not bloco.traducao_editada and contem_termo(bloco.texto_original, termo.original):
-                    capitulo_id = bloco.pagina.capitulo_id
-                    if tarefas.capitulo_ocupado(capitulo_id):
-                        continue
-                    bloco.traducao = None
-                    bloco.alertas_json = "[]"
-                    marcar_insercao_desatualizada(bloco.pagina)
-                    refazer.add(capitulo_id)
-            db.delete(termo)
-        db.commit()
+                sites = sites_do_capitulo(capitulo)
+                for pagina in capitulo.paginas:
+                    for bloco in pagina.blocos:
+                        if not bloco.traducao or bloco.traducao_editada or not e_marca_dagua(bloco.texto_original, sites):
+                            continue
+                        bloco.traducao = None
+                        bloco.alertas_json = "[]"
+                        if pagina.limpeza_feita_em is not None:
+                            marcar_limpeza_desatualizada(pagina)
+                            refazer.add(capitulo_id)
+                db.commit()
+    if not ocupado:
+        configuracoes.marcar_versao_feita("creditos", REGRA_CREDITOS)
     return sorted(refazer)
 
 
+# Sobe quando melhora o jeito de achar os nomes da obra (glossario_auto.nomes_provaveis).
+# 1 = só nomes, com a obra inteira de prova; os termos que o tradutor antigo traduziu sozinho saem.
+REGRA_GLOSSARIO = 1
+
+
+def rever_glossario_automatico() -> None:
+    """Uma vez por `REGRA_GLOSSARIO`, nos termos que o app aprendeu sozinho (os da usuária ficam):
+
+    - saem os que o tradutor antigo traduziu ("Inhale" → "inalador", "Stalker" → "perseguidor"), a não ser
+      que combinem com um termo dela ("Grim Reaper" → "Ceifador", porque ela pôs "Reaper" → "Ceifador");
+    - saem os "nomes" que não são ("Ador", de "ADOR- ABLE") e entram os que faltavam."""
+    from app.models.tabelas import Bloco, Obra, Termo
+    from app.pipeline.glossario_auto import forma_de_exibir, nomes_provaveis
+    from app.services import configuracoes
+    from app.services.capitulos import precisa_traduzir
+
+    if configuracoes.versao_feita("glossario") >= REGRA_GLOSSARIO:
+        return
+    with SessionLocal() as db:
+        for obra in db.scalars(select(Obra).where(Obra.idioma_original == "en")).all():
+            textos = []
+            for capitulo in obra.capitulos:
+                sites = sites_do_capitulo(capitulo)
+                textos += [
+                    sem_marca(b.texto_original, sites)
+                    for p in capitulo.paginas for b in p.blocos if precisa_traduzir(b.texto_original, sites)
+                ]
+            nomes = set(nomes_provaveis(textos))
+            dela = {t.original.lower(): t.traducao.lower() for t in obra.termos if t.origem != "auto"}
+            for termo in [t for t in obra.termos if t.origem == "auto"]:
+                original, traducao = termo.original.lower(), termo.traducao.lower()
+                combina = any(f" {o} " in f" {original} " and t == traducao for o, t in dela.items())
+                if not combina and (original != traducao or original not in nomes):
+                    db.delete(termo)
+                nomes.discard(original)
+            db.add_all(
+                Termo(obra_id=obra.id, original=n, traducao=n, observacao="Nome: fica igual.", origem="auto")
+                for n in map(forma_de_exibir, sorted(nomes - set(dela)))
+            )
+        db.commit()
+    configuracoes.marcar_versao_feita("glossario", REGRA_GLOSSARIO)
+
+
+def traduzidos_pelo_tradutor_antigo() -> list[int]:
+    """Capítulos com textos que um tradutor gratuito já trocado por um melhor (`ia_local.MARCA`) traduziu:
+    são refeitos sozinhos, menos o que a usuária corrigiu à mão. As páginas de hoje continuam aparecendo
+    até as novas ficarem prontas. Das obras mais novas para as mais antigas."""
+    from app.models.tabelas import Bloco
+    from app.pipeline import ia_local
+    from app.services import tempo
+    from app.services.capitulos import falta_traduzir, precisa_traduzir
+
+    motor = tempo.motor_atual()
+    refazer = []
+    with SessionLocal() as db:
+        de_outro = Bloco.motor_traducao.is_(None) | Bloco.motor_traducao.not_in(("claude", ia_local.MARCA))
+        com_antigos = select(Pagina.capitulo_id).join(Bloco).where(Bloco.traducao.is_not(None), de_outro)
+        for capitulo in db.scalars(
+            select(Capitulo)
+            .where(Capitulo.id.in_(com_antigos))
+            .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
+            .order_by(Capitulo.obra_id.desc(), Capitulo.numero)
+        ).all():
+            sites = sites_do_capitulo(capitulo)
+            if any(
+                b.traducao and falta_traduzir(b, motor) and precisa_traduzir(b.texto_original, sites)
+                for p in capitulo.paginas for b in p.blocos
+            ):
+                refazer.append(capitulo.id)
+    return refazer
+
+
 def ajustes_em_segundo_plano() -> None:
-    """Ao abrir o app, sem atrasar a abertura: acha as páginas de propaganda repetidas, revê as
-    traduções antigas e as páginas escritas com regras antigas (o que mudou entra na fila para
-    colocar a tradução de novo) e continua a fila."""
+    """Ao abrir o app, sem atrasar a abertura: tira as páginas que não são da história, revê o que foi feito
+    com regras antigas (o que mudou entra na fila) e continua a fila. O que o próprio app manda refazer
+    espera o que a usuária pediu."""
     from app.services import fila, propaganda
 
     try:
         if os.environ.get("TRADUTOR_SEM_AJUSTES"):  # nos testes (eles chamam cada ajuste direto)
             return
         propaganda.rever_todas_as_obras()
-        # Os termos ruins saem antes: com eles, a lista pronta de sons não valia ("Click" → "Clique em").
-        refazer = set(
-            tirar_termos_automaticos_ruins()
-            + rever_textos_lidos()
-            + rever_traducoes_antigas()
-            + rever_insercao_antiga()
-        )
-        if refazer:
-            fila.adicionar(sorted(refazer))
+        com_creditos = rever_creditos()  # antes do glossário: nome da equipe não é nome da história
+        # O glossário vem antes: um termo ruim faz a lista pronta de sons não valer ("Click" → "Clique em").
+        rever_glossario_automatico()
+        mudaram = [*com_creditos, *rever_textos_lidos(), *rever_traducoes_antigas(), *rever_insercao_antiga()]
+        fila.adicionar([*traduzidos_pelo_tradutor_antigo(), *mudaram], sem_pressa=True)
     except Exception:  # noqa: BLE001  (um ajuste que falhou não pode impedir a fila de continuar)
         logging.getLogger(__name__).exception("Falha nos ajustes ao abrir o app")
     finally:
         fila.retomar()
 
 
+def _limpa_melhor_agora(pagina: Pagina) -> bool:
+    """A regra 4 (balões pequenos inteiros) muda as páginas de mangá. Nas tiras quase nada muda (3 de 147 textos),
+    e limpar todas de novo levaria mais de uma hora."""
+    from app.pipeline.ordem_leitura import e_tira
+
+    return pagina.regra_limpeza < 4 and pagina.arquivo_limpo is not None and not e_tira(pagina.largura, pagina.altura)
+
+
+REGRA_DAS_MARCAS = 3  # desta versão da limpeza em diante, as marcas d'água já saíram da página
+
+
 def rever_paginas_limpas_com_regra_antiga() -> int:
     """Páginas limpas antes das regras atuais: se a regra nova apaga algo que a antiga deixava
-    (marcas d'água e créditos), a página fica "desatualizada", e o "Processar capítulo" a limpa
-    de novo sozinho. Roda uma vez por página. Devolve quantas páginas foram marcadas."""
+    (marcas d'água) ou apaga melhor, a página fica "desatualizada", e o "Processar capítulo" a
+    limpa de novo sozinho. Roda uma vez por página. Devolve quantas foram marcadas."""
     marcadas = 0
     with SessionLocal() as db:
         antigas = db.scalars(
@@ -319,20 +403,22 @@ def rever_paginas_limpas_com_regra_antiga() -> int:
         sites_por_capitulo: dict[int, frozenset[str]] = {}
         for pagina in antigas:
             if pagina.limpeza_feita_em is not None:
-                if pagina.capitulo_id not in sites_por_capitulo:
-                    capitulo = db.scalar(
-                        select(Capitulo)
-                        .where(Capitulo.id == pagina.capitulo_id)
-                        .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
+                mudou = _limpa_melhor_agora(pagina)
+                if pagina.regra_limpeza < REGRA_DAS_MARCAS:
+                    if pagina.capitulo_id not in sites_por_capitulo:
+                        capitulo = db.scalar(
+                            select(Capitulo)
+                            .where(Capitulo.id == pagina.capitulo_id)
+                            .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
+                        )
+                        sites_por_capitulo[pagina.capitulo_id] = sites_do_capitulo(capitulo)
+                    sites = sites_por_capitulo[pagina.capitulo_id]
+                    mudou = mudou or any(
+                        b.apagar is None
+                        and e_marca_dagua(b.texto_original, sites)
+                        and sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites)
+                        for b in pagina.blocos
                     )
-                    sites_por_capitulo[pagina.capitulo_id] = sites_do_capitulo(capitulo)
-                sites = sites_por_capitulo[pagina.capitulo_id]
-                mudou = any(
-                    b.apagar is None
-                    and e_marca_dagua(b.texto_original, sites)
-                    and sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites)
-                    for b in pagina.blocos
-                )
                 if mudou and not pagina.limpeza_desatualizada:
                     marcar_limpeza_desatualizada(pagina)
                     marcadas += 1

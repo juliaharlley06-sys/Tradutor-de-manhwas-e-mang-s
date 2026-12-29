@@ -15,9 +15,11 @@ from PIL import Image
 from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Bloco
+from app.pipeline import ia_local, portugues, preparo
 from app.pipeline import traducao as motor
 from app.pipeline.importacao import ErroImportacao
 from app.services import configuracoes
+from tests.falsos import IAFalsa
 
 CHAVE_FALSA = "sk-ant-teste-0000000000000000abcd"
 
@@ -105,7 +107,7 @@ def test_salvar_testar_e_remover_chave(sem_credencial_no_computador, monkeypatch
         inicial = client.get("/api/configuracoes/ia").json()
         assert inicial["configurada"] is False
         assert inicial["motor"] == "local"  # sem chave, o padrão é o tradutor gratuito
-        assert inicial["tamanho_local"] == "1,4 GB"
+        assert inicial["tamanho_local"] == ia_local.TAMANHO_DOWNLOAD and inicial["local_baixado"] is False
         resultado = client.post("/api/configuracoes/ia/testar").json()
         assert resultado["ok"] is False and "Configurações" in resultado["mensagem"]
 
@@ -494,37 +496,6 @@ def test_sem_internet_vira_mensagem_amigavel(monkeypatch):
 
 # ---------- Tradutor gratuito do computador ----------
 
-from app.pipeline import traducao_local as local  # noqa: E402
-
-
-class TradutorLocalFalso:
-    def __init__(self):
-        import threading
-
-        self.trava = threading.Lock()
-        self.recebidos = []
-        self.carregado = False
-        self.dicionario = {}  # termos que o "tradutor" sabe traduzir sozinho
-        self.termos_pedidos = []
-
-    def baixar(self, ao_avisar):
-        ao_avisar("Baixando o tradutor gratuito…")
-
-    def carregar(self):
-        self.carregado = True
-
-    def descarregar(self):
-        self.carregado = False
-
-    def traduzir_e_conferir(self, textos, idioma):
-        self.recebidos.append((list(textos), idioma))
-        return [(f"pt {t.lower()}", t) for t in textos]  # (tradução, tradução de volta)
-
-    def traduzir_termos(self, termos, idioma):
-        self.termos_pedidos = list(termos)
-        return {t: self.dicionario[t] for t in termos if t in self.dicionario}
-
-
 def test_escolher_tradutor_padrao(sem_credencial_no_computador):
     with TestClient(app) as client:
         assert client.put("/api/configuracoes/ia/motor", json={"motor": "claude"}).json()["motor"] == "claude"
@@ -535,8 +506,8 @@ def test_escolher_tradutor_padrao(sem_credencial_no_computador):
 
 
 def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
-    falso = TradutorLocalFalso()
-    monkeypatch.setattr(local, "tradutor_local", falso)
+    falso = IAFalsa({"Hello, Mina!": ["Olá, Mina!"], "I'm hungry.": ["Estou hungry."], "I'm faminto.": ["Estou faminto."]})
+    monkeypatch.setattr(ia_local, "tradutor_ia", falso)
     ola, vazio, fome, tchau = capitulo["blocos"]
     with SessionLocal() as db:  # uma marca d'água: não é traduzida (é apagada da imagem)
         pagina_id = db.get(Bloco, ola).pagina_id
@@ -554,16 +525,13 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
         assert "Traduzi 2 textos com o tradutor gratuito" in tarefa["etapa"]
         assert "grátis" in tarefa["etapa"]
         assert claude_falso.pedidos == []
-        assert falso.carregado is False  # liberou a memória no fim
-
-        [(textos, idioma)] = falso.recebidos[:1]
-        assert idioma == "en"
+        assert falso.ligada is False  # liberou a memória no fim
         # Caixa alta vira frase normal (e o nome do glossário fica igual).
-        assert textos == ["Hello, Mina!", "I'm hungry."]
+        assert set(falso.recebidos) == {"Hello, Mina!", "I'm hungry."}
 
         paginas = client.get(f"/api/capitulos/{capitulo['capitulo_id']}").json()["paginas"]
         blocos = {b["id"]: b for p in paginas for b in p["blocos"]}
-        assert blocos[ola]["traducao"] == "PT HELLO, MINA!"  # voltou para caixa alta
+        assert blocos[ola]["traducao"] == "OLÁ, MINA!"  # voltou para caixa alta
         assert blocos[marca_id]["traducao"] is None
         assert blocos[marca_id]["marca_dagua"] and blocos[marca_id]["sera_apagado"]
         # Não conta como texto a traduzir.
@@ -574,8 +542,8 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
 
         # "HUNGRY" ficou em inglês na tradução: vira alerta "Conferir".
         assert [a["tipo"] for a in blocos[fome]["alertas"]] == ["ingles"]
-        assert "HUNGRY" in blocos[fome]["alertas"][0]["mensagem"]
-        assert blocos[fome]["alertas"][0]["palavras"] == ["HUNGRY"]
+        assert "hungry" in blocos[fome]["alertas"][0]["mensagem"]
+        assert blocos[fome]["alertas"][0]["palavras"] == ["hungry"]
         assert blocos[marca_id]["alertas"] == [] and blocos[ola]["alertas"] == []
         capitulo_api = f"/api/capitulos/{capitulo['capitulo_id']}"
         resumo = client.get(f"/api/obras/{capitulo['obra_id']}").json()["capitulos"][0]
@@ -590,20 +558,23 @@ def test_traduzir_com_tradutor_gratuito(capitulo, claude_falso, monkeypatch):
         client.post(f"/api/obras/{capitulo['obra_id']}/glossario", json={"original": "hungry", "traducao": "faminto"})
         tarefa = _esperar(client, client.post(f"{capitulo_api}/traduzir", json={"blocos": [fome]}).json()["tarefa_id"])
         assert tarefa["estado"] == "concluida", tarefa
-        assert falso.recebidos[-1][0] == ["I'm faminto."]
+        assert falso.recebidos[-1] == "I'm faminto."
         bloco = next(b for p in client.get(capitulo_api).json()["paginas"] for b in p["blocos"] if b["id"] == fome)
-        assert bloco["traducao"] == "PT I'M FAMINTO." and bloco["conferido"] is False and bloco["alertas"] == []
+        assert bloco["traducao"] == "ESTOU FAMINTO." and bloco["conferido"] is False and bloco["alertas"] == []
 
 
 def test_preparar_texto_para_o_tradutor_gratuito():
-    glossario = [local.TermoTroca("Shadow Monarch", "Monarca das Sombras"), local.TermoTroca("미나", "Mina")]
-    assert local.preparar_texto("I AM THE\nSHADOW MONARCH. I KNOW.", glossario) == (
+    glossario = [preparo.TermoTroca("Shadow Monarch", "Monarca das Sombras"), preparo.TermoTroca("미나", "Mina")]
+    assert preparo.preparar_texto("I AM THE\nSHADOW MONARCH. I KNOW.", glossario) == (
         "I am the Monarca das Sombras. I know.", True
     )
-    assert local.preparar_texto("미나야, 어디 가?", glossario) == ("Mina야, 어디 가?", False)
-    assert local.preparar_texto("Hello there", glossario) == ("Hello there", False)
-    assert local.deve_manter("www.site.com") and local.deve_manter("...!?") and local.deve_manter("READ AT XYZ.ORG")
-    assert not local.deve_manter("ドキドキ") and not local.deve_manter("Oi!")
+    assert preparo.preparar_texto("미나야, 어디 가?", glossario) == ("Mina야, 어디 가?", False)
+    assert preparo.preparar_texto("Hello there", glossario) == ("Hello there", False)
+    # A leitura errou uma letra ou outra: continua sendo CAIXA ALTA.
+    assert preparo.preparar_texto("...you BROUGHT THIS ON YOURSELF!", []) == ("...you brought this on yourself!", True)
+    assert not preparo.esta_em_caixa_alta("Oh, OK")
+    assert preparo.deve_manter("www.site.com") and preparo.deve_manter("...!?") and preparo.deve_manter("READ AT XYZ.ORG")
+    assert not preparo.deve_manter("ドキドキ") and not preparo.deve_manter("Oi!")
 
 
 def test_abrasileirar_troca_formas_de_portugal():
@@ -612,83 +583,43 @@ def test_abrasileirar_troca_formas_de_portugal():
         "Não te metas comigo, miúdo.": "Não se meta comigo, garoto.",
         "O que é que estás a fazer aqui?": "O que está fazendo aqui?",
         "QUEM PENSAS QUE ÉS?!": "QUEM PENSA QUE É?!",
-        "Diz-me a verdade .": "Me diz a verdade.",
+        "Diz a verdade .": "Diz a verdade.",
         "Mas porquê...!?": "Mas por quê...!?",
-        "E desafia-o a um duelo!": "E o desafia a um duelo!",
+        "E ajude-a!": "E ajude-a!",  # no Brasil também se escreve assim
         "Estas são as nossas metas e falas.": "Estas são as nossas metas e falas.",  # substantivos ficam
     }
     for portugal, brasil in casos.items():
-        assert local.abrasileirar(portugal) == brasil
+        assert portugues.abrasileirar(portugal) == brasil
 
 
 def test_honorificos_e_creditos():
-    assert local.preparar_texto("先輩、おはよう！", [], "ja")[0] == "Senpai、おはよう！"
-    assert local.preparar_texto("형, 배고파!", [], "ko")[0] == "Hyung, 배고파!"
-    assert local.preparar_texto("이 인형 예쁘다.", [], "ko")[0] == "이 인형 예쁘다."  # 형 dentro de "boneca"
-    assert local.deve_manter("Visit our website:") and local.deve_manter("Translated by Moon Scans")
+    assert preparo.preparar_texto("先輩、おはよう！", [], "ja")[0] == "Senpai、おはよう！"
+    assert preparo.preparar_texto("형, 배고파!", [], "ko")[0] == "Hyung, 배고파!"
+    assert preparo.preparar_texto("이 인형 예쁘다.", [], "ko")[0] == "이 인형 예쁘다."  # 형 dentro de "boneca"
+    assert preparo.deve_manter("Visit our website:") and preparo.deve_manter("Translated by Moon Scans")
 
 
-def test_glossario_aprende_sozinho_com_o_tradutor_gratuito(capitulo, monkeypatch):
-    """Nomes repetidos entram como "fica igual"; palavra que ficou em inglês vira termo traduzido,
-    e os textos com ela são traduzidos de novo, sem a usuária fazer nada."""
-    falso = TradutorLocalFalso()
-    falso.dicionario = {"Grim Reaper": "Ceifador"}
-    monkeypatch.setattr(local, "tradutor_local", falso)
-    ola, _vazio, fome, _tchau = capitulo["blocos"]
+def test_glossario_aprende_nomes_sozinho(capitulo, monkeypatch):
+    """Nomes que se repetem entram como "fica igual" antes de traduzir, e o tradutor já os recebe com
+    maiúscula (num texto em CAIXA ALTA ele não teria como saber que é nome)."""
+    falso = IAFalsa()
+    monkeypatch.setattr(ia_local, "tradutor_ia", falso)
     with SessionLocal() as db:
-        pagina_id = db.get(Bloco, ola).pagina_id
-        extras = [
+        pagina_id = db.get(Bloco, capitulo["blocos"][0]).pagina_id
+        db.add_all([
             _bloco(pagina_id, 5, "THE GRIM REAPER MARQUIS IS HERE."),
             _bloco(pagina_id, 6, "LUCE, THE GRIM REAPER MARQUIS CAME."),
             _bloco(pagina_id, 7, "I MISS LUCE."),
-        ]
-        db.add_all(extras)
+        ])
         db.commit()
-        marques = extras[0].id
     with TestClient(app) as client:
         tarefa = _esperar(client, client.post(
             f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={"motor": "local"}).json()["tarefa_id"])
         assert tarefa["estado"] == "concluida", tarefa
-        assert "Aprendi 2 termos novos" in tarefa["etapa"] and "Grim Reaper → Ceifador" in tarefa["etapa"]
-        # Tentou a expressão inteira antes das menores.
-        assert falso.termos_pedidos[0] == "Grim Reaper Marquis"
-
-        termos = {t["original"]: t for t in client.get(f"/api/obras/{capitulo['obra_id']}/glossario").json()}
-        assert termos["Grim Reaper"]["traducao"] == "Ceifador" and termos["Grim Reaper"]["origem"] == "auto"
-        assert termos["Luce"]["traducao"] == "Luce" and termos["Luce"]["origem"] == "auto"
-
-        # O texto foi traduzido de novo já com o termo, e o alerta de inglês sumiu.
-        assert falso.recebidos[-1][0][0] == "The Ceifador marquis is here."
-        bloco = next(b for p in client.get(f"/api/capitulos/{capitulo['capitulo_id']}").json()["paginas"]
-                     for b in p["blocos"] if b["id"] == marques)
-        assert bloco["traducao"] == "PT THE CEIFADOR MARQUIS IS HERE."
-        assert [a for a in bloco["alertas"] if "Grim" in a["mensagem"] or "GRIM" in a["mensagem"]] == []
-
-
-def test_fala_com_pedaco_pulado_e_traduzida_por_partes(capitulo, monkeypatch):
-    class Pulador(TradutorLocalFalso):
-        def traduzir_e_conferir(self, textos, idioma):
-            self.recebidos.append((list(textos), idioma))
-            # Pula o "Hey" quando recebe a fala inteira.
-            return [("Ouviu?" if t.startswith("Hey") else f"pt {t.lower()}", t) for t in textos]
-
-    falso = Pulador()
-    monkeypatch.setattr(local, "tradutor_local", falso)
-    ola = capitulo["blocos"][0]
-    with SessionLocal() as db:
-        pagina_id = db.get(Bloco, ola).pagina_id
-        bloco = _bloco(pagina_id, 5, "HEY, DID YOU HEAR ABOUT THE DUEL TODAY?!")
-        db.add(bloco)
-        db.commit()
-        bloco_id = bloco.id
-    with TestClient(app) as client:
-        tarefa = _esperar(client, client.post(
-            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={"motor": "local"}).json()["tarefa_id"])
-        assert tarefa["estado"] == "concluida", tarefa
-        bloco = next(b for p in client.get(f"/api/capitulos/{capitulo['capitulo_id']}").json()["paginas"]
-                     for b in p["blocos"] if b["id"] == bloco_id)
-        # "HEY," veio da lista pronta e o resto foi traduzido sozinho.
-        assert bloco["traducao"] == "EI, PT DID YOU HEAR ABOUT THE DUEL TODAY?!"
+        assert "Aprendi 1 nome novo para o glossário da obra (Luce)" in tarefa["etapa"]
+        [luce] = client.get(f"/api/obras/{capitulo['obra_id']}/glossario").json()
+        assert (luce["original"], luce["traducao"], luce["origem"]) == ("Luce", "Luce", "auto")
+    assert "I miss Luce." in falso.recebidos
 
 
 def test_lista_de_glossarios_de_todas_as_obras(sem_credencial_no_computador):
@@ -736,3 +667,29 @@ def test_paginas_limpas_com_regra_antiga_sao_revistas_ao_abrir(capitulo):
         assert db.get(Pagina, pagina_id).limpeza_desatualizada
         assert not db.get(Pagina, outra_id).limpeza_desatualizada
         assert db.get(Pagina, outra_id).regra_limpeza == REGRA_LIMPEZA
+
+
+def test_tira_que_ja_perdeu_a_marca_dagua_nao_e_limpa_de_novo(capitulo):
+    """Quase toda tira tem a marca d'água do site. Limpar todas de novo a cada regra nova levava mais de uma hora."""
+    from datetime import datetime
+
+    from app.models.tabelas import Pagina
+    from app.pipeline.limpeza import REGRA_LIMPEZA
+    from app.services.manutencao import rever_paginas_limpas_com_regra_antiga
+
+    with SessionLocal() as db:
+        tira = db.get(Bloco, capitulo["blocos"][0]).pagina
+        manga = db.get(Bloco, capitulo["blocos"][2]).pagina
+        for pagina, altura in ((tira, 9000), (manga, 1000)):
+            pagina.largura, pagina.altura = 700, altura
+            pagina.limpeza_feita_em, pagina.arquivo_limpo = datetime.now(), "limpa.png"
+            pagina.limpeza_desatualizada, pagina.regra_limpeza = False, 3
+            db.add(_bloco(pagina.id, 9, "VISIT OUR WEBSITE: EZMANGA.ORG"))
+        db.commit()
+        tira_id, manga_id = tira.id, manga.id
+
+    assert rever_paginas_limpas_com_regra_antiga() == 1
+    with SessionLocal() as db:
+        assert not db.get(Pagina, tira_id).limpeza_desatualizada
+        assert db.get(Pagina, tira_id).regra_limpeza == REGRA_LIMPEZA
+        assert db.get(Pagina, manga_id).limpeza_desatualizada  # os balões pequenos saem inteiros agora

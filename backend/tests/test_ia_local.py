@@ -11,42 +11,12 @@ from app.main import app
 from app.models.tabelas import Bloco, Termo
 from app.pipeline import conferencia, ia_local
 from app.pipeline import traducao as motor
-from app.pipeline import traducao_local as local
 from app.pipeline.correcao_ocr import corrigir_texto_lido
 from app.pipeline.importacao import ErroImportacao
-from app.services import configuracoes, manutencao, tempo
+from app.services import configuracoes, tempo
 from app.services.traducao import _GlossarioDaIA
-from tests.test_traducao import (  # noqa: F401 — fixtures
-    TradutorLocalFalso, _bloco, _esperar, capitulo, sem_credencial_no_computador,
-)
-
-
-class IAFalsa:
-    """Responde com `respostas[texto]` (uma lista: a resposta de cada tentativa) ou "pt <texto>"."""
-
-    def __init__(self, respostas=None, falha_em=None, nao_liga=False):
-        self.respostas, self.falha_em, self.nao_liga = respostas or {}, falha_em, nao_liga
-        self.pedidos = []
-        self.ligada = False
-
-    def baixar(self, ao_avisar):
-        ao_avisar("Baixando o tradutor gratuito…")
-
-    def carregar(self):
-        if self.nao_liga:
-            raise ErroImportacao("Não consegui ligar o tradutor gratuito neste computador.")
-        self.ligada = True
-
-    def descarregar(self):
-        self.ligada = False
-
-    def traduzir(self, texto, antes=(), tentativa=0):
-        assert self.ligada
-        if texto == self.falha_em:
-            raise ErroImportacao("O tradutor gratuito parou de responder.")
-        self.pedidos.append((texto, list(antes), tentativa))
-        opcoes = self.respostas.get(texto, [f"Fala número {len(self.pedidos)}."])
-        return opcoes[min(tentativa, len(opcoes) - 1)]
+from tests.falsos import IAFalsa
+from tests.test_traducao import _bloco, _esperar, capitulo, sem_credencial_no_computador  # noqa: F401 — fixtures
 
 
 @pytest.fixture
@@ -55,14 +25,7 @@ def usar(monkeypatch, capitulo):  # noqa: F811
         db.add(Termo(obra_id=capitulo["obra_id"], original="Mina", traducao="Mina", origem="usuaria"))
         db.commit()
 
-    def _usar(ia):
-        antigo = TradutorLocalFalso()
-        monkeypatch.setattr(ia_local, "ligada", lambda: True)
-        monkeypatch.setattr(ia_local, "tradutor_ia", ia)
-        monkeypatch.setattr(local, "tradutor_local", antigo)
-        return antigo
-
-    return _usar
+    return lambda ia: monkeypatch.setattr(ia_local, "tradutor_ia", ia)
 
 
 def _traduzir(cap):
@@ -88,21 +51,71 @@ def _mais_textos(cap, *textos):
 def test_traduz_com_as_falas_anteriores_como_contexto(capitulo, usar):
     ia = IAFalsa({"Hello, Mina!": ["Olá, Mina!"], "I'm hungry.": ["Estou com fome."],
                   "The neighborhood is quiet today.": ["O bairro está quieto hoje."]})
-    antigo = usar(ia)
+    usar(ia)
     [bairro, som] = _mais_textos(capitulo, "THE NEIGHBOR- HOOD IS QUIET TODAY.", "CLICK")
     ola, _vazio, fome, tchau = capitulo["blocos"][:4]
     tarefa, blocos = _traduzir(capitulo)
     assert "Traduzi 4 textos com o tradutor gratuito" in tarefa["etapa"]
-    assert blocos[ola] == ("OLÁ, MINA!", "ia")  # voltou para caixa alta
+    assert blocos[ola] == ("OLÁ, MINA!", ia_local.MARCA)  # voltou para caixa alta
     assert blocos[fome][0].upper() == "ESTOU COM FOME."
-    assert blocos[bairro] == ("O BAIRRO ESTÁ QUIETO HOJE.", "ia")  # a palavra cortada foi juntada
-    assert blocos[som] == ("CLIC", "ia")  # som: lista pronta, sem ir para o modelo
+    assert blocos[bairro] == ("O BAIRRO ESTÁ QUIETO HOJE.", ia_local.MARCA)  # a palavra cortada foi juntada
+    assert blocos[som] == ("CLIC", ia_local.MARCA)  # som: lista pronta, sem ir para o modelo
     assert blocos[tchau][0] == "TCHAUZINHO"  # corrigida à mão: não muda
 
-    assert antigo.recebidos == [] and not ia.ligada  # o tradutor antigo não foi usado; a I.A. desligou
+    assert not ia.ligada  # desligou no fim, para liberar a memória
+    # O grupo inteiro foi num pedido só; como a resposta não veio com uma linha por fala, cada uma foi
+    # sozinha, com as do grupo que já estavam prontas como contexto. A corrigida à mão só ajuda a entender.
+    assert [textos for textos, _ in ia.grupos] == [
+        ("Hello, Mina!", "The neighborhood is quiet today.", "I'm hungry.", "Bye")
+    ]
     contextos = {texto: antes for texto, antes, _ in ia.pedidos}
+    assert "Bye" not in contextos
     assert contextos["Hello, Mina!"] == []
-    assert ("Hello, Mina!", "Olá, Mina!") in contextos["I'm hungry."]
+    assert contextos["I'm hungry."] == [
+        ("Hello, Mina!\nThe neighborhood is quiet today.", "Olá, Mina!\nO bairro está quieto hoje.")
+    ]
+
+
+def test_falas_seguidas_vao_juntas(capitulo, usar, monkeypatch):
+    """A frase que continua no balão seguinte é traduzida inteira. Só o que sai com problema é refeito."""
+    guerra = ("Because of the war,", "My father was troubled by the refugees,", "He never slept again.")
+    ia = IAFalsa({
+        guerra: ["Por causa da guerra,", "Meu pai ficou aflito com os refugiados,", "Que?"],
+        guerra[2]: ["Ele nunca mais dormiu."],
+    })
+    usar(ia)
+    monkeypatch.setattr("app.services.traducao.FALAS_POR_GRUPO", 1)  # as outras entram porque a frase continua
+    with SessionLocal() as db:  # só as três falas novas estão pendentes
+        for b in capitulo["blocos"]:
+            db.get(Bloco, b).motor_traducao, db.get(Bloco, b).traducao = ia_local.MARCA, "Já traduzida."
+        db.commit()
+    a, b, c = _mais_textos(capitulo, *(t.upper() for t in guerra))
+    _tarefa, blocos = _traduzir(capitulo)
+    assert [blocos[i][0] for i in (a, b, c)] == ["POR CAUSA DA GUERRA,", "MEU PAI FICOU AFLITO COM OS REFUGIADOS,", "ELE NUNCA MAIS DORMIU."]
+    assert [textos for textos, _ in ia.grupos] == [guerra]  # o grupo já traduzido não foi de novo…
+    assert ia.grupos[0][1][0][1].startswith("Já traduzida.")  # …mas foi como contexto
+    assert [(t, antes[-1]) for t, antes, _ in ia.pedidos] == [
+        (guerra[2], ("\n".join(guerra[:2]), "Por causa da guerra,\nMeu pai ficou aflito com os refugiados,"))
+    ]
+
+
+def test_pedaco_de_palavra_combina_com_a_fala_do_lado(capitulo, usar):
+    """"TH-" e, no balão seguinte, "THIS IS BAD": o pedaço sai da tradução da palavra inteira. Sem ela, o que a I.A.
+    completou por conta própria volta a ser o pedaço."""
+    usar(IAFalsa({"Th-": ["Isso é..."], "This is bad.": ["Isso é ruim."], "Ka-": ["Karina!"], "Asa-": ["Asa-"]}))
+    pedaco, _inteira, solto, nome = _mais_textos(capitulo, "TH-", "THIS IS BAD.", "KA-", "ASA-")
+    blocos = _traduzir(capitulo)[1]
+    assert [blocos[i][0] for i in (pedaco, solto, nome)] == ["IS-", "KA-", "ASA-"]
+
+
+def test_o_grupo_nao_acaba_no_meio_de_uma_frase(monkeypatch):
+    from app.services import traducao
+
+    monkeypatch.setattr(traducao, "FALAS_POR_GRUPO", 2)
+    glossario = _GlossarioDaIA([])
+    textos = ["Come here.", "If you do that,", "I will be sad.", "CLICK", "Really now?", "x" * 700, "And then."]
+    falas = [traducao._preparar_fala(n, t, glossario, "en") for n, t in enumerate(textos)]
+    assert [[f.id for f in g] for g in traducao._em_grupos(falas)] == [[0, 1, 2], [4], [5], [6]]
 
 
 def test_tenta_de_novo_quando_a_traducao_sai_com_problema(capitulo, usar):
@@ -123,34 +136,32 @@ def test_tenta_de_novo_quando_a_traducao_sai_com_problema(capitulo, usar):
 
 
 @pytest.mark.parametrize("problema", [{"nao_liga": True}, {"falha_em": "I'm hungry."}])
-def test_se_a_ia_nao_rodar_o_tradutor_antigo_termina(capitulo, usar, problema):
+def test_se_a_ia_nao_rodar_a_mensagem_e_clara_e_o_que_ja_fez_fica(capitulo, usar, monkeypatch, problema):
     ia = IAFalsa({"Hello, Mina!": ["Olá, Mina!"]}, **problema)
-    antigo = usar(ia)
+    usar(ia)
+    monkeypatch.setattr("app.services.traducao.FALAS_POR_GRUPO", 1)
     ola, _vazio, fome, _tchau = capitulo["blocos"]
+    with TestClient(app) as client:
+        tarefa = _esperar(client, client.post(
+            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={"motor": "local"}).json()["tarefa_id"])
+    assert tarefa["estado"] == "erro" and "tradutor gratuito" in tarefa["erro"]
+    with SessionLocal() as db:
+        assert db.get(Bloco, ola).traducao == ("OLÁ, MINA!" if "falha_em" in problema else None)
+        assert db.get(Bloco, fome).traducao is None
+    assert not ia.ligada and not ia.trava.locked()
+
+
+def test_fala_que_a_ia_nao_consegue_vai_frase_por_frase(capitulo, usar):
+    comprida = "I'm hungry. Let's eat now!"
+    usar(IAFalsa({comprida: [""], "I'm hungry.": ["Estou com fome."], "Let's eat now!": ["Vamos comer agora!"], "Bye now.": [""]}))
+    [bloco, sem_jeito] = _mais_textos(capitulo, comprida, "Bye now.")
+    with SessionLocal() as db:  # já tinha a tradução do tradutor antigo
+        db.get(Bloco, sem_jeito).traducao = "Tchau agora."
+        db.commit()
     tarefa, blocos = _traduzir(capitulo)
-    assert "Traduzi 2 textos" in tarefa["etapa"] and not tarefa.get("aviso")
-    assert blocos[fome][1] == "local" and "I'm hungry." in antigo.recebidos[0][0]
-    assert blocos[ola] == (("OLÁ, MINA!", "ia") if "falha_em" in problema else ("PT HELLO, MINA!", "local"))
-    assert not ia.ligada and not antigo.carregado and not antigo.trava.locked()
-
-
-def test_avisa_quando_o_tradutor_de_reserva_foi_usado(capitulo, usar):
-    usar(IAFalsa(nao_liga=True))
-    assert "usei o de reserva" in _traduzir(capitulo)[0]["etapa"]
-
-
-def test_fala_que_a_ia_nao_consegue_vai_para_o_reserva(capitulo, usar):
-    antigo = usar(IAFalsa({"I'm hungry.": [""], "Hello, Mina!": ["Olá, Mina!"]}))
-    ola, _vazio, fome, _tchau = capitulo["blocos"]
-    tarefa, blocos = _traduzir(capitulo)
-    assert antigo.recebidos[0][0] == ["I'm hungry."]  # só ela
-    assert blocos[ola] == ("OLÁ, MINA!", "ia") and blocos[fome][1] == "local"
-    assert "não conseguiu fazer 1 texto," in tarefa["etapa"]
-
-
-def test_nao_avisa_reserva_quando_a_ia_fez_tudo(capitulo, usar):
-    usar(IAFalsa())
-    assert "reserva" not in _traduzir(capitulo)[0]["etapa"]
+    assert blocos[bloco][0] == "Estou com fome. Vamos comer agora!"
+    # Nem assim: fica a tradução que já existia, e o app não tenta de novo toda vez que abre.
+    assert blocos[sem_jeito] == ("Tchau agora.", ia_local.MARCA) and not tarefa.get("aviso")
 
 
 def _termos(cap, *termos):
@@ -165,12 +176,10 @@ def test_glossario_do_jeito_que_a_ia_obedece(capitulo, usar):
         "Inhale, my Ceifador.": ["Inspire, meu Ceifador."],
     })
     usar(ia)
-    _termos(capitulo, ("Haewon", "Haewon", "auto"), ("Inhale", "inalador", "auto"), ("Reaper", "Ceifador", "usuaria"),
-            ("Stalker", "perseguidor", "auto"))
+    _termos(capitulo, ("Haewon", "Haewon", "auto"), ("Reaper", "Ceifador", "usuaria"))
     [stalker, inspire] = _mais_textos(capitulo, "YOU'RE SUCH A STALKER, HAE- WON!", "Inhale, my reaper.")
     _tarefa, blocos = _traduzir(capitulo)
-    # O nome cortado foi juntado, "stalker" fica como o Brasil usa, e o "inalador" que o tradutor antigo
-    # aprendeu sozinho não entra. O termo dela entra.
+    # O nome cortado foi juntado, "stalker" fica como o Brasil usa e o termo dela entra.
     assert blocos[stalker][0] == "VOCÊ É MESMO UM STALKER, HAEWON!"
     assert blocos[inspire][0] == "Inspire, meu Ceifador."
 
@@ -183,62 +192,63 @@ def test_termo_da_usuaria_vale_mais_que_a_lista_pronta(capitulo, usar):
     assert _traduzir(capitulo)[1][bloco][0] == "Você é minha perseguidora."
 
 
+def test_stalker_traduzido_volta(capitulo, usar):
+    usar(IAFalsa({
+        "Now, Miss Stalker": ["Agora, Srta. Perseguidora"], "I really am a Stalker.": ["Eu sou mesmo um Perseguidor."],
+        "He was chasing me.": ["Ele era meu perseguidor."],
+    }))
+    ids = _mais_textos(capitulo, "Now, Miss Stalker", "I really am a stalker.", "He was chasing me.")
+    blocos = _traduzir(capitulo)[1]
+    assert [blocos[i][0] for i in ids] == ["Agora, Srta. Stalker", "Eu sou mesmo um stalker.", "Ele era meu perseguidor."]
+
+
 def test_maiuscula_que_so_servia_para_a_ia():
-    glossario = _GlossarioDaIA([motor.TermoGlossario("Mina", "Mina", "")], set())
-    assert glossario.arrumar("Você virou um Stalker, Mina.") == "Você virou um stalker, Mina."
-    assert glossario.arrumar("Agora, Srta. Stalker") == "Agora, Srta. Stalker"  # nome
+    glossario = _GlossarioDaIA([motor.TermoGlossario("Mina", "Mina", "")])
+    assert glossario.arrumar("YOU BECAME A STALKER, MINA.", "Você virou um Stalker, Mina.") == "Você virou um stalker, Mina."
+    assert glossario.arrumar("Now, Miss Stalker", "Agora, Srta. Stalker") == "Agora, Srta. Stalker"  # nome
+    assert glossario.arrumar("This stalker is clumsy", "Esse Stalker é desastrado") == "Esse stalker é desastrado"
 
 
 def test_o_corretor_de_leitura_nao_quebra_nomes_do_glossario(capitulo, usar):
-    assert corrigir_texto_lido("HAEWON!", "en") == "HAE WON!"  # sem o glossário, não dá para saber
-    assert corrigir_texto_lido("HAEWON, HAE- WON!", "en", {"haewon"}) == "HAEWON, HAEWON!"
-    antigo = usar(IAFalsa(nao_liga=True))  # vale também para o tradutor de reserva
+    assert corrigir_texto_lido("HAEWON AND THE TRISTANOS", "en") == "HAEWON AND THE TRISTANOS"  # nem "TRI STA NOS"
+    assert corrigir_texto_lido("ANDREAL!", "en") == "AND REAL!"  # sem o glossário, não dá para saber
+    assert corrigir_texto_lido("ANDREAL, HAE- WON!", "en", {"andreal", "haewon"}) == "ANDREAL, HAEWON!"
+    ia = IAFalsa()
+    usar(ia)
     _termos(capitulo, ("Haewon", "Haewon", "auto"))
     _mais_textos(capitulo, "I LIKE HAEWON A LOT.")
     _traduzir(capitulo)
-    assert any("I like Haewon a lot." in textos for textos, _ in antigo.recebidos)
+    assert "I like Haewon a lot." in ia.recebidos
 
 
-def test_tempo_estimado_do_tradutor_novo(monkeypatch):
-    configuracoes._gravar({"tempos": {"traducao_local": 9.0}})  # medida do tradutor antigo: não atrapalha
-    assert tempo._chave("traducao", "local") == "traducao_local"
-    monkeypatch.setattr(ia_local, "ligada", lambda: True)
-    assert tempo._chave("traducao", "local") == "traducao_ia"
-    assert tempo._chave("traducao", "claude") == "traducao_claude"
+def test_tempo_estimado_do_tradutor(monkeypatch):
+    configuracoes._gravar({"tempos": {"traducao_local": 9.0, "traducao_ia": 9.0}})  # medidas de tradutores antigos
+    tempo._guardado = None
+    chave = tempo._chave("traducao", "local")
+    assert tempo.taxas()[chave] == tempo.REFERENCIA[chave] and tempo._chave("traducao", "claude") == "traducao_claude"
     relogio = [0.0]
     monkeypatch.setattr(tempo.time, "monotonic", lambda: relogio[0])
 
     def traduzir():
-        relogio[0] += tempo.INICIO["traducao_ia"] + 50.0
+        relogio[0] += tempo.INICIO[chave] + 50.0
 
-    for baixado, medida in ((False, None), (True, 0.5)):  # a vez em que baixa 2 GB não conta como velocidade
+    media = tempo.REFERENCIA[chave] * 0.7 + 0.5 * 0.3
+    for baixado, medida in ((False, None), (True, media)):  # a vez em que baixa o modelo não conta como velocidade
         monkeypatch.setattr(ia_local, "esta_baixado", lambda b=baixado: b)
         tempo.medir("traducao", "local", lambda: {"traducao": 100}, traduzir)
-        assert configuracoes.tempos_medidos().get("traducao_ia") == medida
+        assert configuracoes.tempos_medidos().get(chave) == (medida and pytest.approx(medida))
     monkeypatch.undo()
     configuracoes._gravar({})
     tempo._guardado = None
 
 
-def test_revisao_ao_abrir_nao_estraga_o_portugues_da_ia(capitulo, usar):
-    ola, _vazio, fome, _tchau = capitulo["blocos"]
-    with SessionLocal() as db:  # "percebeu" é troca do tradutor antigo, mas é português do Brasil
-        for i, motor in ((ola, "ia"), (fome, "local")):
-            db.get(Bloco, i).traducao, db.get(Bloco, i).motor_traducao = "Ninguém percebeu nada.", motor
-        db.commit()
-    configuracoes._gravar({})
-    manutencao.rever_traducoes_antigas()
-    with SessionLocal() as db:
-        assert db.get(Bloco, ola).traducao == "Ninguém percebeu nada."
-        assert db.get(Bloco, fome).traducao != "Ninguém percebeu nada."
-
-
 def test_janela_do_contexto():
     tamanhos = [n - ia_local.janela(n) for n in range(100)]
-    assert tamanhos[:12] == list(range(12))  # no começo, tudo o que já foi dito
-    assert min(tamanhos[12:]) == ia_local.FALAS_ANTES
-    assert max(tamanhos) == ia_local.FALAS_ANTES + ia_local.PASSO - 1
-    assert len({ia_local.janela(n) for n in range(24, 36)}) == 1  # o começo do pedido não muda a cada fala
+    assert tamanhos[: ia_local.PASSO] == list(range(ia_local.PASSO))  # no começo, tudo o que já foi dito
+    assert min(tamanhos[ia_local.PASSO :]) == ia_local.GRUPOS_ANTES
+    assert max(tamanhos) == ia_local.GRUPOS_ANTES + ia_local.PASSO - 1
+    # O começo do pedido não muda a cada grupo.
+    assert len({ia_local.janela(n) for n in range(4 * ia_local.PASSO, 5 * ia_local.PASSO)}) == 1
 
 
 def test_arrumar_a_saida_do_modelo():
@@ -256,14 +266,79 @@ def test_arrumar_a_saida_do_modelo():
         assert ia_local.arrumar(original, saida) == certo
 
 
-def test_escolher_a_placa_de_video():
+def test_escolher_a_placa_de_video(monkeypatch):
     lista = """Available devices:
   Vulkan0: Intel(R) UHD Graphics (3983 MiB, 3585 MiB free)
   Vulkan1: NVIDIA GeForce GTX 1650 (4149 MiB, {} MiB free)
 """
-    assert ia_local.escolher_placa(lista.format(3558)) == "Vulkan1"
-    assert ia_local.escolher_placa(lista.format(900)) is None  # ocupada por outro programa: processador
-    assert ia_local.escolher_placa("") is None
+    assert ia_local.escolher_placa(lista.format(3558)) == ("Vulkan1", 3558, True)
+    assert ia_local.escolher_placa("  Vulkan0: AMD Radeon RX 6600 (8176 MiB, 7900 MiB free)") == ("Vulkan0", 7900, False)
+    assert ia_local.escolher_placa("  Vulkan0: Intel(R) UHD Graphics (3983 MiB, 3585 MiB free)") == (None, 0, False)
+    # Na NVIDIA, vale a memória que ela diz estar livre, contando os outros programas.
+    respostas = {"--list-devices": lista.format(3558), "--query-gpu=memory.free": "2100\n"}
+    monkeypatch.setattr(ia_local, "_rodar", lambda *comando: respostas[comando[1]])
+    assert ia_local._placa_de_video() == ("Vulkan1", 2100)
+    respostas["--query-gpu=memory.free"] = ""  # sem o nvidia-smi
+    assert ia_local._placa_de_video() == ("Vulkan1", 3558)
+
+
+def test_o_que_nao_cabe_na_placa_vai_no_processador():
+    assert ia_local.camadas_que_cabem(3935) == ia_local.camadas_que_cabem(8000) == ia_local.CAMADAS
+    assert ia_local.camadas_que_cabem(2931) == 24  # medido: 24 camadas chegam a 2931 MiB
+    assert ia_local.camadas_que_cabem(900) == 0  # quase toda ocupada (um jogo): só o processador
+
+
+class _ProgramaFalso(ia_local.TradutorIA):
+    """`aguenta` = com quantas camadas na placa ele liga e com quantas responde sem faltar memória."""
+
+    def __init__(self, liga=99, responde=99):
+        super().__init__()
+        self.liga, self.responde, self.ligadas = liga, responde, []
+
+    def _ligar(self, placa, camadas):
+        self.ligadas.append((placa, camadas))
+        return camadas <= self.liga
+
+    def _pedir(self, pedido):
+        if self._camadas > self.responde:
+            sem_memoria = httpx.Response(500, text="ErrorOutOfDeviceMemory", request=httpx.Request("POST", "http://falso"))
+            raise httpx.HTTPStatusError("500", request=sem_memoria.request, response=sem_memoria)
+        return "Bom dia."
+
+
+def test_falta_de_memoria_na_placa(monkeypatch, tmp_path):
+    monkeypatch.setattr(ia_local, "MODELOS_DIR", tmp_path)
+    monkeypatch.setattr(ia_local, "_placa_de_video", lambda: ("Vulkan1", 3935))
+    ia = _ProgramaFalso()
+    ia.carregar()
+    assert ia.traduzir("Good morning.") == "Bom dia." and ia.ligadas == [("Vulkan1", 33)]
+    # Faltou no meio de um pedido: volta com menos camadas na placa, e a fala não se perde.
+    ia = _ProgramaFalso(responde=25)
+    ia.carregar()
+    assert ia.traduzir("Good morning.") == "Bom dia." and ia.ligadas == [("Vulkan1", n) for n in (33, 28, 23)]
+    # Faltou ao ligar, até só caber no processador.
+    ia = _ProgramaFalso(liga=0)
+    ia.carregar()
+    assert ia.ligadas[-1] == ("Vulkan1", 0) and ia.traduzir("Good morning.") == "Bom dia."
+    ia = _ProgramaFalso(liga=-1)
+    with pytest.raises(ErroImportacao, match="Não consegui ligar"):
+        ia.carregar()
+    ia = _ProgramaFalso(responde=-1)
+    ia.carregar()
+    with pytest.raises(ErroImportacao, match="parou de responder"):
+        ia.traduzir("Good morning.")
+
+
+def test_os_modelos_antigos_saem_do_disco_quando_o_novo_liga(monkeypatch, tmp_path):
+    monkeypatch.setattr(ia_local, "MODELOS_DIR", tmp_path)
+    monkeypatch.setattr(ia_local, "_placa_de_video", lambda: (None, 0))
+    for nome in (*ia_local.MODELOS_ANTIGOS, "hy-mt3-7b", "lama-manga-onnx-dynamic"):
+        (tmp_path / nome / "dentro").mkdir(parents=True)
+    with pytest.raises(ErroImportacao):
+        _ProgramaFalso(liga=-1).carregar()
+    assert len(list(tmp_path.iterdir())) == 4  # o novo não ligou: não se apaga nada
+    _ProgramaFalso().carregar()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["hy-mt3-7b", "lama-manga-onnx-dynamic"]
 
 
 def test_download_continua_de_onde_parou_e_e_conferido(tmp_path, monkeypatch):
@@ -285,6 +360,24 @@ def test_download_continua_de_onde_parou_e_e_conferido(tmp_path, monkeypatch):
     ia_local._baixar_arquivo("https://site.falso/m", destino, certo, lambda _m: None)
     assert destino.read_bytes() == conteudo and pedidos == ["bytes=1000-"] and not parte.exists()
 
+    # A conexão cai no meio: tenta de novo sozinho, de onde parou.
+    destino.unlink()
+    parte.write_bytes(conteudo[:500])
+    pedidos.clear()
+    caiu = []
+
+    def cair_uma_vez(*a, **k):
+        if not caiu:
+            caiu.append(1)
+            raise httpx.ReadTimeout("travou")
+        k.pop("follow_redirects"), k.pop("timeout")
+        return cliente.stream(*a, **k)
+
+    monkeypatch.setattr(ia_local, "ESPERA_DO_DOWNLOAD", 0.0)
+    monkeypatch.setattr(httpx, "stream", cair_uma_vez)
+    ia_local._baixar_arquivo("https://site.falso/m", destino, certo, lambda _m: None)
+    assert destino.read_bytes() == conteudo and pedidos == ["bytes=500-"]
+
     # Arquivo diferente do esperado: não entra no lugar, e a próxima tentativa começa do zero.
     destino.unlink()
     with pytest.raises(ValueError):
@@ -298,6 +391,7 @@ def test_o_pedido_sempre_cabe_no_que_o_modelo_le():
     compridas = [("word " * 100, "palavra " * 100)] * 17
     cabem = ia_local.que_cabem("Hello.", compridas, 66)
     assert 0 < len(cabem) < 17
+    assert sum(ia_local.tamanho_estimado(t) for par in cabem for t in par) < ia_local.CONTEXTO
     recentes = [*compridas, ("The end.", "Fim.")]
     assert ia_local.que_cabem("Hello.", recentes, 66)[-1] == ("The end.", "Fim.")  # ficam as mais recentes
     assert ia_local.que_cabem("word " * 5000, curtas, 1200) == []
@@ -311,11 +405,11 @@ def test_fala_recusada_nao_derruba_o_tradutor(monkeypatch):
         raise httpx.HTTPStatusError("400", request=recusa.request, response=recusa)
 
     monkeypatch.setattr(ia, "_pedir", pedir)
-    monkeypatch.setattr(ia, "carregar", lambda: pytest.fail("não precisa ligar de novo"))
+    monkeypatch.setattr(ia, "_religar", lambda: pytest.fail("não precisa ligar de novo"))
     assert ia.traduzir("Good morning.") == ""
 
 
-def test_religa_uma_vez_se_o_programa_cair(monkeypatch):
+def test_religa_se_o_programa_cair(monkeypatch):
     ia = ia_local.TradutorIA()
     chamadas = []
 
@@ -326,9 +420,27 @@ def test_religa_uma_vez_se_o_programa_cair(monkeypatch):
         return "Bom dia."
 
     monkeypatch.setattr(ia, "_pedir", pedir)
-    monkeypatch.setattr(ia, "carregar", lambda: chamadas.append("ligar"))
+    monkeypatch.setattr(ia, "_religar", lambda: chamadas.append("ligar"))
     assert ia.traduzir("Good morning.") == "Bom dia."
     assert chamadas == ["pedir", "ligar", "pedir"]
+
+
+def test_religado_no_meio_do_capitulo_continua_sabendo_quem_e_quem(monkeypatch):
+    ia = ia_local.TradutorIA()
+    ia.apresentacao = ("Asahina is a man.", "O Asahina é um homem.")
+    pedidos = []
+
+    def pedir(pedido):
+        pedidos.append([m["content"] for m in pedido["messages"]])
+        if len(pedidos) == 1:
+            raise httpx.ReadError("caiu")
+        return "Bom dia."
+
+    monkeypatch.setattr(ia, "_pedir", pedir)
+    monkeypatch.setattr(ia, "_ligar_ate_conseguir", lambda _maximo: None)
+    ia.traduzir("Good morning.")
+    ia.traduzir("Good night.")
+    assert [p[1] for p in pedidos] == ["O Asahina é um homem."] * 3
 
 
 def test_palavra_cortada_no_fim_da_linha():
@@ -343,6 +455,25 @@ def test_palavra_cortada_no_fim_da_linha():
     }
     for lido, certo in casos.items():
         assert corrigir_texto_lido(lido, "en") == certo
+
+
+def test_o_eu_lido_como_numero():
+    casos = {
+        "1 APPRECIATE YOUR CONCERN.": "I APPRECIATE YOUR CONCERN.",
+        "SUDDENLY, 1 REALIZE THAT.": "SUDDENLY, I REALIZE THAT.",
+        "WHAT AM 1 THINKING?": "WHAT AM I THINKING?",
+        "I AM 1 YEAR OLDER.": "I AM 1 YEAR OLDER.",
+        "1 SHEEP, 2 SHEEP...": "1 SHEEP, 2 SHEEP...",
+        "1 HOUR LATER": "1 HOUR LATER",
+    }
+    for lido, certo in casos.items():
+        assert corrigir_texto_lido(lido, "en") == certo
+
+
+def test_som_ilegivel_fica_como_esta():
+    assert conferencia.sem_sentido("hiy", "oiy")
+    assert not conferencia.sem_sentido("Cbserve", "Observe")  # leitura errada, mas o tradutor entendeu
+    assert not conferencia.sem_sentido("Nooooo!", "Nãooooo!")
 
 
 def test_palavras_inventadas():

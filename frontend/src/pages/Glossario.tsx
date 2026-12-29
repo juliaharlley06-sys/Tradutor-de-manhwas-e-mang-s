@@ -29,7 +29,7 @@ const EXEMPLOS: Record<Idioma | "nenhum", { original: string; traducao: string }
 
 /**
  * Glossário da obra: nomes e termos que ficam iguais em todos os capítulos (os dois tradutores usam).
- * Ele se preenche sozinho ao traduzir: o tradutor gratuito aprende nomes e palavras ("aprendido sozinho")
+ * Ele se preenche sozinho ao traduzir: o tradutor gratuito aprende os nomes ("aprendido sozinho")
  * e o Claude sugere termos ("sugerido pelo Claude"). A usuária só mexe se quiser; o que ela escreve
  * ou edita vira "usuaria" e o app nunca troca.
  */
@@ -139,7 +139,7 @@ function ConteudoGlossario({ obraId, idioma, termos }: { obraId: number; idioma:
           <TituloSecao como="h1">Glossário</TituloSecao>
           <p className="mt-2 text-cacau">
             Nomes e termos que ficam sempre iguais em todos os capítulos. Ele se preenche sozinho a cada capítulo
-            traduzido: o app anota os nomes que se repetem e as palavras que aprendeu a traduzir.
+            traduzido: o app anota os nomes que se repetem.
           </p>
           <p className="mt-1.5 text-sm text-cacau">
             <span aria-hidden="true" className="text-rosa-escuro">
@@ -390,7 +390,7 @@ function FormularioNovo({ obraId, idioma, aoFechar }: { obraId: number; idioma: 
           opcional
           value={rascunho.observacao}
           onChange={(e) => mudar("observacao", e.target.value)}
-          placeholder="Ex.: protagonista"
+          placeholder="Ex.: mulher, protagonista"
           maxLength={LIMITE_OBSERVACAO}
           autoComplete="off"
         />

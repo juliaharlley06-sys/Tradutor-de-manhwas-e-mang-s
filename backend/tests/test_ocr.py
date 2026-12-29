@@ -111,7 +111,7 @@ def test_ler_texto_do_capitulo_e_revisar(leitor_falso):
         assert obra["idioma_original"] is None
         capitulo = client.post(
             f"/api/obras/{obra['id']}/capitulos",
-            files=[("arquivos", (f"{n}.png", _png(300, 400), "image/png")) for n in (1, 2)],
+            files=[("arquivos", (f"{n}.png", _png(300, 400 + n), "image/png")) for n in (1, 2)],
         ).json()
         assert (capitulo["paginas_lidas"], capitulo["total_blocos"]) == (0, 0)
 

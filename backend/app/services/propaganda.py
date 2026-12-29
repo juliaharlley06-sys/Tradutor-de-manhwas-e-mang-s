@@ -1,15 +1,17 @@
-"""Páginas de propaganda repetidas: capas de outras obras, página de créditos e anúncios do grupo
-que vêm IGUAIS (mesmo arquivo, byte por byte) em vários capítulos da obra.
+"""Páginas que não são da história, tiradas do capítulo:
 
-Elas não fazem parte da história: o app não lê, não traduz, não limpa e não escreve nada nelas
-(a imagem original fica como está, na mesma posição). Economiza muito tempo (numa obra real eram 9
-páginas por capítulo, quase metade de todas) e evita estragar a arte dessas páginas.
+- **propaganda repetida**: capas de outras obras, créditos e anúncios que vêm IGUAIS (mesmo arquivo, byte por
+  byte) em `MINIMO_DE_CAPITULOS` capítulos ou mais. Numa obra real eram 9 por capítulo, quase metade de todas;
+- **páginas feitas só pelo grupo de tradução**, achadas pelo texto lido (`marcas.e_pagina_do_grupo`): créditos,
+  convite para o Discord, piada da equipe;
+- **página que já apareceu no mesmo capítulo** (pasta salva do navegador, com cada imagem duas vezes) e ícones.
 
-Página igual em pelo menos `MINIMO_DE_CAPITULOS` capítulos diferentes conta como propaganda: páginas
-da história nunca se repetem idênticas em capítulos diferentes.
+O app não lê, não traduz, não limpa e não mostra essas páginas. A imagem original continua guardada.
 """
 
 import hashlib
+import json
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -18,8 +20,11 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
-from app.models.tabelas import Capitulo, Obra, Pagina
+from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
+from app.pipeline.importacao import e_icone
+from app.pipeline.marcas import e_pagina_do_grupo, nomes_do_grupo, sites_nos_textos
 from app.services import tarefas
+from app.services.capitulos import paginas_da_historia, sites_do_capitulo
 
 MINIMO_DE_CAPITULOS = 3
 
@@ -58,45 +63,101 @@ def _usuaria_mexeu(pagina: Pagina) -> bool:
     return any(b.editado or b.traducao_editada or b.apagar is not None for b in pagina.blocos)
 
 
+def _repetidas_no_capitulo(db: Session, obra_id: int) -> set[int]:
+    """Páginas iguais a outra que veio antes no mesmo capítulo, e ícones salvos junto com as páginas."""
+    paginas = db.execute(
+        select(Pagina.id, Pagina.capitulo_id, Pagina.hash_imagem, Pagina.largura, Pagina.altura)
+        .join(Capitulo)
+        .where(Capitulo.obra_id == obra_id)
+        .order_by(Pagina.capitulo_id, Pagina.ordem)
+    ).all()
+    maior: dict[int, int] = {}
+    for _, capitulo_id, _, largura, altura in paginas:
+        maior[capitulo_id] = max(maior.get(capitulo_id, 0), largura * altura)
+    tirar, vistas = set(), set()
+    for id_, capitulo_id, impressao, largura, altura in paginas:
+        if (impressao is not None and (capitulo_id, impressao) in vistas) or e_icone(largura, altura, maior[capitulo_id]):
+            tirar.add(id_)
+        vistas.add((capitulo_id, impressao))
+    return tirar
+
+
+def _tirar(db: Session, pagina: Pagina) -> None:
+    """A página sai do capítulo: perde os textos lidos e as versões limpa/traduzida (o original nunca muda) e
+    passa a contar como pronta."""
+    for bloco in list(pagina.blocos):
+        db.delete(bloco)
+    for arquivo in (pagina.arquivo_limpo, pagina.arquivo_traduzido):
+        if arquivo:
+            (DATA_DIR / arquivo).unlink(missing_ok=True)
+    agora = datetime.now()
+    pagina.arquivo_limpo = None
+    pagina.arquivo_traduzido = None
+    pagina.ocr_feito_em = pagina.ocr_feito_em or agora
+    pagina.limpeza_feita_em = agora
+    pagina.insercao_feita_em = agora
+    pagina.limpeza_desatualizada = False
+    pagina.insercao_desatualizada = False
+    pagina.propaganda = True
+
+
 def marcar_propaganda(obra_id: int, capitulo_liberado: int | None = None) -> int:
-    """Marca as páginas repetidas da obra como propaganda. As que já tinham sido processadas perdem
-    os textos lidos e as versões limpa/traduzida (o original nunca muda) e passam a contar como
-    prontas. Pula capítulos com outra tarefa em andamento (exceto `capitulo_liberado`, o da tarefa
-    que chamou) e páginas em que a usuária mexeu. Devolve quantas páginas foram marcadas agora."""
+    """Tira as páginas repetidas da obra. Pula capítulos com outra tarefa em andamento (exceto
+    `capitulo_liberado`, o da tarefa que chamou) e páginas em que a usuária mexeu. Devolve quantas saíram."""
     marcadas = 0
     with SessionLocal() as db:
         _preencher(db, obra_id)
-        iguais = repetidas(db, obra_id)
-        if not iguais:
-            return 0
         paginas = db.scalars(
             select(Pagina)
             .join(Capitulo)
-            .where(Capitulo.obra_id == obra_id, Pagina.hash_imagem.in_(iguais), Pagina.propaganda.is_(False))
+            .where(
+                Capitulo.obra_id == obra_id,
+                Pagina.hash_imagem.in_(repetidas(db, obra_id)) | Pagina.id.in_(_repetidas_no_capitulo(db, obra_id)),
+                Pagina.propaganda.is_(False),
+            )
             .options(selectinload(Pagina.blocos))
         ).all()
-        agora = datetime.now()
         for pagina in paginas:
             if pagina.capitulo_id != capitulo_liberado and tarefas.capitulo_ocupado(pagina.capitulo_id):
                 continue
-            if _usuaria_mexeu(pagina):
-                continue
-            for bloco in list(pagina.blocos):
-                db.delete(bloco)
-            for arquivo in (pagina.arquivo_limpo, pagina.arquivo_traduzido):
-                if arquivo:
-                    (DATA_DIR / arquivo).unlink(missing_ok=True)
-            pagina.arquivo_limpo = None
-            pagina.arquivo_traduzido = None
-            pagina.ocr_feito_em = pagina.ocr_feito_em or agora
-            pagina.limpeza_feita_em = agora
-            pagina.insercao_feita_em = agora
-            pagina.limpeza_desatualizada = False
-            pagina.insercao_desatualizada = False
-            pagina.propaganda = True
-            marcadas += 1
+            if not _usuaria_mexeu(pagina):
+                _tirar(db, pagina)
+                marcadas += 1
         db.commit()
     return marcadas
+
+
+def aprender_grupo(obra_id: int) -> None:
+    """Guarda na obra o site do grupo de tradução e os nomes dele e da equipe que aparecem nos créditos. Os já
+    aprendidos ficam (as páginas de onde vieram já foram tiradas)."""
+    with SessionLocal() as db:
+        obra = db.get(Obra, obra_id)
+        textos = db.scalars(select(Bloco.texto_original).join(Pagina).join(Capitulo).where(Capitulo.obra_id == obra_id)).all()
+        grupo = json.loads(obra.grupo_json)
+        nomes = nomes_do_grupo(textos).union(grupo.get("nomes", []))
+        vezes = Counter(site for texto in textos for site in sites_nos_textos([texto]))
+        sites = {s for s, n in vezes.items() if n >= 3 and len(s) >= 6}  # o resto é o nome mal lido ("manga.org")
+        obra.grupo_json = json.dumps({"nomes": sorted(nomes), "sites": sorted(sites.union(grupo.get("sites", [])))})
+        db.commit()
+
+
+def tirar_paginas_do_grupo(capitulo_id: int) -> int:
+    """Tira do capítulo (já lido) as páginas feitas só pelo grupo de tradução. Devolve quantas saíram."""
+    tiradas = 0
+    with SessionLocal() as db:
+        capitulo = db.scalar(
+            select(Capitulo)
+            .where(Capitulo.id == capitulo_id)
+            .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
+        )
+        sites = sites_do_capitulo(capitulo)
+        for pagina in paginas_da_historia(capitulo):
+            textos = [b.texto_original for b in pagina.blocos]
+            if e_pagina_do_grupo(textos, pagina.largura, pagina.altura, sites) and not _usuaria_mexeu(pagina):
+                _tirar(db, pagina)
+                tiradas += 1
+        db.commit()
+    return tiradas
 
 
 def rever_todas_as_obras() -> int:
