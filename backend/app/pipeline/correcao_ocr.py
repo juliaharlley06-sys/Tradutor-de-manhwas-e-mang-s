@@ -1,13 +1,15 @@
 """Conserta erros típicos da leitura (OCR) em textos em inglês, antes de traduzir.
 
-O texto guardado não muda: a correção vale só para o que vai para o tradutor. Três consertos, só
+O texto guardado não muda: a correção vale só para o que vai para o tradutor. Quatro consertos, só
 quando a palavra lida não existe e o conserto dá palavras comuns:
+- palavra cortada no fim da linha: "neighbor- hood" → "neighborhood", "MAYUMI- CHAN" → "MAYUMI-CHAN";
 - palavras grudadas: "ANDI" → "AND I", "ASWORD" → "A SWORD", "ELEGANTARMOR" → "ELEGANT ARMOR";
 - acento que o inglês não tem: "RÉAPER" → "REAPER", "TREÁTED" → "TREATED";
 - letras que o OCR confunde: "ENOLIGH" → "ENOUGH" (li/u), "GLY" → "GUY" (l/u).
 """
 
 import re
+from collections.abc import Set
 
 from app.pipeline.dicionario import frequencia, sem_acentos
 
@@ -97,15 +99,35 @@ def corrigir_palavra(palavra: str) -> str:
     return palavra
 
 
-def _corrigir_pedaco(pedaco: str) -> str:
+def _corrigir_pedaco(pedaco: str, manter: Set[str]) -> str:
     # Endereços ("EZMANGA.ORG", "discord.gg/x") ficam como estão.
     if re.search(r"\w[./@]\w", pedaco):
         return pedaco
-    return _TOKEN.sub(lambda m: corrigir_palavra(m.group(0)), pedaco)
+    return _TOKEN.sub(lambda m: m[0] if m[0].lower() in manter else corrigir_palavra(m[0]), pedaco)
 
 
-def corrigir_texto_lido(texto: str, idioma: str) -> str:
-    """Só para inglês (os outros idiomas têm outros tipos de erro)."""
+# "neighbor- hood": o hífen do fim da linha do balão, com a continuação na linha de baixo.
+_CORTADA = re.compile(r"(?<![\w'-])([^\W\d_]{2,})-\s+([^\W\d_]{2,})(?![\w'])")
+CORTADA_CONHECIDA = 2.4  # frequência a partir da qual a palavra inteira existe
+_HONORIFICO = re.compile(r"(?:sa+n|cha+n|ku+n|sama|senpai|sensei|dono|nim|ssi)", re.IGNORECASE)
+
+
+def _juntar_cortada(m: re.Match, manter: Set[str]) -> str:
+    comeco, fim = m.groups()
+    inteira = comeco + fim
+    # Gagueira e fala interrompida ("TO- TODAY", "WAIT- WHAT") não são palavra cortada.
+    gaguejou = fim.lower().startswith(comeco.lower())
+    if inteira.lower() in manter or (not gaguejou and _freq(inteira) >= CORTADA_CONHECIDA):
+        return inteira
+    if _HONORIFICO.fullmatch(fim):
+        return f"{comeco}-{fim}"
+    return m.group(0)
+
+
+def corrigir_texto_lido(texto: str, idioma: str, manter: Set[str] = frozenset()) -> str:
+    """Só para inglês (os outros idiomas têm outros tipos de erro). `manter`: palavras (em minúsculas) que
+    estão certas mesmo sem existir no dicionário, como os nomes do glossário ("HAEWON", não "HAE WON")."""
     if idioma != "en":
         return texto
-    return re.sub(r"\S+", lambda m: _corrigir_pedaco(m.group(0)), texto)
+    texto = _CORTADA.sub(lambda m: _juntar_cortada(m, manter), texto)
+    return re.sub(r"\S+", lambda m: _corrigir_pedaco(m.group(0), manter), texto)

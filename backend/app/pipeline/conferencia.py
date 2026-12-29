@@ -57,6 +57,22 @@ def sobrou_sem_traduzir(traducao: str) -> bool:
     return bool(_ESCRITA_ASIATICA.search(traducao))
 
 
+_LETRA_ESTICADA = re.compile(r"(.)\1\1")
+
+
+def palavras_inventadas(original: str, traducao: str) -> list[str]:
+    """Palavras que não existem em português nem estavam no original ("AGARRER")."""
+    original = original.lower()
+    return [
+        p
+        for p in palavras(traducao)
+        if len(p) >= 5
+        and p.lower() not in original
+        and not _LETRA_ESTICADA.search(p.lower())  # "NÃOOOO"
+        and frequencia(p, "pt") == 0
+    ]
+
+
 def _frases(texto: str) -> int:
     return len([f for f in _FIM_DE_FRASE.split(texto) if palavras(f)])
 

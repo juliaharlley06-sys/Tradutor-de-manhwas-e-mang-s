@@ -189,7 +189,7 @@ export interface ConfiguracaoIA {
   motor: Motor;
   /** O tradutor gratuito já foi baixado? */
   local_baixado: boolean;
-  /** Tamanho do download do tradutor gratuito, ex.: "1,4 GB". */
+  /** Tamanho do download do tradutor gratuito, ex.: "2 GB". */
   tamanho_local: string;
 }
 

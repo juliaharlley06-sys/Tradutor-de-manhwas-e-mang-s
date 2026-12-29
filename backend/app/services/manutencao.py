@@ -61,8 +61,9 @@ def rever_traducoes_antigas() -> list[int]:
                 for bloco in pagina.blocos:
                     if not bloco.traducao or bloco.traducao_editada:
                         continue
-                    # As trocas feitas para o gratuito estragariam o português do Claude ("percebeu").
-                    nova = abrasileirar(bloco.traducao, do_claude=bloco.motor_traducao == "claude")
+                    # As trocas feitas para o tradutor antigo estragariam o português do Claude e da I.A. do
+                    # computador ("percebeu").
+                    nova = abrasileirar(bloco.traducao, do_claude=bloco.motor_traducao in ("claude", "ia"))
                     alertas = json.loads(bloco.alertas_json or "[]")
                     if any(a.get("tipo") == "a_mais" for a in alertas):
                         original = corrigir_texto_lido(bloco.texto_original, idioma)

@@ -15,21 +15,32 @@ import time
 from collections.abc import Callable
 
 from app.models.tabelas import Capitulo, Pagina
+from app.pipeline import ia_local
 from app.services import configuracoes
 from app.services.capitulos import paginas_da_historia, precisa_traduzir, sites_do_capitulo
 
 # Segundos por unidade de trabalho (megapixel ou texto), até haver medidas deste computador.
 REFERENCIA = {
     "leitura": 1.5,  # s por megapixel
-    "traducao_local": 1.6,  # s por texto (4 opções + conferência)
+    "traducao_ia": 0.45,  # s por texto (tradutor gratuito principal, na placa de vídeo)
+    "traducao_local": 1.6,  # s por texto (tradutor gratuito de reserva: 4 opções + conferência)
     "traducao_claude": 0.5,  # s por texto
     "limpeza": 1.0,  # s por megapixel
     "insercao": 0.3,  # s por megapixel
     "textos_por_mp": 0.8,  # textos para traduzir por megapixel
 }
 # Tempo fixo de começar a etapa (carregar o modelo), contado uma vez por capítulo.
-INICIO = {"leitura": 5.0, "traducao_local": 15.0, "traducao_claude": 3.0, "limpeza": 5.0, "insercao": 1.0}
+INICIO = {
+    "leitura": 5.0, "traducao_ia": 5.0, "traducao_local": 15.0, "traducao_claude": 3.0, "limpeza": 5.0, "insercao": 1.0,
+}
 PESO_DA_MEDIDA_NOVA = 0.3  # média que se adapta aos poucos (uma medida estranha não estraga)
+
+
+def _chave(etapa: str, motor: str) -> str:
+    """Onde a medida da etapa fica guardada (cada tradutor tem a sua velocidade)."""
+    if etapa != "traducao":
+        return etapa
+    return "traducao_ia" if motor == "local" and ia_local.ligada() else f"traducao_{motor}"
 
 
 def _megapixels(pagina: Pagina) -> float:
@@ -93,7 +104,7 @@ def segundos_estimados(capitulo: Capitulo, motor: str | None = None, taxas_: dic
     motor = motor or motor_atual()
     total = 0.0
     for etapa, trabalho in pendente(capitulo, taxas_).items():
-        chave = f"traducao_{motor}" if etapa == "traducao" else etapa
+        chave = _chave(etapa, motor)
         if trabalho > 0.01:
             total += INICIO[chave] + trabalho * taxas_[chave]
     return round(total)
@@ -101,12 +112,13 @@ def segundos_estimados(capitulo: Capitulo, motor: str | None = None, taxas_: dic
 
 def medir(etapa: str, motor: str, contar: Callable[[], dict[str, float]], fazer: Callable[[], None]) -> None:
     """Roda a etapa e guarda quanto ela levou por unidade de trabalho (se havia trabalho)."""
+    chave = _chave(etapa, motor)
+    vai_baixar = chave == "traducao_ia" and not ia_local.esta_baixado()  # o download não conta
     trabalho = contar()[etapa]
     inicio = time.monotonic()
     fazer()
     duracao = time.monotonic() - inicio
-    chave = f"traducao_{motor}" if etapa == "traducao" else etapa
-    if trabalho > 0.05 and duracao > INICIO[chave]:
+    if not vai_baixar and trabalho > 0.05 and duracao > INICIO[chave]:
         registrar(chave, (duracao - INICIO[chave]) / trabalho)
 
 
