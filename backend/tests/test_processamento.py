@@ -11,6 +11,7 @@ from PIL import Image
 from app.main import app
 from app.pipeline import ia_local, ocr
 from app.pipeline import limpeza as motor_limpeza
+from app.pipeline.importacao import ErroImportacao
 from app.pipeline.ocr import BlocoDetectado, Linha
 from app.services import configuracoes, tarefas
 from tests.falsos import IAFalsa
@@ -221,3 +222,48 @@ def test_colocar_traducao_sozinha_e_quando_fica_desatualizada(falsos):
         client.patch(f"/api/blocos/{bloco['id']}", json={"apagar": "nao"})
         assert client.get(f"/api/capitulos/{cap['id']}").json()["paginas"][0]["insercao"] == "desatualizada"
         assert client.get(f"/api/paginas/{pagina['id']}/imagem?versao=traduzida").status_code == 200
+
+
+def test_uma_etapa_por_vez_e_o_que_ela_pede_passa_na_frente(monkeypatch):
+    """A fila está no meio da leitura de um capítulo quando ela manda processar outro."""
+    from app.services import processamento
+
+    feitas, juntas, na_etapa = [], [], threading.Lock()
+    lendo, pode_seguir = threading.Event(), threading.Event()
+
+    def etapa(nome):
+        def fazer(tarefa_id, capitulo_id, *args, **kwargs):
+            if not na_etapa.acquire(blocking=False):
+                juntas.append((capitulo_id, nome))
+                return
+            try:
+                if capitulo_id == 901 and nome == "ler":
+                    lendo.set()
+                    assert pode_seguir.wait(10)
+                feitas.append((capitulo_id, nome))
+                if capitulo_id == 902 and nome == "limpar":
+                    raise ErroImportacao("uma etapa que falha também passa a vez")
+                tarefas.atualizar(tarefa_id, estado="concluida", etapa="Pronto!")
+            finally:
+                na_etapa.release()
+
+        return fazer
+
+    for funcao, nome in (("ler_capitulo", "ler"), ("traduzir_capitulo", "traduzir"), ("limpar_capitulo", "limpar"),
+                         ("colocar_traducao", "colocar")):
+        monkeypatch.setattr(processamento, funcao, etapa(nome))
+
+    da_fila = tarefas.iniciar(lambda tid: processamento.processar_capitulo(tid, 901, "en", "local"))
+    assert lendo.wait(10)
+    dela = tarefas.iniciar(lambda tid: processamento.processar_na_frente(tid, 902, "en", "local"))
+    limite = time.time() + 10
+    while "Esperando a vez" not in tarefas.obter(dela)["etapa"] and time.time() < limite:
+        time.sleep(0.01)
+    assert "Esperando a vez" in tarefas.obter(dela)["etapa"]
+    pode_seguir.set()
+    while "em_andamento" in {tarefas.obter(t)["estado"] for t in (da_fila, dela)} and time.time() < limite:
+        time.sleep(0.01)
+    assert not juntas
+    assert feitas == [(901, "ler"), (902, "ler"), (902, "traduzir"), (902, "limpar"),
+                      (901, "traduzir"), (901, "limpar"), (901, "colocar")]
+    assert tarefas.obter(da_fila)["estado"] == "concluida" and tarefas.obter(dela)["estado"] == "erro"

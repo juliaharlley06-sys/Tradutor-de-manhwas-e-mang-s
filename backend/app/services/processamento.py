@@ -2,7 +2,14 @@
 numa tarefa só. (Exportar é um botão separado.)
 
 Cada etapa pula o que já está feito, então rodar de novo continua de onde parou.
+
+Uma etapa por vez no computador inteiro: cada uma carrega um modelo grande, e a máquina tem 8 GB. O capítulo que a
+usuária manda processar na hora (ou acabou de importar) passa na frente da fila assim que a etapa atual termina.
 """
+
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -16,6 +23,44 @@ from app.services.limpeza import limpar_capitulo
 from app.services.traducao import traduzir_capitulo
 
 PASSOS = ["Ler o texto", "Traduzir", "Limpar as páginas", "Colocar a tradução"]
+
+_vez = threading.Condition()
+_etapa_rodando = False
+_na_frente = 0  # capítulos que ela mandou processar na hora e ainda não terminaram
+
+
+@contextmanager
+def _minha_vez(tarefa_id: str, na_frente: bool) -> Iterator[None]:
+    global _etapa_rodando
+
+    def livre() -> bool:
+        return not _etapa_rodando and (na_frente or not _na_frente)
+
+    with _vez:
+        if not livre():
+            tarefas.atualizar(tarefa_id, etapa="Esperando a vez: outro capítulo está sendo feito…")
+            _vez.wait_for(livre)
+            tarefas.atualizar(tarefa_id, etapa="Começando…")
+        _etapa_rodando = True
+    try:
+        yield
+    finally:
+        with _vez:
+            _etapa_rodando = False
+            _vez.notify_all()
+
+
+def processar_na_frente(tarefa_id: str, capitulo_id: int, idioma: str, motor: str) -> None:
+    """O capítulo que ela mandou processar na hora: a fila espera ele ficar pronto."""
+    global _na_frente
+    with _vez:
+        _na_frente += 1
+    try:
+        processar_capitulo(tarefa_id, capitulo_id, idioma, motor, na_frente=True)
+    finally:
+        with _vez:
+            _na_frente -= 1
+            _vez.notify_all()
 
 
 def _pendente(capitulo_id: int, motor: str) -> dict[str, float]:
@@ -39,7 +84,7 @@ def _medir_textos_por_megapixel(capitulo_id: int, antes: dict[str, float], motor
         tempo.registrar("textos_por_mp", medida, antes["novas"])
 
 
-def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, motor: str) -> None:
+def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, motor: str, na_frente: bool = False) -> None:
     tarefas.atualizar(tarefa_id, encadeada=True, total_passos=len(PASSOS), capitulo_id=capitulo_id)
     etapas = [
         lambda: ler_capitulo(tarefa_id, capitulo_id, idioma, refazer=False),
@@ -49,9 +94,10 @@ def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, motor: str
     ]
     for numero, (nome, chave, etapa) in enumerate(zip(PASSOS, tempo.ETAPAS, etapas, strict=True), start=1):
         tarefas.atualizar(tarefa_id, passo=numero, nome_passo=nome, etapa="Começando…", feito=0, total=None)
-        antes = _pendente(capitulo_id, motor)
-        # Mede quanto a etapa levou, para o tempo estimado ficar certo neste computador.
-        tempo.medir(chave, motor, lambda a=antes: a, etapa)
+        with _minha_vez(tarefa_id, na_frente):
+            antes = _pendente(capitulo_id, motor)
+            # Mede quanto a etapa levou, para o tempo estimado ficar certo neste computador.
+            tempo.medir(chave, motor, lambda a=antes: a, etapa)
         if chave == "leitura":
             _medir_textos_por_megapixel(capitulo_id, antes, motor)
 
