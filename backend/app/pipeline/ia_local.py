@@ -13,6 +13,7 @@ O contexto vai como uma conversa (falas → tradução já feita). Escrito dentr
 
 import atexit
 import hashlib
+import heapq
 import json
 import logging
 import os
@@ -26,7 +27,9 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 import httpx
 
@@ -71,9 +74,15 @@ MEMORIA_TODA = 3750  # MiB da placa com o modelo inteiro e um pedido comprido
 MEMORIA_POR_CAMADA = 100
 MENOS_CAMADAS = 5  # quantas saem da placa cada vez que falta memória nela
 RELIGADAS = 4  # vezes que o programa é ligado de novo por causa de um mesmo pedido
+
+# Outro jeito de dizer a mesma fala (`de_outro_jeito`): quantas traduções são vistas, no máximo (~1 s cada uma), e quantas
+# palavras possíveis em cada lugar.
+JEITOS = 16
+PALAVRAS_POR_LUGAR = 8
 _PLACA_DEDICADA = re.compile(r"nvidia|geforce|\brtx\b|\bgtx\b|radeon\s+rx|\barc\b", re.IGNORECASE)
 
 registro = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 
 def esta_baixado() -> bool:
@@ -283,6 +292,23 @@ def _porta_livre() -> int:
 _FALHAS = (httpx.HTTPError, json.JSONDecodeError, KeyError, IndexError, TypeError)
 
 
+@dataclass(order=True)
+class _Caminho:
+    """Um começo de tradução que o modelo ainda não terminou. O mais provável (de menor `custo`) sai primeiro da fila."""
+
+    custo: float  # soma dos logaritmos da probabilidade de cada pedaço de palavra, com o sinal trocado
+    pedacos: tuple[int, ...]
+    escrito: bytes = field(compare=False)
+
+    def mais(self, pedaco: dict) -> "_Caminho":
+        return _Caminho(self.custo - pedaco["logprob"], (*self.pedacos, pedaco["id"]), self.escrito + bytes(pedaco["bytes"]))
+
+    @property
+    def comeco(self) -> str:
+        """Sem diferença de maiúsculas: "Estou" e "estou" dão na mesma frase."""
+        return self.escrito.decode(errors="replace").casefold()
+
+
 class TradutorIA:
     def __init__(self) -> None:
         self.trava = threading.Lock()  # uma tradução por vez
@@ -407,7 +433,66 @@ class TradutorIA:
         tentativa) para dar opções."""
         return arrumar(texto, self._traduzir(texto, antes, tentativa))
 
-    def _traduzir(self, texto: str, antes: Sequence[tuple[str, str]], tentativa: int) -> str:
+    def de_outro_jeito(
+        self, textos: Sequence[str], feitas: Sequence[str], antes: Sequence[tuple[str, str]],
+        onde_trocar: Callable[[str], tuple[int, int] | None], perda: float,
+    ) -> str | None:
+        """Outra tradução para uma fala: a mais provável, para o próprio modelo, que serve. `textos` são as falas do
+        grupo e `feitas` as traduções das primeiras: a fala é a que vem logo depois delas. `onde_trocar(tradução)` = None
+        se ela serve; senão, de que letra até que letra outras palavras podem resolver. `perda` = quanto ela pode ser
+        menos provável que a primeira (logaritmo natural). None = não achou."""
+        return self._insistir(lambda: self._procurar(textos, feitas, antes, onde_trocar, perda), None)
+
+    def _procurar(self, textos, feitas, antes, onde_trocar, perda) -> str | None:
+        conversa, resposta_maxima = self._conversa("\n".join(textos), antes)
+        pedido = self._enviar("/apply-template", {"messages": conversa})["prompt"] + "".join(f"{t}\n" for t in feitas)
+        inicio = self._enviar("/tokenize", {"content": pedido, "add_special": False, "parse_special": True})["tokens"]
+        fila, limite, melhor = [_Caminho(0.0, (), b"")], None, None
+        vistos: set[str] = set()
+        for _ in range(JEITOS):
+            # Nada do que falta ver pode ser mais provável que a que já serve.
+            if not fila or (limite is not None and fila[0].custo >= limite):
+                break
+            caminho = heapq.heappop(fila)
+            pedacos, resto = self._completar([*inicio, *caminho.pedacos], resposta_maxima)
+            traducao = (caminho.escrito + resto).decode(errors="ignore")
+            custo = caminho.custo - sum(p["logprob"] for p in pedacos)
+            if limite is None:
+                limite = custo + perda
+            trecho = onde_trocar(traducao)
+            if trecho is None:
+                if custo < limite:
+                    limite, melhor = custo, traducao
+                continue
+            # Os outros caminhos: em cada lugar do trecho, as outras palavras que o modelo achou prováveis (o espaço vem
+            # junto da palavra seguinte).
+            for pedaco in pedacos:
+                lugar = len(caminho.escrito.decode(errors="ignore") + pedaco["token"]) - len(pedaco["token"].lstrip())
+                seguinte = caminho.mais(pedaco)
+                vistos.add(seguinte.comeco)
+                if trecho[0] <= lugar < trecho[1]:
+                    for opcao in pedaco["top_logprobs"]:
+                        outro = caminho.mais(opcao)
+                        acaba = not opcao["bytes"] or 10 in opcao["bytes"]  # 10 = fim da linha
+                        if not acaba and outro.custo < limite and outro.comeco not in vistos:
+                            vistos.add(outro.comeco)
+                            heapq.heappush(fila, outro)
+                caminho = seguinte
+        return melhor
+
+    def _completar(self, comeco: list[int], maximo: int) -> tuple[list[dict], bytes]:
+        """Como o modelo termina a linha: os pedaços de palavra, cada um com as outras opções dele naquele lugar, e o
+        texto. (O ponto final que vem junto do fim da linha fica fora dos pedaços.)"""
+        resposta = self._enviar("/completion", {
+            "prompt": comeco, "n_predict": maximo, "temperature": 0, "n_probs": PALAVRAS_POR_LUGAR, "cache_prompt": True,
+            "stop": ["\n"],
+        })
+        pedacos = resposta.get("completion_probabilities", [])  # não vem quando a linha já tinha acabado
+        escrito, inteiro = b"".join(bytes(p["bytes"]) for p in pedacos), resposta["content"].encode()
+        return pedacos, inteiro if inteiro.startswith(escrito) else escrito
+
+    def _conversa(self, texto: str, antes: Sequence[tuple[str, str]]) -> tuple[list[dict], int]:
+        """O pedido, com as falas anteriores que cabem antes dele, e o tamanho máximo da resposta."""
         resposta_maxima = min(1200, 60 + len(texto))
         conversa = []
         apresentacao = [self.apresentacao] if self.apresentacao else []
@@ -416,20 +501,28 @@ class TradutorIA:
             conversa.append({"role": "user", "content": PEDIDO.format(original)})
             conversa.append({"role": "assistant", "content": traducao})
         conversa.append({"role": "user", "content": PEDIDO.format(texto)})
+        return conversa, resposta_maxima
+
+    def _traduzir(self, texto: str, antes: Sequence[tuple[str, str]], tentativa: int) -> str:
+        conversa, resposta_maxima = self._conversa(texto, antes)
         pedido = {"messages": conversa, "max_tokens": resposta_maxima, "cache_prompt": True}
         # Valores que a Tencent recomenda para sortear; sem sorteio na primeira tentativa.
         pedido["temperature"] = 0
         if tentativa:
             pedido |= {"temperature": 0.7, "top_p": 0.6, "top_k": 20, "seed": tentativa}
+        return self._insistir(lambda: self._pedir(pedido), "")
+
+    def _insistir(self, fazer: Callable[[], _T], recusada: _T) -> _T:
+        """Faz um pedido. Se o programa parar no meio, liga de novo e repete; `recusada` = ele não aceitou esta fala."""
         for religadas in range(RELIGADAS + 1):
             try:
-                return self._pedir(pedido)
+                return fazer()
             except _FALHAS as erro:
                 resposta = erro.response if isinstance(erro, httpx.HTTPStatusError) else None
                 explicacao = resposta.text[:300] if resposta is not None else repr(erro)
                 if resposta is not None and resposta.status_code < 500:  # recusou esta fala; o programa continua bem
                     registro.warning("O tradutor gratuito recusou uma fala: %s", explicacao)
-                    return ""
+                    return recusada
                 if religadas == RELIGADAS:
                     raise ErroImportacao("O tradutor gratuito parou de responder.") from erro
                 registro.warning("O tradutor gratuito parou (%s camadas na placa); ligando de novo: %s", self._camadas, explicacao)
@@ -437,9 +530,12 @@ class TradutorIA:
         raise AssertionError  # o laço sempre devolve ou levanta
 
     def _pedir(self, pedido: dict) -> str:
-        resposta = self._cliente.post("/v1/chat/completions", json=pedido)
+        return self._enviar("/v1/chat/completions", pedido)["choices"][0]["message"]["content"] or ""
+
+    def _enviar(self, rota: str, pedido: dict) -> dict:
+        resposta = self._cliente.post(rota, json=pedido)
         resposta.raise_for_status()
-        return resposta.json()["choices"][0]["message"]["content"] or ""
+        return resposta.json()
 
 
 tradutor_ia = TradutorIA()

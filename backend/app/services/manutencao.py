@@ -30,7 +30,9 @@ from app.services.leitura import marcar_limpeza_desatualizada
 # futuro/subjuntivo com "tu" ("serás", "possas", "se o engolires"), "te ver a sofrer" → "sofrendo",
 # "não me consigo mexer", "isso é mau", "tipo" = cara, "ir ter com", "tenho fome" → "estou com fome"…;
 # conserto: "está a par"/"a favor" viravam "está pando"/"favondo".
-REGRA_PORTUGUES = 6
+# 7 = as falas do tradutor de hoje que punham quem fala no masculino ("OBRIGADO") são refeitas: na dúvida, ele
+# agora escolhe um jeito que serve para homem e para mulher (pipeline/quem_fala.py).
+REGRA_PORTUGUES = 7
 
 
 def rever_traducoes_antigas() -> list[int]:
@@ -40,9 +42,10 @@ def rever_traducoes_antigas() -> list[int]:
     que mudaram ficam com a tradução "desatualizada". Devolve os capítulos a pôr na fila."""
     import json
 
-    from app.pipeline import conferencia
+    from app.pipeline import conferencia, ia_local
     from app.pipeline.correcao_ocr import corrigir_texto_lido
     from app.pipeline.portugues import abrasileirar, restos_de_portugal
+    from app.pipeline.quem_fala import no_masculino
     from app.services import configuracoes
     from app.services.leitura import marcar_insercao_desatualizada
 
@@ -69,7 +72,8 @@ def rever_traducoes_antigas() -> list[int]:
                             nova = cortada
                             alertas = [a for a in alertas if a.get("tipo") != "a_mais"]
                             bloco.alertas_json = json.dumps(alertas, ensure_ascii=False)
-                    if restos_de_portugal(nova):
+                    sem_saber_quem_fala = bloco.motor_traducao == ia_local.MARCA and no_masculino(bloco.texto_original, nova)
+                    if restos_de_portugal(nova) or sem_saber_quem_fala:
                         bloco.traducao = None  # traduzida de novo pela fila
                         bloco.alertas_json = "[]"
                         mudou = True

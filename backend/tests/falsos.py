@@ -6,12 +6,15 @@ from app.pipeline.importacao import ErroImportacao
 
 
 class IAFalsa:
-    """Responde com `respostas[texto]` (uma lista: a resposta de cada tentativa) ou "Fala número N."."""
+    """Responde com `respostas[texto]` (uma lista: a resposta de cada tentativa) ou "Fala número N.". `jeitos[texto]` são
+    as outras maneiras de dizer que ela conhece, da mais provável para a menos, com quanto cada uma é menos provável que a
+    primeira (sem número: 0)."""
 
-    def __init__(self, respostas=None, falha_em=None, nao_liga=False):
-        self.respostas, self.falha_em, self.nao_liga = respostas or {}, falha_em, nao_liga
+    def __init__(self, respostas=None, falha_em=None, nao_liga=False, jeitos=None):
+        self.respostas, self.falha_em, self.nao_liga, self.jeitos = respostas or {}, falha_em, nao_liga, jeitos or {}
         self.pedidos = []  # (texto, falas anteriores, tentativa)
         self.grupos = []  # (textos, falas anteriores)
+        self.procuras = []  # (fala, textos do grupo, traduções das que vêm antes dela, perda)
         self.ligada = False
         self.trava = threading.Lock()
 
@@ -40,6 +43,12 @@ class IAFalsa:
         assert self.ligada
         self.grupos.append((tuple(textos), list(antes)))
         return self.respostas.get(tuple(textos), [])
+
+    def de_outro_jeito(self, textos, feitas, antes, onde_trocar, perda):
+        assert self.ligada
+        self.procuras.append((textos[len(feitas)], tuple(textos), tuple(feitas), perda))
+        jeitos = [j if isinstance(j, tuple) else (j, 0.0) for j in self.jeitos.get(textos[len(feitas)], [])]
+        return next((j for j, menos in jeitos if menos < perda and onde_trocar(j) is None), None)
 
     @property
     def recebidos(self):

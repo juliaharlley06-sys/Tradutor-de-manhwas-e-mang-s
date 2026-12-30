@@ -1,6 +1,8 @@
 """I.A. de tradução do computador (llama.cpp), sempre simulada: nenhum teste baixa ou liga o modelo."""
 
 import hashlib
+import math
+import re
 
 import httpx
 import pytest
@@ -441,6 +443,122 @@ def test_religado_no_meio_do_capitulo_continua_sabendo_quem_e_quem(monkeypatch):
     ia.traduzir("Good morning.")
     ia.traduzir("Good night.")
     assert [p[1] for p in pedidos] == ["O Asahina é um homem."] * 3
+
+
+class _ModeloDeBrinquedo(ia_local.TradutorIA):
+    """Só conhece as `linhas` (cada uma com a sua chance) e escreve pedaço por pedaço, sempre pelo mais provável. Como no
+    modelo de verdade, o espaço vem grudado na palavra seguinte, o ponto final no fim da linha, e uma letra com acento pode
+    ficar partida entre dois pedaços."""
+
+    def __init__(self, linhas):
+        super().__init__()
+        self.linhas = {self._partir(f"{linha}\n"): chance for linha, chance in linhas.items()}
+        self.pedidos, self.vistas = [], []
+
+    @staticmethod
+    def _partir(linha):
+        pedacos = [p.encode() for p in re.findall(r" ?\w+|[^\w\s]+\n?|\n", linha)]
+        return tuple(m for p in pedacos for m in ((p[: len(p) // 2], p[len(p) // 2 :]) if len(p) > 3 else (p,)))
+
+    def _enviar(self, rota, pedido):
+        if rota == "/apply-template":
+            self.pedidos.append([m["content"] for m in pedido["messages"]])
+            return {"prompt": "<pedido>"}
+        if rota == "/tokenize":
+            self.pedidos.append(pedido["content"])
+            return {"tokens": [0]}
+        escrito, pedacos = tuple(n.to_bytes(9, "big").lstrip(b"\0") for n in pedido["prompt"][1:]), []
+        comeco = len(escrito)
+        while not escrito or b"\n" not in escrito[-1]:
+            chances = {}
+            for linha, chance in self.linhas.items():
+                if linha[: len(escrito)] == escrito:
+                    chances[linha[len(escrito)]] = chances.get(linha[len(escrito)], 0) + chance
+            total = sum(chances.values())
+            opcoes = [
+                {"id": int.from_bytes(o, "big"), "token": o.decode(errors="replace"), "bytes": list(o), "logprob": math.log(c / total)}
+                for o, c in sorted(chances.items(), key=lambda x: -x[1])
+            ]
+            pedacos.append(opcoes[0] | {"top_logprobs": opcoes})
+            escrito += (bytes(opcoes[0]["bytes"]),)
+        self.vistas.append(b"".join(escrito).decode().strip())
+        texto = b"".join(escrito[comeco:]).decode(errors="replace").split("\n")[0]
+        return {"content": texto} | ({"completion_probabilities": pedacos[:-1]} if pedacos[1:] else {})
+
+    def outro_jeito(self, *servem, trecho=(0, 99), perda=9.0):
+        return self.de_outro_jeito(["Thanks."], [], [], lambda f: None if f in servem else trecho, perda)
+
+
+def test_o_outro_jeito_mais_provavel():
+    chances = {"Obrigado.": 0.90, "Muito obrigado.": 0.05, "Agradeço.": 0.03, "Valeu.": 0.02}
+    ia = _ModeloDeBrinquedo(chances)
+    assert ia.outro_jeito("Agradeço.", "Valeu.") == "Agradeço."
+    assert ia.vistas == ["Obrigado.", "Muito obrigado.", "Agradeço."]  # nada mais podia ser melhor
+    assert _ModeloDeBrinquedo(chances).outro_jeito("Valeu.") == "Valeu."
+    assert _ModeloDeBrinquedo(chances).outro_jeito("Obrigado.") == "Obrigado."
+    assert _ModeloDeBrinquedo(chances).outro_jeito("Grato.") is None
+    # 0,03 é 30 vezes menos que 0,90 (logaritmo: 3,4).
+    assert _ModeloDeBrinquedo(chances).outro_jeito("Agradeço.", perda=3.5) == "Agradeço."
+    assert _ModeloDeBrinquedo(chances).outro_jeito("Agradeço.", perda=3.3) is None
+
+
+def test_o_primeiro_que_serve_nem_sempre_e_o_mais_provavel():
+    # O começo "Que…" é provável, mas se divide em muitos finais.
+    finais = {f"Que {p}.": 0.05 for p in ("cansaço", "canseira", "sono", "dia", "preguiça", "moleza", "aperto")}
+    ia = _ModeloDeBrinquedo({"Estou cansado.": 0.4, "Cansei.": 0.25} | finais)
+    assert ia.outro_jeito("Cansei.", *finais) == "Cansei."
+    assert ia.vistas[1].startswith("Que ")
+
+
+def test_so_troca_no_trecho_que_interessa():
+    chances = {"É um prazer. Estou honrado.": 0.5, "Foi um prazer. É uma honra.": 0.3, "É um prazer. É uma honra.": 0.2}
+    servem = ("Foi um prazer. É uma honra.", "É um prazer. É uma honra.")
+    assert _ModeloDeBrinquedo(chances).outro_jeito(*servem) == servem[0]
+    assert _ModeloDeBrinquedo(chances).outro_jeito(*servem, trecho=(13, 99)) == servem[1]
+    assert _ModeloDeBrinquedo(chances).outro_jeito(*servem, trecho=(0, 0)) is None
+
+
+def test_a_frase_pode_acabar_na_palavra_trocada():
+    ia = _ModeloDeBrinquedo({"Se eu estivesse sozinho.": 0.9, "Se eu estivesse só.": 0.1})
+    assert ia.outro_jeito("Se eu estivesse só.") == "Se eu estivesse só."
+
+
+def test_frase_cortada_no_meio_nao_e_outro_jeito():
+    ia = _ModeloDeBrinquedo({"Estou cansado.": 0.5, "Estou.": 0.3, "Que sono.": 0.2})
+    assert ia.outro_jeito("Estou.", "Que sono.") == "Que sono." and ia.vistas == ["Estou cansado.", "Que sono."]
+
+
+def test_a_mesma_frase_em_minusculas_nao_e_outro_jeito():
+    ia = _ModeloDeBrinquedo({"estou cansado.": 0.5, "Estou cansado.": 0.3, "Que sono.": 0.2})
+    assert ia.outro_jeito("Que sono.") == "Que sono." and ia.vistas == ["estou cansado.", "Que sono."]
+
+
+def test_a_procura_tem_limite(monkeypatch):
+    monkeypatch.setattr(ia_local, "JEITOS", 5)
+    ia = _ModeloDeBrinquedo({"Obrigado.": 0.5} | {f"{letra}brigado.": 0.03 for letra in "BCDEFGHIJKLMNPQ"} | {"Valeu.": 0.01})
+    assert ia.outro_jeito("Valeu.") is None and len(ia.vistas) == 5
+
+
+def test_o_outro_jeito_continua_as_falas_do_grupo(monkeypatch):
+    ia = _ModeloDeBrinquedo({"Obrigado.": 0.9, "Agradeço.": 0.1})
+    ia.apresentacao = ("Mina is a woman.", "A Mina é uma mulher.")
+    pedido = (["Hi.", "Thanks.", "Bye."], ["Oi."], [("Wait.", "Espere.")])
+    assert ia.de_outro_jeito(*pedido, lambda f: None if f == "Agradeço." else (0, 1), 9.0) == "Agradeço."
+    conversa, comeco = ia.pedidos
+    assert conversa[1:4:2] == ["A Mina é uma mulher.", "Espere."] and conversa[-1].endswith("\n\nHi.\nThanks.\nBye.")
+    assert comeco == "<pedido>Oi.\n"  # o que já foi traduzido no grupo: ele escreve a linha seguinte
+    # O programa caiu no meio: liga de novo e começa a procura outra vez. Recusou: fica como estava.
+    enviar, faltam = ia._enviar, [httpx.ReadError("caiu")]
+    monkeypatch.setattr(ia, "_enviar", lambda *a: enviar(*a) if not faltam or a[0] != "/completion" else _levantar(faltam.pop()))
+    monkeypatch.setattr(ia, "_religar", lambda: None)
+    assert ia.de_outro_jeito(*pedido, lambda f: None if f == "Agradeço." else (0, 1), 9.0) == "Agradeço." and not faltam
+    recusa = httpx.Response(400, text="exceeds the context", request=httpx.Request("POST", "http://falso"))
+    faltam.append(httpx.HTTPStatusError("400", request=recusa.request, response=recusa))
+    assert ia.de_outro_jeito(*pedido, lambda _f: (0, 1), 9.0) is None
+
+
+def _levantar(erro):
+    raise erro
 
 
 def test_palavra_cortada_no_fim_da_linha():

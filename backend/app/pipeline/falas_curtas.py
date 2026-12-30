@@ -98,14 +98,14 @@ _SONS = re.compile(
 _JA = {
     "はい": "Sim", "いいえ": "Não", "え": "Hã", "えっ": "Hã", "うん": "Uhum", "ううん": "Não",
     "なに": "O quê", "何": "O quê", "なんで": "Por quê", "本当": "Sério", "ほんと": "Sério",
-    "ちょっと": "Ei", "ありがとう": "Obrigado", "ごめん": "Desculpa", "ごめんなさい": "Desculpa",
+    "ちょっと": "Ei", "ありがとう": "Valeu", "ごめん": "Desculpa", "ごめんなさい": "Desculpa",
     "すみません": "Com licença", "待って": "Espera", "やめて": "Para", "そう": "É mesmo",
     "なるほど": "Entendi", "よし": "Certo", "あ": "Ah", "ああ": "Ah", "おい": "Ei",
 }
 _KO = {
     "네": "Sim", "예": "Sim", "응": "Uhum", "아니": "Não", "아니요": "Não", "뭐": "O quê",
     "왜": "Por quê", "진짜": "Sério", "정말": "Sério", "아": "Ah", "어": "Hã", "헐": "Caramba",
-    "고마워": "Obrigado", "감사합니다": "Obrigado", "미안": "Desculpa", "미안해": "Desculpa",
+    "고마워": "Valeu", "감사합니다": "Agradeço", "미안": "Desculpa", "미안해": "Desculpa",
     "죄송합니다": "Desculpe", "잠깐": "Espera", "잠깐만": "Espera aí", "야": "Ei", "그래": "Tá bom",
 }
 _LISTAS = {"en": _EN, "ja": _JA, "ko": _KO}

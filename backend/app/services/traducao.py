@@ -11,6 +11,7 @@ Toda tradução passa pela conferência (pipeline/conferencia.py): a que sai com
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -19,7 +20,7 @@ from sqlalchemy.orm import selectinload
 from app.core.db import SessionLocal
 from app.core.texto import plural
 from app.models.tabelas import Bloco, Capitulo, Pagina, Termo
-from app.pipeline import conferencia, falas_curtas, glossario_auto, ia_local, portugues, preparo
+from app.pipeline import conferencia, falas_curtas, glossario_auto, ia_local, jeitos_prontos, portugues, preparo, quem_fala
 from app.pipeline import traducao as motor
 from app.pipeline.correcao_ocr import corrigir_texto_lido
 from app.pipeline.dicionario import palavras, sem_acentos
@@ -461,6 +462,7 @@ def _traduzir_com_ia(tarefa_id: str, capitulo_id: int, dados: _Capitulo, ia: ia_
                 )
                 antes = contexto[ia_local.janela(len(contexto)) :]
                 respostas = _traduzir_grupo(ia, grupo, a_fazer, antes, glossario, dados.idioma)
+                respostas |= _sem_dizer_quem_fala(ia, grupo, respostas, traducoes, antes, glossario, dados.idioma)
                 # Nem ela conseguiu: fica a tradução que já existia (senão o app tentaria toda vez que abre).
                 respostas = {i: _Resposta(traducoes[i], []) for i in a_fazer if traducoes[i]} | respostas
                 prontas.update(respostas)
@@ -539,6 +541,97 @@ def _traduzir_grupo(
     return {i: r for i, r in respostas.items() if i in a_fazer}
 
 
+# Numa linha antes da fala, no mesmo pedido. Em 46 falas que dependem de quem fala, a palavra saiu certa em 40; com a dica
+# em separado, como fala anterior, em 21.
+_SOU_MULHER = "I'm a woman."
+# Quanto o outro jeito pode ser menos provável que o primeiro, para o tradutor (logaritmo natural). Além disso as frases
+# saem estranhas ("eu tinha nervosismo"). "Obrigado" é tão mais comum que todo o resto que precisa de mais folga.
+PERDA = 6.0
+PERDA_DO_OBRIGADO = 10.0
+# Na mesma medida: se o masculino era quase tão provável quanto o feminino que saiu, ele está em dúvida. Nos dois homens que
+# saíram com "OBRIGADA" (24 capítulos), a diferença era de 0,4 e 0,5; em 17 das 19 mulheres, de 1,2 para cima.
+DUVIDA = 1.0
+
+
+def _sem_dizer_quem_fala(
+    ia: ia_local.TradutorIA, grupo: list[_Fala], respostas: dict[int, _Resposta], traducoes: dict[int, str | None],
+    antes: list[tuple[str, str]], glossario: _GlossarioDaIA, idioma: str,
+) -> dict[int, _Resposta]:
+    """"THANK YOU." não diz se quem fala é homem ou mulher, e o tradutor punha "OBRIGADO" até nas falas delas. Na dúvida,
+    a fala fica de um jeito que serve para os dois ("AGRADEÇO"), se houver um que soe bem."""
+    ditas = traducoes | {i: r.texto for i, r in respostas.items()}
+    novas = {}
+    for k, fala in enumerate(grupo):
+        if fala.id in respostas and quem_fala.palavras_de_quem_fala(fala.texto, ditas[fala.id]):
+            nova = _de_outro_jeito(ia, grupo, k, ditas, antes, glossario, idioma)
+            if nova is not None:
+                novas[fala.id], ditas[fala.id] = nova, nova.texto
+    return novas
+
+
+def _de_outro_jeito(
+    ia: ia_local.TradutorIA, grupo: list[_Fala], k: int, ditas: dict[int, str | None], antes: list[tuple[str, str]],
+    glossario: _GlossarioDaIA, idioma: str,
+) -> _Resposta | None:
+    """A fala número `k` do grupo sem dizer se quem fala é homem ou mulher: um jeito pronto ou, para as outras palavras, o
+    que o tradutor achar. O feminino ele só põe com algum motivo (certo em 20 de 21): a fala fica assim, a menos que ele
+    esteja em dúvida, e também se foi isso que saiu ao reler uma que não tem outro jeito. None = fica como está."""
+    fala, de_antes = grupo[k], ditas[grupo[k].id]
+    achadas = quem_fala.palavras_de_quem_fala(fala.texto, de_antes).values()
+    if any(sem_acentos(p).lower() in glossario.palavras for p in achadas):  # a usuária escolheu essa palavra
+        return None
+    feitas = [f for f in grupo[:k] if ditas[f.id]]
+    ate_aqui = _como_contexto(feitas, [ditas[f.id] for f in feitas], glossario)
+
+    def procurar(onde_trocar: Callable[[str], tuple[int, int] | None], perda: float) -> str | None:
+        prontas = ate_aqui[1].split("\n") if feitas else []
+        return ia.de_outro_jeito([f.preparado for f in (*feitas, *grupo[k:])], prontas, antes, onde_trocar, perda)
+
+    def onde_seria_homem(saida: str) -> tuple[int, int] | None:
+        return None if quem_fala.no_masculino(fala.texto, saida) else quem_fala.onde_diz_quem_fala(fala.texto, saida)
+
+    if quem_fala.so_no_feminino(fala.texto, de_antes):
+        if procurar(onde_seria_homem, DUVIDA) is None:
+            return None
+        de_antes = quem_fala.dita_por_homem(fala.texto, de_antes)
+    palavras = quem_fala.no_masculino(fala.texto, de_antes)
+    if not palavras:
+        return None
+
+    def serve(nova: str) -> bool:
+        return quem_fala.serve_para_os_dois(fala.texto, de_antes, nova)
+
+    def boa(nova: str) -> bool:
+        return quem_fala.bem_escrita(fala.texto, de_antes, nova)
+
+    def conferida(saida: str) -> tuple[_Resposta, bool]:
+        avaliada = _avaliar(fala.preparado, ia_local.arrumar(fala.preparado, saida), glossario, idioma)
+        resposta = _terminar(fala, avaliada, glossario)
+        return resposta, avaliada.boa and boa(resposta.texto)
+
+    if palavras != {"obrigado"}:  # esta é sempre de quem fala
+        juntas = ia.traduzir_juntas([_SOU_MULHER, fala.preparado], [*antes, ate_aqui] if feitas else antes)
+        if juntas and not (palavras := quem_fala.dependem_de_quem_fala(fala.texto, de_antes, juntas[1])):
+            # Ou a palavra não é de quem fala ("o treino era duro"), ou, dita por ela, já saiu de um jeito que serve.
+            dela, sem_problema = conferida(juntas[1])
+            return dela if sem_problema and serve(dela.texto) else None
+    pronta = jeitos_prontos.jeito_pronto(fala.texto, falas_curtas.tirar_gagueira(de_antes))
+    if pronta and serve(pronta) and boa(pronta):
+        pronta = falas_curtas.gaguejar(pronta, fala.texto)
+        return _Resposta(pronta, conferencia.alertas(fala.preparado, pronta, idioma, glossario.palavras))
+    vistas: dict[str, tuple[_Resposta, bool]] = {}  # a primeira é a mais provável
+
+    def onde_trocar(saida: str) -> tuple[int, int] | None:
+        resposta, sem_problema = vistas[saida] = conferida(saida)
+        return None if sem_problema and serve(resposta.texto) else quem_fala.onde_trocar(fala.texto, saida)
+
+    saida = procurar(onde_trocar, PERDA_DO_OBRIGADO if palavras == {"obrigado"} else PERDA)
+    if saida is not None:
+        return vistas[saida][0]
+    primeira, sem_problema = next(iter(vistas.values()), (None, False))
+    return primeira if sem_problema and quem_fala.so_no_feminino(fala.texto, primeira.texto) else None
+
+
 def _terminar_pedacos(
     falas: list[_Fala], pendentes: set[int], traducoes: dict[int, str | None]
 ) -> dict[int, _Resposta]:
@@ -572,8 +665,9 @@ def _acertar_personagens(
         antes = [_como_contexto(vizinhas, [traducoes[f.id] for f in vizinhas], glossario)] if vizinhas else []
         resposta = _traduzir_fala(ia, fala, antes, glossario, idioma)
         if resposta is not None:
-            respostas[fala.id] = resposta
-            traducoes[fala.id] = resposta.texto
+            refeita = {fala.id: resposta}
+            respostas |= refeita | _sem_dizer_quem_fala(ia, [fala], refeita, traducoes, antes, glossario, idioma)
+            traducoes[fala.id] = respostas[fala.id].texto
     return respostas
 
 

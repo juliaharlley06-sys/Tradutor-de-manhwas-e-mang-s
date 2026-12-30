@@ -202,7 +202,7 @@ def tratamento_certo(original: str, traducao: str) -> str:
     if bool(com_a_pessoa) != bool(da_pessoa):
         errado, certo = ("sua", "vossa") if com_a_pessoa else ("vossa", "sua")
         traducao = re.sub(
-            rf"\b{errado}(?=\s+{_NOBREZA}\b)", lambda m: _na_caixa_de(m[0], certo), traducao, flags=re.IGNORECASE
+            rf"\b{errado}(?=\s+{_NOBREZA}\b)", lambda m: na_caixa_de(m[0], certo), traducao, flags=re.IGNORECASE
         )
     for nome in re.findall(r"\blady\s+([^\W\d_]+)", original, re.IGNORECASE):
         traducao = re.sub(
@@ -244,11 +244,11 @@ _AO_PE_DA_LETRA = [
 def sem_pe_da_letra(original: str, traducao: str) -> str:
     for no_original, errado, certo in _AO_PE_DA_LETRA:
         if no_original.search(original):
-            traducao = errado.sub(lambda m, c=certo: _na_caixa_de(m[0], m.expand(c)), traducao)
+            traducao = errado.sub(lambda m, c=certo: na_caixa_de(m[0], m.expand(c)), traducao)
     return traducao
 
 
-def _na_caixa_de(modelo: str, palavra: str) -> str:
+def na_caixa_de(modelo: str, palavra: str) -> str:
     return palavra.upper() if modelo.isupper() else palavra.capitalize() if modelo[0].isupper() else palavra
 
 
