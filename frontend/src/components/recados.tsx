@@ -338,8 +338,9 @@ function recadoDaFila(
   const recente = fila.recentes[0];
   const leitura = obras.find((obra) => obra.id === recente?.obra_id)?.leitura;
   if (recente?.estado !== "concluida" || !leitura) return null;
-  const { para_baixar, com_ela, no_ipad } = leitura;
-  const noIpad = no_ipad && com_ela!.ids.includes(recente.capitulo_id);
+  const { para_baixar, a_caminho, com_ela, no_ipad, vao_sozinhos } = leitura;
+  const indo = a_caminho?.ids.includes(recente.capitulo_id);
+  const noIpad = indo || (no_ipad && com_ela!.ids.includes(recente.capitulo_id));
   if (!noIpad && !para_baixar?.ids.includes(recente.capitulo_id)) return null;
   const chave = `${noIpad ? "no-ipad" : "pronto"}:${recente.capitulo_id}`;
   return {
@@ -348,10 +349,10 @@ function recadoDaFila(
     texto: (
       <>
         O <Forte>capítulo {formatarNumero(recente.numero)}</Forte> de <Forte>{recente.obra_titulo}</Forte> ficou pronto
-        {noIpad && " e está indo para o seu iPad"}! <Carinha />
+        {noIpad && (indo ? " e está indo para o seu iPad" : " e já está no seu iPad")}! <Carinha />
       </>
     ),
-    botoes: no_ipad
+    botoes: noIpad || vao_sozinhos
       ? [{ rotulo: "Ok", aoClicar: () => fechar(chave) }]
       : [
           {

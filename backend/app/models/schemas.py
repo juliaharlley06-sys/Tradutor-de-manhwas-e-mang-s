@@ -87,9 +87,11 @@ class LeituraOut(BaseModel):
     situacao_escolhida: bool  # ela escolheu; False = o app decidiu
     lido_ate: float | None  # None = ainda não começou
     lido_ate_confirmado: bool  # False = palpite: o capítulo antes do primeiro que ela trouxe para o app
-    com_ela: CapitulosDaLista | None  # já baixados, ainda não lidos
+    com_ela: CapitulosDaLista | None  # já baixados ou no iPad, ainda não lidos
     no_ipad: bool  # foi o app que os pôs lá (services/no_ipad.py)
-    para_baixar: CapitulosDaLista | None  # prontos, ainda não baixados
+    a_caminho: CapitulosDaLista | None  # o iCloud os está mandando, ou eles esperam a vez
+    para_baixar: CapitulosDaLista | None  # prontos, ainda não baixados nem a caminho
+    vao_sozinhos: bool  # os próximos também vão para o iPad, sem ela baixar
     em_preparo: int  # no app, ainda sem a tradução pronta
     em_duvida: list[CapituloEmDuvida]  # não lidos, e as páginas podem estar fora do lugar ou faltar
     ultimo_no_app: float | None
@@ -153,7 +155,7 @@ class CapituloResumo(BaseModel):
     textos_para_conferir: int  # traduções com alerta "Conferir" ainda não conferidas
     segundos_estimados: int = 0  # quanto falta para o capítulo ficar pronto (0 = pronto)
     capa_url: str | None
-    no_ipad: bool  # o app o pôs lá, e ela ainda não o apagou
+    no_ipad: bool  # o app o mandou, ele chegou, e ela ainda não o apagou
     ordem: OrdemOut | None  # das páginas; None = nada diz se está certa
     criado_em: datetime
 
@@ -550,6 +552,7 @@ class NoIpadOut(BaseModel):
     ocupado: int
     capitulos: int  # quantos estão lá
     subindo: int  # desses, quantos o iCloud ainda não mandou: só existem neste computador
+    na_vez: int  # quantos vão em seguida, quando o iCloud mandar os que estão subindo
     sem_espaco: int  # quantos esperam ela ler os que estão lá
     mandando: IndoParaOIpad | None
     mudancas: int  # muda quando um capítulo vai ou sai (a tela sabe que precisa olhar de novo)

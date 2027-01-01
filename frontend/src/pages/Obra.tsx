@@ -186,6 +186,7 @@ export function Obra() {
   const dados = obra.data;
   const { capitulos, leitura } = dados;
   const comEla = new Set(leitura.com_ela?.ids);
+  const aCaminho = new Set(leitura.a_caminho?.ids);
   const marcaDoCapitulo = (c: CapituloResumo): MarcaDeLeitura | null =>
     leitura.lido_ate !== null && c.numero <= leitura.lido_ate
       ? "lido"
@@ -193,7 +194,9 @@ export function Obra() {
         ? "no iPad"
         : comEla.has(c.id)
           ? "já baixado"
-          : null;
+          : aCaminho.has(c.id)
+            ? "a caminho do iPad"
+            : null;
   // "Processar todos os que faltam": com páginas, ainda não prontos, fora da fila e sem nada rodando agora.
   const idsNaFila = new Set(itensFila.map((item) => item.capitulo_id));
   const faltam = capitulos.filter(
@@ -623,10 +626,10 @@ export function Obra() {
   );
 }
 
-/** Ela já leu o capítulo, o app o pôs no iPad ou ela o baixou para ler. */
-type MarcaDeLeitura = "lido" | "no iPad" | "já baixado";
+/** Ela já leu o capítulo, ele está no iPad (ou a caminho) ou ela o baixou para ler. */
+type MarcaDeLeitura = "lido" | "no iPad" | "a caminho do iPad" | "já baixado";
 
-const ICONES_DA_MARCA = { lido: IconeVisto, "no iPad": IconeIpad, "já baixado": IconeBaixar };
+const ICONES_DA_MARCA = { lido: IconeVisto, "no iPad": IconeIpad, "a caminho do iPad": IconeIpad, "já baixado": IconeBaixar };
 
 /** O capítulo está na fila de processamento: sendo processado agora ou esperando a vez. */
 type NaFila = {

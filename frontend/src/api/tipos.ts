@@ -46,12 +46,16 @@ export interface LeituraDaObra {
   lido_ate: number | null;
   /** false = é só um palpite (o capítulo antes do primeiro que ela trouxe para o app): vale a pena confirmar. */
   lido_ate_confirmado: boolean;
-  /** Já baixados, e ela ainda não leu. */
+  /** Já baixados ou no iPad, e ela ainda não leu. */
   com_ela: CapitulosDaLista | null;
   /** Foi o app que pôs os `com_ela` no iPad: isso não diz nada do que ela já leu. */
   no_ipad: boolean;
-  /** Prontos (traduzidos) e ainda não baixados. */
+  /** O iCloud os está mandando para o iPad, ou eles esperam a vez. */
+  a_caminho: CapitulosDaLista | null;
+  /** Prontos (traduzidos), ainda não baixados nem a caminho do iPad. */
   para_baixar: CapitulosDaLista | null;
+  /** Os próximos desta obra também vão para o iPad, sem ela baixar. */
+  vao_sozinhos: boolean;
   /** Quantos estão no app ainda sem a tradução pronta. */
   em_preparo: number;
   /** Ela ainda não leu, e podem estar com páginas fora do lugar ou faltando. */
@@ -225,6 +229,8 @@ export interface NoIpad {
   capitulos: number;
   /** Desses, quantos o iCloud ainda não mandou: só existem neste computador. */
   subindo: number;
+  /** Quantos vão em seguida, quando o iCloud mandar os que estão subindo. */
+  na_vez: number;
   /** Quantos esperam ela ler os que estão lá. */
   sem_espaco: number;
   mandando: { obra_titulo: string; numero: number } | null;
@@ -297,7 +303,7 @@ export interface CapituloResumo {
    * enquanto ela não fica pronta, a primeira página.
    */
   capa_url: string | null;
-  /** O app o pôs no iPad, e ela ainda não o apagou de lá. */
+  /** O app o mandou para o iPad, ele chegou, e ela ainda não o apagou de lá. */
   no_ipad: boolean;
   /** null = nada diz se as páginas estão em ordem. */
   ordem: OrdemDasPaginas | null;

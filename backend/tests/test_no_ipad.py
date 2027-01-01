@@ -66,6 +66,16 @@ def _mudar(numero: float, **campos) -> None:
         db.commit()
 
 
+def _marcas(client, obra_id: int) -> list[bool]:
+    return [c["no_ipad"] for c in client.get(f"/api/obras/{obra_id}").json()["capitulos"]]
+
+
+def _grupos(client, obra_id: int) -> dict[str, int]:
+    """Quantos capítulos estão com ela, a caminho ou esperando ela baixar."""
+    leitura = _leitura(client, obra_id)
+    return {nome: leitura[nome]["quantos"] for nome in ("com_ela", "a_caminho", "para_baixar") if leitura[nome]}
+
+
 def _pagina(numero: float, **campos) -> None:
     with SessionLocal() as db:
         pagina = db.scalar(select(Pagina).join(Capitulo).where(Capitulo.numero == numero))
@@ -81,9 +91,13 @@ def test_os_prontos_vao_e_ficam_com_ela(client):
     _mudar(12.5, titulo="A carta")
     no_ipad.arrumar()
     assert _la() == ["O farol volta/Capítulo 11.cbz", "O farol volta/Capítulo 12.5 - A carta.cbz"]
+    assert _grupos(client, obra_id) == {"a_caminho": 2} and _marcas(client, obra_id) == [False, False]
+    mudancas = client.get("/api/no-ipad").json()["mudancas"]
+    no_ipad.ver_o_icloud()  # já mandou
+    assert _grupos(client, obra_id) == {"com_ela": 2} and _marcas(client, obra_id) == [True, True]
     leitura = _leitura(client, obra_id)
-    assert (leitura["com_ela"]["quantos"], leitura["no_ipad"], leitura["para_baixar"]) == (2, True, None)
-    assert [c["no_ipad"] for c in client.get(f"/api/obras/{obra_id}").json()["capitulos"]] == [True, True]
+    assert leitura["no_ipad"] and leitura["vao_sozinhos"]
+    assert client.get("/api/no-ipad").json()["mudancas"] == mudancas + 1  # a tela olha de novo
     assert _no_diario() == []  # ela não fez nada
     with zipfile.ZipFile(ICLOUD / no_ipad.NOME / _la()[0]) as cbz:
         assert "ComicInfo.xml" in cbz.namelist()
@@ -328,11 +342,12 @@ def test_o_arquivo_que_ela_mudou_nao_e_do_app(client):
 def test_o_que_ela_apaga_no_ipad_so_volta_se_ela_ligar_de_novo(client):
     obra_id = _obra(client, 1, 2)
     no_ipad.arrumar()
+    no_ipad.ver_o_icloud()
     (ICLOUD / no_ipad.NOME / _la()[0]).unlink()
     no_ipad.arrumar()
     assert _la() == ["A obra/Capítulo 2.cbz"]
-    assert [c["no_ipad"] for c in client.get(f"/api/obras/{obra_id}").json()["capitulos"]] == [False, True]
-    assert _leitura(client, obra_id)["com_ela"]["quantos"] == 2  # ela pode ter lido: o Mochi pergunta
+    assert _marcas(client, obra_id) == [False, True]
+    assert _grupos(client, obra_id) == {"com_ela": 2}  # ela pode ter lido: o Mochi pergunta
     for ligado in (False, True):
         client.patch("/api/configuracoes", json={"no_ipad": ligado})
         no_ipad.arrumar()
@@ -383,6 +398,7 @@ def test_um_com_o_mesmo_nome_que_ela_pos_la_fica(client):
     (ICLOUD / no_ipad.NOME / "A obra").mkdir(parents=True)
     (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").write_bytes(b"dela")
     no_ipad.arrumar()
+    assert _grupos(client, obra_id) == {"com_ela": 1}
     _li(client, obra_id, 1)
     no_ipad.arrumar()
     assert (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").read_bytes() == b"dela"
@@ -392,6 +408,7 @@ def test_o_que_sai_do_app_continua_no_ipad(client):
     """Ela pode tirar do computador para abrir espaço, e ainda não ter lido."""
     obra_id = _obra(client, 1, 2)
     no_ipad.arrumar()
+    no_ipad.ver_o_icloud()
     with SessionLocal() as db:
         um, dois = db.scalars(select(Capitulo.id).order_by(Capitulo.numero))
     client.delete(f"/api/capitulos/{dois}")
@@ -486,6 +503,108 @@ def test_quando_o_icloud_para_o_app_avisa(client, monkeypatch, relogio):
     assert client.get("/api/no-ipad").json()["subindo"] == 0 and _problema(client) is None
     relogio(no_ipad.PARADO * 2)
     assert _problema(client) is None  # parado porque não falta nada
+
+
+def test_so_esta_com_ela_o_que_o_icloud_ja_mandou(client, monkeypatch, relogio):
+    obra_id = _obra(client, 1, 2, 3)
+    subiram = {"Capítulo 1.cbz"}
+    monkeypatch.setattr(icloud, "subiu", lambda arquivo: arquivo.name in subiram)
+    no_ipad.arrumar()
+    relogio(30)
+    assert _grupos(client, obra_id) == {"com_ela": 1, "a_caminho": 2} and _marcas(client, obra_id) == [True, False, False]
+    assert _leitura(client, obra_id)["vao_sozinhos"] is True
+    mudancas = client.get("/api/no-ipad").json()["mudancas"]
+    relogio(no_ipad.PARADO)  # ele parou: enquanto não volta, ela pode baixar os outros
+    assert _grupos(client, obra_id) == {"com_ela": 1, "para_baixar": 2}
+    assert _leitura(client, obra_id)["vao_sozinhos"] is False
+    assert client.get("/api/no-ipad").json()["mudancas"] == mudancas + 1
+    _baixar(client, obra_id, 2)
+    no_ipad.arrumar()
+    assert _grupos(client, obra_id) == {"com_ela": 2, "para_baixar": 1} and _numeros() == [1, 2, 3]
+    subiram.update(("Capítulo 2.cbz", "Capítulo 3.cbz"))  # voltou
+    relogio(30)
+    assert _grupos(client, obra_id) == {"com_ela": 3} and _leitura(client, obra_id)["vao_sozinhos"] is True
+
+
+def test_o_que_some_antes_de_chegar_ela_pode_baixar(client, monkeypatch):
+    obra_id = _obra(client, 1, 2)
+    monkeypatch.setattr(icloud, "subiu", lambda _arquivo: False)
+    no_ipad.arrumar()
+    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").unlink()
+    no_ipad.arrumar()
+    no_ipad.ver_o_icloud()
+    assert _la() == ["A obra/Capítulo 2.cbz"] and _grupos(client, obra_id) == {"a_caminho": 1, "para_baixar": 1}
+    shutil.rmtree(ICLOUD)  # ela tirou o iCloud do computador
+    no_ipad.ver_o_icloud()
+    assert _grupos(client, obra_id) == {"para_baixar": 2}
+
+
+def test_vao_poucos_de_cada_vez_na_ordem(client, monkeypatch):
+    """Com muitos na pasta, o iCloud os manda fora de ordem: ela veria o 5 no iPad antes do 1."""
+    subiram: set[str] = set()
+    monkeypatch.setattr(icloud, "subiu", lambda arquivo: arquivo.name in subiram)
+    obra_id = _obra(client, 1, 2, 3, 4, 5, 6)
+
+    def olhar() -> tuple[int, int, int]:
+        no_ipad.arrumar()
+        no_ipad.ver_o_icloud()
+        estado = client.get("/api/no-ipad").json()
+        return estado["capitulos"], estado["subindo"], estado["na_vez"]
+
+    assert olhar() == (3, 3, 3) and _numeros() == [1, 2, 3]
+    assert _grupos(client, obra_id) == {"a_caminho": 6}
+    mudancas = client.get("/api/no-ipad").json()["mudancas"]
+    assert olhar() == (3, 3, 3) and client.get("/api/no-ipad").json()["mudancas"] == mudancas  # nada mudou
+    subiram.add("Capítulo 1.cbz")
+    assert olhar() == (4, 3, 2) and _numeros() == [1, 2, 3, 4]
+    assert _grupos(client, obra_id) == {"com_ela": 1, "a_caminho": 5}
+    subiram.update(f"Capítulo {n}.cbz" for n in (2, 3, 4))
+    assert olhar() == (6, 2, 0)
+    configuracoes.escolher_opcao("no_ipad", False)  # os que já estão na pasta ainda chegam
+    assert olhar() == (6, 2, 0) and _grupos(client, obra_id) == {"com_ela": 4, "a_caminho": 2}
+
+
+def test_os_que_esperam_a_vez_sao_para_baixar_se_ela_desliga(client, monkeypatch):
+    monkeypatch.setattr(icloud, "subiu", lambda _arquivo: False)
+    obra_id = _obra(client, 1, 2, 3, 4, 5)
+    no_ipad.arrumar()
+    assert _grupos(client, obra_id) == {"a_caminho": 5}
+    client.patch("/api/configuracoes", json={"no_ipad": False})
+    no_ipad.arrumar()
+    assert _grupos(client, obra_id) == {"a_caminho": 3, "para_baixar": 2}
+
+
+def test_os_que_a_versao_de_antes_pos_todos_juntos_vao_de_novo_na_ordem(client, monkeypatch):
+    obra_id = _obra(client, *range(1, 9))
+    no_ipad.arrumar()
+    for numero in range(1, 9):
+        _mudar(numero, baixado_em=datetime.now())
+    monkeypatch.setattr(icloud, "subiu", lambda arquivo: arquivo.name == "Capítulo 5.cbz")
+    tirar = no_ipad._tirar
+
+    def um_esta_aberto(raiz, la):
+        if "7" in la.arquivo:
+            raise PermissionError("o iCloud está com ele aberto")
+        tirar(raiz, la)
+
+    monkeypatch.setattr(no_ipad, "_tirar", um_esta_aberto)
+    configuracoes.marcar_versao_feita("poucos_por_vez", 0)
+    no_ipad.rever_os_de_antes()
+    assert _numeros() == [5, 7] and _la() == ["A obra/Capítulo 5.cbz", "A obra/Capítulo 7.cbz"]
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 5, 7]
+    assert _grupos(client, obra_id) == {"com_ela": 1, "a_caminho": 7}
+    no_ipad.rever_os_de_antes()  # só da primeira vez
+    assert _numeros() == [1, 2, 5, 7]
+
+
+def test_desligado_os_proximos_nao_vao_sozinhos(client):
+    obra_id = _obra(client, 1)
+    no_ipad.arrumar()
+    no_ipad.ver_o_icloud()
+    configuracoes.escolher_opcao("no_ipad", False)
+    leitura = _leitura(client, obra_id)
+    assert (leitura["no_ipad"], leitura["vao_sozinhos"]) == (True, False)
 
 
 def test_o_computador_dormindo_nao_conta_como_parado(client, monkeypatch, relogio):

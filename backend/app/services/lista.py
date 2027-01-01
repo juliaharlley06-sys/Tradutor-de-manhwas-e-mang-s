@@ -1,7 +1,7 @@
 """A lista de leitura: até onde ela leu cada obra, o que já está com ela e quanto falta.
 
 Ela lê no iPad, e o app não vê a leitura: vê o que ela baixa, ou o que ele mesmo põe lá (services/no_ipad.py). Por isso:
-- o capítulo baixado fica "com ela" (`Capitulo.baixado_em`) até ser contado como lido;
+- o capítulo baixado, ou que o iCloud já mandou, fica "com ela" (`Capitulo.baixado_em`) até ser contado como lido;
 - `Obra.lido_ate` muda quando ela diz até onde leu, ou sozinho: baixar os próximos em outro dia quer dizer que os de
   antes já foram lidos.
 

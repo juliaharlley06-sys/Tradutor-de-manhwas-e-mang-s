@@ -174,7 +174,7 @@ function CapitulosNoIpad({ opcoes }: { opcoes?: Opcoes }) {
 function OQueEstaLa({ noIpad, ligado }: { noIpad: NoIpad; ligado: boolean }) {
   const mudar = useMudarNoIpad();
   const abrir = useAbrirPastaDoIpad();
-  const { capitulos, subindo, ocupado, mandando, sem_espaco, problema } = noIpad;
+  const { capitulos, subindo, na_vez, ocupado, mandando, sem_espaco, problema } = noIpad;
   // Troca na hora; se não der para guardar, volta ao que era.
   const { formato, espaco } = mudar.isPending ? { ...noIpad, ...mudar.variables } : noIpad;
   const escolher = (dados: Parameters<typeof mudar.mutate>[0]) => mudar.mutate(dados, { onError: avisarErro });
@@ -200,8 +200,9 @@ function OQueEstaLa({ noIpad, ligado }: { noIpad: NoIpad; ligado: boolean }) {
           )}
           {subindo > 0 && !problema && (
             <p>
-              O iCloud ainda {subindo === capitulos ? "não mandou nenhum" : `está mandando ${subindo} deles`}: deixe o
-              computador ligado.
+              O iCloud ainda {subindo === capitulos ? "não mandou nenhum" : `está mandando ${subindo} deles`}
+              {na_vez > 0 && `, e mais ${na_vez} ${na_vez === 1 ? "vai" : "vão"} em seguida, na ordem`}: deixe o computador
+              ligado.
             </p>
           )}
           {ligado && sem_espaco > 0 && (

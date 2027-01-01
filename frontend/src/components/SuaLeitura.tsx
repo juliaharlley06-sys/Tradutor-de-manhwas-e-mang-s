@@ -84,7 +84,7 @@ export function SuaLeitura({ obra, naFila }: PropsSuaLeitura) {
           {original && <p className="mt-3 text-sm leading-relaxed text-cacau">{original}</p>}
           <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">
             <AcaoDaObra obra={obra} aoAbrir={setJanela} naFila={naFila} naPagina />
-            {leitura.para_baixar && !leitura.no_ipad && acao !== "baixar" && (
+            {leitura.para_baixar && !leitura.vao_sozinhos && acao !== "baixar" && (
               <Botao variante="secundario" tamanho="sm" onClick={() => setJanela("baixar")}>
                 <IconeBaixar tamanho={17} />
                 Baixar {quaisCapitulos(leitura.para_baixar)}
@@ -211,7 +211,9 @@ function OndePegar({
 }
 
 /** Onde achar os capítulos no iPad e, se há prontos que não foram, o motivo. null = nada a dizer. */
-function useDoIpad({ situacao, no_ipad, para_baixar, faltando }: LeituraDaObra, aoContar: () => void): ReactNode {
+function useDoIpad(leitura: LeituraDaObra, aoContar: () => void): ReactNode {
+  const { situacao, a_caminho, para_baixar, faltando } = leitura;
+  const noIpad = leitura.no_ipad || a_caminho !== null;
   const ligado = useVaoParaOIpad();
   const semEspaco = (useNoIpad().data?.sem_espaco ?? 0) > 0;
   const deviamIr = ligado && para_baixar !== null && situacao !== "tempo" && situacao !== "terminei";
@@ -221,7 +223,7 @@ function useDoIpad({ situacao, no_ipad, para_baixar, faltando }: LeituraDaObra, 
       Me conte
     </button>
   );
-  const onde = no_ipad && (
+  const onde = noIpad && (
     <>
       app <strong className="font-medium text-espresso">Arquivos</strong>, em iCloud Drive › Tradutor de Manhwas, na pasta com
       o nome da obra.
@@ -229,11 +231,11 @@ function useDoIpad({ situacao, no_ipad, para_baixar, faltando }: LeituraDaObra, 
   );
   const porQue = falta ? (
     <>
-      {no_ipad ? maiuscula(buracos([falta])!) : buracos([falta])}, e os seguintes esperam, para você não pular nada. Já leu{" "}
+      {noIpad ? maiuscula(buracos([falta])!) : buracos([falta])}, e os seguintes esperam, para você não pular nada. Já leu{" "}
       {faixaPorExtenso(falta)}? {meConte}.
     </>
   ) : (
-    no_ipad && deviamIr && semEspaco && <>Os próximos entram no lugar dos que você já leu. {meConte} até onde.</>
+    noIpad && deviamIr && semEspaco && <>Os próximos entram no lugar dos que você já leu. {meConte} até onde.</>
   );
   if (!onde && !porQue) return null;
   return (

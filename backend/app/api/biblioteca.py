@@ -26,9 +26,11 @@ from app.services import (
     apagados,
     capas,
     catalogo,
+    configuracoes,
     diario,
     lista,
     meus_sites,
+    no_ipad,
     no_site,
     ordem_paginas,
     pasta_automatica,
@@ -174,7 +176,7 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         textos_para_conferir=sum(1 for b in para_traduzir if alertas_visiveis(b, sites)),
         segundos_estimados=tempo.segundos_estimados(capitulo),
         capa_url=_capa_capitulo(capitulo, paginas),
-        no_ipad=capitulo.no_ipad is not None and not capitulo.no_ipad.sumiu,
+        no_ipad=capitulo.baixado_em is not None and capitulo.no_ipad is not None and not capitulo.no_ipad.sumiu,
         ordem=_ordem(capitulo),
         criado_em=capitulo.criado_em,
     )
@@ -230,14 +232,17 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
     no_catalogo = json.loads(obra.catalogo_json) if obra.catalogo_json else None
     visto = lista.no_site(obra)
     nao_lidos = [*leitura.com_ela, *leitura.para_baixar, *leitura.em_preparo]
+    a_caminho, estao_la = [c for c in leitura.para_baixar if no_ipad.a_caminho(c)], any(c.no_ipad for c in leitura.com_ela)
     return schemas.LeituraOut(
         situacao=leitura.situacao,
         situacao_escolhida=obra.situacao is not None,
         lido_ate=None if leitura.lido_ate == lista.NADA else leitura.lido_ate,
         lido_ate_confirmado=obra.lido_ate is not None,
         com_ela=_na_lista(leitura.com_ela),
-        no_ipad=any(c.no_ipad for c in leitura.com_ela),
-        para_baixar=_na_lista(leitura.para_baixar),
+        no_ipad=estao_la,
+        a_caminho=_na_lista(a_caminho),
+        para_baixar=_na_lista([c for c in leitura.para_baixar if c not in a_caminho]),
+        vao_sozinhos=(estao_la or bool(a_caminho)) and no_ipad.anda() and configuracoes.opcao("no_ipad"),
         em_preparo=len(leitura.em_preparo),
         em_duvida=[
             schemas.CapituloEmDuvida(id=c.id, numero=c.numero, ordem=_ordem(c))

@@ -113,10 +113,11 @@ export function ateOndeLeu(l: LeituraDaObra): string | null {
 export function oQueTem(l: LeituraDaObra, naFila = 0): string[] {
   const pedacos: string[] = [];
   if (l.com_ela) pedacos.push(`${quaisCapitulos(l.com_ela)} ${l.no_ipad ? "no seu iPad" : "com você"}`);
+  if (l.a_caminho) pedacos.push(`${quaisCapitulos(l.a_caminho)} a caminho do iPad`);
   if (l.para_baixar) {
     const prontos = `${l.para_baixar.quantos} ${l.para_baixar.quantos === 1 ? "pronto" : "prontos"}`;
-    // Com palpite, ela pode já ter lido; e, se os de antes estão no iPad, estes vão sozinhos.
-    pedacos.push(ePalpite(l) || l.no_ipad ? `${prontos} aqui` : `${prontos} para baixar`);
+    // Com palpite, ela pode já ter lido.
+    pedacos.push(ePalpite(l) || l.vao_sozinhos ? `${prontos} aqui` : `${prontos} para baixar`);
   }
   const preparando = Math.min(naFila, l.em_preparo);
   if (preparando > 0) pedacos.push(`${preparando} na fila`);
@@ -158,7 +159,8 @@ export function duvidaDasPaginas({ motivo, quantas }: OrdemDasPaginas): string {
 export function fracoesDaBarra(l: LeituraDaObra): { lido: number; aqui: number } | null {
   const total = Math.max(l.ultimo_lancado ?? 0, l.ultimo_no_app ?? 0, l.lido_ate ?? 0);
   const lidos = Math.max(0, l.lido_ate ?? 0);
-  const aqui = (l.com_ela?.quantos ?? 0) + (l.para_baixar?.quantos ?? 0) + l.em_preparo;
+  const comEla = (l.com_ela?.quantos ?? 0) + (l.a_caminho?.quantos ?? 0);
+  const aqui = comEla + (l.para_baixar?.quantos ?? 0) + l.em_preparo;
   if (total <= 0 || lidos + aqui === 0) return null;
   const lido = Math.min(1, lidos / total);
   return { lido, aqui: Math.min(1 - lido, aqui / total) };
@@ -190,10 +192,10 @@ export type AcaoDaObra = "baixar" | "li" | "preparar" | "buscar" | "link" | "par
 export function acaoDaObra({ leitura: l }: ObraResumo): AcaoDaObra {
   if (l.situacao === "terminei") return l.catalogo ? "parecidas" : null;
   if (ePalpite(l)) return "li";
-  // Se o próximo que ela ia ler falta aqui, antes dos seguintes vale ir buscar. E os do iPad vão sozinhos.
+  // Se o próximo que ela ia ler falta aqui, antes dos seguintes vale ir buscar.
   const buscarAntes = l.site_url !== null && faltaAntes(l);
-  if (l.para_baixar && !l.no_ipad && !buscarAntes) return "baixar";
-  if (l.com_ela) return "li";
+  if (l.para_baixar && !l.vao_sozinhos && !buscarAntes) return "baixar";
+  if (l.com_ela || l.a_caminho) return "li";
   if (l.em_preparo > 0) return "preparar";
   return l.site_url ? "buscar" : "link";
 }
