@@ -324,7 +324,7 @@ def atualizar_obra(obra_id: int, dados: schemas.ObraAtualizar, db: Session = Dep
         if campo in enviados:
             setattr(obra, campo, getattr(dados, campo))
     if "site_url" in enviados:
-        obra.site_url = sites.arrumar(dados.site_url) if (dados.site_url or "").strip() else None
+        obra.site_url = sites.colado(dados.site_url) if (dados.site_url or "").strip() else None
         if obra.site_url is None and (dados.site_url or "").strip():
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Isto não parece o link de um site.")
     if "situacao" in enviados:

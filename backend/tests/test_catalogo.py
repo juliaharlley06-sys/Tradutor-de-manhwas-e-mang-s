@@ -246,6 +246,10 @@ def test_sem_a_capa_a_obra_e_ligada_do_mesmo_jeito(client, falso):
     falso.por(_serie(7, "Glass Flower", image={"url": {"original": None}}))
     obra = client.post("/api/obras", json={"titulo": "Flor de Vidro", "serie_id": 7}).json()
     assert (obra["capa_url"], obra["leitura"]["catalogo"]["titulo"]) == (None, "Glass Flower")
+    falso.por(_serie(7, "Glass Flower"))  # agora ela vem
+    _passou(obra["id"], timedelta(hours=13))
+    catalogo.conferir_lancamentos()
+    assert client.get(client.get(f"/api/obras/{obra['id']}").json()["capa_url"]).status_code == 200
 
 
 # ---------- Capítulos novos ----------
@@ -379,6 +383,24 @@ def test_pagina_da_obra_e_nome_no_link(link, obra, nome):
     assert sites.pagina_da_obra(link) == obra
     if obra:
         assert sites.nome_no_link(link) == nome
+
+
+@pytest.mark.parametrize(
+    ("link", "esperado"),
+    [
+        ("site.com/series/glass-flower/chapter-12/", "https://site.com/series/glass-flower"),
+        ("https://site.com/series/12345/cap%C3%ADtulo-2?estilo=lista", "https://site.com/series/12345"),
+        ("https://site.com/manga/12345", "https://site.com/manga/12345"),
+        ("https://site.com/glass-flower-chapter-12/", "https://site.com/glass-flower-chapter-12/"),
+        ("https://site.com/series/glass-flower/?ordem=nova", "https://site.com/series/glass-flower/?ordem=nova"),
+        ("https://site.com", "https://site.com"),
+        ("glass flower", None),
+    ],
+)
+def test_link_colado_com_um_capitulo_aberto(link, esperado):
+    from app.pipeline import sites
+
+    assert sites.colado(link) == esperado
 
 
 def test_nome_para_procurar(client):

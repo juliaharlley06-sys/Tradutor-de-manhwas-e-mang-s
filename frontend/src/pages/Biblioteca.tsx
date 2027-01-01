@@ -1,32 +1,38 @@
-import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { useCopias, useCriarObra, useObras } from "../api/consultas";
+import { useState } from "react";
+import { useCopias, useObras } from "../api/consultas";
 import { Botao } from "../components/Botao";
-import { CartaoObra, CartaoObraEsqueleto } from "../components/CartaoObra";
-import { DialogoTitulo } from "../components/DialogoTitulo";
 import { EstadoComMascote, EstadoErro } from "../components/Estados";
-import { IconeMais } from "../components/Icones";
+import { IconeCapas, IconeLista, IconeMais } from "../components/Icones";
+import { JanelasDaObra, type Janela } from "../components/JanelasDaObra";
 import { Layout, TituloSecao } from "../components/Layout";
+import { ContarLeituras } from "../components/LiAte";
 import { LinkApagados } from "../components/LinkApagados";
+import { ListaDeLeitura, ListaEsqueleto, type Jeito } from "../components/ListaDeLeitura";
 import { MochiRecado, MochiRecuperou } from "../components/MochiRecado";
+import { NovaObra } from "../components/NovaObra";
+import { faltaContar } from "../components/recados";
+import { Segmentos } from "../components/Segmentos";
 import { plural } from "../utils/formatar";
+import { useAvisoCurto } from "../utils/useAvisoCurto";
+import { useGuardado } from "../utils/useGuardado";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 
 export function Biblioteca() {
   const obras = useObras();
   const recuperada = useCopias().data?.recuperada;
-  const criar = useCriarObra();
-  const navegar = useNavigate();
+  const [jeito, setJeito] = useGuardado<Jeito>("tradutor.jeitoDeVer", ["lista", "capas"]);
   const [criando, setCriando] = useState(false);
+  // A janela aberta de uma obra (pela linha dela ou pelo Mochi).
+  const [janela, setJanela] = useState<{ qual: Janela; obraId: number } | null>(null);
+  const [contando, setContando] = useState(false);
+  /** A obra que ela acabou de guardar na lista (o contorno some sozinho). */
+  const [novaId, avisarNova] = useAvisoCurto<number>(6);
   useTituloDaAba("Biblioteca");
-
-  const abrirCriacao = () => {
-    criar.reset();
-    setCriando(true);
-  };
 
   const lista = obras.data ?? [];
   const vazia = obras.isSuccess && lista.length === 0;
+  const daJanela = lista.find((obra) => obra.id === janela?.obraId);
+  const abrirJanela = (qual: Janela, obraId: number) => setJanela({ qual, obraId });
 
   return (
     <Layout poa>
@@ -40,10 +46,21 @@ export function Biblioteca() {
           </p>
         </div>
         {!vazia && !obras.isError && (
-          <Botao variante="primario" onClick={abrirCriacao}>
-            <IconeMais tamanho={18} />
-            Nova obra
-          </Botao>
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmentos
+              rotulo="Jeito de ver a biblioteca"
+              opcoes={[
+                { valor: "lista", rotulo: "Lista", icone: <IconeLista tamanho={17} /> },
+                { valor: "capas", rotulo: "Capas", icone: <IconeCapas tamanho={17} /> },
+              ]}
+              valor={jeito}
+              aoTrocar={setJeito}
+            />
+            <Botao variante="primario" onClick={() => setCriando(true)}>
+              <IconeMais tamanho={18} />
+              Nova obra
+            </Botao>
+          </div>
         )}
       </div>
 
@@ -53,12 +70,12 @@ export function Biblioteca() {
         </div>
       )}
 
-      {/* Com obras (ou carregando), o Mochi fica ao lado da estante; no celular, acima dela.
+      {/* Com obras (ou carregando), o Mochi fica ao lado da lista; no celular, acima dela.
           Na estante vazia e no erro ele já aparece no cartão do meio, e contando que recuperou a biblioteca, em cima. */}
       <div className={vazia || obras.isError ? "mt-8" : "mt-6 lg:mt-8 lg:flex lg:items-start lg:gap-8"}>
         {!vazia && !obras.isError && !recuperada && (
           <aside aria-label="Recado do Mochi" className="mb-6 lg:sticky lg:top-6 lg:order-2 lg:mb-0 lg:w-56 lg:shrink-0">
-            <MochiRecado />
+            <MochiRecado aoAbrir={abrirJanela} aoContar={() => setContando(true)} />
           </aside>
         )}
         <div className="min-w-0 lg:flex-1">
@@ -67,13 +84,7 @@ export function Biblioteca() {
               <p role="status" className="sr-only">
                 Carregando sua biblioteca…
               </p>
-              <Grade>
-                {Array.from({ length: 5 }, (_, i) => (
-                  <li key={i}>
-                    <CartaoObraEsqueleto />
-                  </li>
-                ))}
-              </Grade>
+              <ListaEsqueleto jeito={jeito} />
             </>
           )}
 
@@ -85,26 +96,18 @@ export function Biblioteca() {
                 titulo="Sua estante ainda está vazia"
                 etiqueta="bem-vinda ♡"
                 acao={
-                  <Botao variante="primario" onClick={abrirCriacao}>
+                  <Botao variante="primario" onClick={() => setCriando(true)}>
                     <IconeMais tamanho={18} />
                     Criar primeira obra
                   </Botao>
                 }
               >
-                <p>Crie uma obra para começar. Depois é só importar os capítulos dela ♡</p>
+                <p>Crie uma obra para começar. Pode ser uma que você está lendo ou uma que quer ler um dia ♡</p>
               </EstadoComMascote>
             </div>
           )}
 
-          {lista.length > 0 && (
-            <Grade>
-              {lista.map((obra) => (
-                <li key={obra.id} className="flex">
-                  <CartaoObra obra={obra} />
-                </li>
-              ))}
-            </Grade>
-          )}
+          {lista.length > 0 && <ListaDeLeitura obras={lista} jeito={jeito} aoAbrir={abrirJanela} novaId={novaId} />}
         </div>
       </div>
 
@@ -114,29 +117,9 @@ export function Biblioteca() {
         </div>
       )}
 
-      <DialogoTitulo
-        aberto={criando}
-        aoFechar={() => setCriando(false)}
-        titulo="Nova obra"
-        descricao="Como se chama o mangá ou manhwa?"
-        textoBotao="Criar obra"
-        ocupado={criar.isPending}
-        erro={criar.error}
-        aoSalvar={(titulo) =>
-          criar.mutate({ titulo }, {
-            onSuccess: (obra) => {
-              setCriando(false);
-              navegar(`/obras/${obra.id}`);
-            },
-          })
-        }
-      />
+      <NovaObra aberto={criando} aoFechar={() => setCriando(false)} aoGuardar={(obra) => avisarNova(obra.id)} />
+      {janela && daJanela && <JanelasDaObra obra={daJanela} janela={janela.qual} aoFechar={() => setJanela(null)} />}
+      <ContarLeituras obras={faltaContar(lista)} aberto={contando} aoFechar={() => setContando(false)} />
     </Layout>
-  );
-}
-
-function Grade({ children }: { children: ReactNode }) {
-  return (
-    <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6 xl:grid-cols-4">{children}</ul>
   );
 }

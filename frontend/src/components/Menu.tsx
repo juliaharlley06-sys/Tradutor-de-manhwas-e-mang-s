@@ -25,9 +25,11 @@ interface PropsMenu {
   itens: ItemMenu[];
   classeBotao?: string;
   title?: string;
+  /** De que lado do botão o menu se alinha (no celular, sempre à direita). */
+  lado?: "direita" | "esquerda";
 }
 
-export function Menu({ rotulo, conteudo, itens, classeBotao = "", title }: PropsMenu) {
+export function Menu({ rotulo, conteudo, itens, classeBotao = "", title, lado = "direita" }: PropsMenu) {
   const [aberto, setAberto] = useState(false);
   const botao = useRef<HTMLButtonElement>(null);
   const lista = useRef<HTMLDivElement>(null);
@@ -103,7 +105,11 @@ export function Menu({ rotulo, conteudo, itens, classeBotao = "", title }: Props
           role="menu"
           aria-label={rotulo}
           onKeyDown={aoTeclar}
-          className="absolute top-full right-0 z-20 mt-1.5 w-64 scroll-my-3 animate-aparecer rounded-2xl border border-borda bg-white p-1.5 shadow-elevada"
+          // Por cima até do aviso com "Desfazer", que fica no pé da tela.
+          className={
+            "absolute top-full right-0 z-50 mt-1.5 w-64 scroll-my-3 animate-aparecer rounded-2xl border border-borda bg-white p-1.5 shadow-elevada " +
+            (lado === "esquerda" ? "sm:right-auto sm:left-0" : "")
+          }
         >
           {itens.map((item, i) => {
             if (item.tipo === "separador") {

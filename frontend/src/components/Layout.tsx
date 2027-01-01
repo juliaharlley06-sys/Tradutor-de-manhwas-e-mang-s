@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
 import { useFila } from "../api/consultas";
-import { IconeEngrenagem, IconeFila, IconeGlossario } from "./Icones";
+import { IconeDiario, IconeEngrenagem, IconeFila, IconeGlossario } from "./Icones";
 
-/** Visual dos links do menu do cabeçalho (só o ícone no celular; ícone e nome no computador). */
+/** Visual dos links do menu do cabeçalho (só o ícone em tela pequena; ícone e nome no computador). */
 const classesLinkMenu = ({ isActive }: { isActive: boolean }) =>
   "inline-flex h-10 min-w-10 items-center justify-center gap-2 rounded-full px-2.5 text-sm text-cacau transition-colors " +
-  "hover:bg-rosa-bebe hover:text-rosa-escuro sm:px-3.5 " +
+  "hover:bg-rosa-bebe hover:text-rosa-escuro lg:px-3.5 " +
   (isActive ? "bg-rosa-bebe text-espresso" : "");
 
 /** Moldura das telas da biblioteca: cabeçalho discreto + conteúdo. */
@@ -22,12 +22,12 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
       <header className="border-b border-borda bg-creme/90 backdrop-blur-sm">
         <div className="mx-auto flex h-16 max-w-6xl items-center px-5 sm:px-8">
           <Link to="/" className="group inline-flex items-baseline gap-1.5 rounded-lg" aria-label="Tradutor de Manhwas e Mangás — ir para a biblioteca">
-            <span className="font-titulo text-[1.6rem] leading-none font-semibold text-espresso italic sm:text-[1.8rem]">
+            <span className="font-titulo text-[1.3rem] leading-none font-semibold text-espresso italic sm:text-[1.8rem]">
               Tradutor de Manhwas e Mangás
             </span>
             <span
               aria-hidden="true"
-              className="text-lg text-rosa-escuro transition-transform duration-300 group-hover:-translate-y-0.5"
+              className="text-lg text-rosa-escuro transition-transform duration-300 group-hover:-translate-y-0.5 max-sm:hidden"
             >
               ♡
             </span>
@@ -37,13 +37,17 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
           </Link>
           <nav aria-label="Menu" className="ml-auto flex shrink-0 items-center gap-0.5 pl-3 sm:gap-1">
             <LinkFila />
+            <NavLink to="/diario" title="Diário de leitura" className={classesLinkMenu}>
+              <IconeDiario tamanho={19} />
+              <span className="max-lg:sr-only">Diário</span>
+            </NavLink>
             <NavLink to="/glossarios" title="Glossários" className={classesLinkMenu}>
               <IconeGlossario tamanho={19} />
-              <span className="sr-only sm:not-sr-only">Glossários</span>
+              <span className="max-lg:sr-only">Glossários</span>
             </NavLink>
             <NavLink to="/configuracoes" title="Configurações" className={classesLinkMenu}>
               <IconeEngrenagem tamanho={19} />
-              <span className="sr-only sm:not-sr-only">Configurações</span>
+              <span className="max-lg:sr-only">Configurações</span>
             </NavLink>
           </nav>
         </div>
@@ -64,12 +68,12 @@ function LinkFila() {
   return (
     <NavLink to="/fila" title="Fila de processamento" className={classesLinkMenu}>
       <IconeFila tamanho={19} className={processando ? "motion-safe:animate-brilho" : undefined} />
-      <span className="sr-only sm:not-sr-only">Fila</span>
+      <span className="max-lg:sr-only">Fila</span>
       {total > 0 && (
         <>
           <span
             aria-hidden="true"
-            className="-ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rosa-escuro px-1.5 text-[0.7rem] font-bold text-white tabular-nums sm:ml-0"
+            className="-ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rosa-escuro px-1.5 text-[0.7rem] font-bold text-white tabular-nums lg:ml-0"
           >
             {total}
           </span>
@@ -80,10 +84,21 @@ function LinkFila() {
   );
 }
 
-/** Título de seção com a faixa rosa de marca-texto (ref.: image-4). */
-export function TituloSecao({ children, como: Tag = "h2" }: { children: ReactNode; como?: "h1" | "h2" }) {
+/** Título de seção com a faixa rosa de marca-texto (ref.: image-4). O pequeno é para as partes de uma lista. */
+export function TituloSecao({
+  children,
+  como: Tag = "h2",
+  pequeno = false,
+  id,
+}: {
+  children: ReactNode;
+  como?: "h1" | "h2";
+  pequeno?: boolean;
+  id?: string;
+}) {
+  const tamanho = pequeno ? "text-[1.6rem]" : "text-[1.9rem] sm:text-[2.2rem]";
   return (
-    <Tag className="font-titulo text-[1.9rem] leading-tight font-semibold text-espresso italic sm:text-[2.2rem]">
+    <Tag id={id} className={`font-titulo leading-tight font-semibold text-espresso italic ${tamanho}`}>
       <span className="marca-texto">{children}</span>
     </Tag>
   );

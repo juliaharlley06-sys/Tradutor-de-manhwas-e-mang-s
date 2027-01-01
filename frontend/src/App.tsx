@@ -8,6 +8,7 @@ import { Layout } from "./components/Layout";
 import { Apagados } from "./pages/Apagados";
 import { Biblioteca } from "./pages/Biblioteca";
 import { Configuracoes } from "./pages/Configuracoes";
+import { Diario } from "./pages/Diario";
 import { Fila } from "./pages/Fila";
 import { Glossario } from "./pages/Glossario";
 import { Glossarios } from "./pages/Glossarios";
@@ -31,6 +32,7 @@ export default function App() {
         <Route path="/obras/:id" element={<Obra />} />
         <Route path="/obras/:id/glossario" element={<Glossario />} />
         <Route path="/glossarios" element={<Glossarios />} />
+        <Route path="/diario" element={<Diario />} />
         <Route path="/configuracoes" element={<Configuracoes />} />
         <Route path="/apagados" element={<Apagados />} />
         <Route path="/fila" element={<Fila />} />

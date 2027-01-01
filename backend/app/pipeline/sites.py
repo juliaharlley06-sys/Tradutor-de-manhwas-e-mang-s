@@ -13,7 +13,7 @@ _NOME_E_CAPITULO = re.compile(rf"(.+?)[-_ ]+{_CAPITULO}[-_ .]*\d.*", re.IGNORECA
 
 
 def arrumar(link: str) -> str | None:
-    """O link como ela colou, com o "https://" que faltar. None = não parece um link."""
+    """O mesmo link, com o "https://" que faltar. None = não parece um link."""
     link = link.strip()
     if not re.match(r"[a-z][a-z0-9+.-]*:", link, re.IGNORECASE):
         link = f"https://{link}"
@@ -44,6 +44,15 @@ def pagina_da_obra(link_do_capitulo: str) -> str | None:
         pedacos = []
     partes = urlparse(link)
     return urlunparse((partes.scheme, partes.netloc, "/" + "/".join(pedacos), "", "", ""))
+
+
+def colado(link: str) -> str | None:
+    """O link da obra, como ela colou. Se foi com um capítulo aberto (".../nome/chapter-12"), sai o capítulo; só um número
+    ("site.com/manga/1234") fica, porque pode ser o da própria obra."""
+    link = arrumar(link)
+    pedacos = _pedacos(link) if link else []
+    ultimo = unquote(pedacos[-1]) if pedacos else ""
+    return pagina_da_obra(link) if _SO_O_CAPITULO.fullmatch(ultimo) and not ultimo[0].isdigit() else link
 
 
 def nome_no_link(link: str) -> str | None:

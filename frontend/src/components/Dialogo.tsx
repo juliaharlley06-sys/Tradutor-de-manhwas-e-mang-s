@@ -2,7 +2,13 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { ignorarCliqueDuplo } from "../utils/cliqueDuplo";
 import { IconeFechar } from "./Icones";
 
-const LARGURAS = { estreito: "max-w-md", largo: "max-w-xl", pagina: "max-w-4xl", grande: "max-w-7xl" };
+const LARGURAS = {
+  estreito: "max-w-md",
+  largo: "max-w-xl",
+  medio: "max-w-3xl",
+  pagina: "max-w-4xl",
+  grande: "max-w-7xl",
+};
 
 interface PropsDialogo {
   aberto: boolean;

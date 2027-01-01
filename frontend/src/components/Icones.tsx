@@ -274,3 +274,61 @@ export const IconeImagem = (p: PropsIcone) => (
     <path d="m4.5 17.5 4.8-4.6a1.6 1.6 0 0 1 2.2 0l1.6 1.5 2.2-2.1a1.6 1.6 0 0 1 2.2 0l2.9 2.8" />
   </Icone>
 );
+
+export const IconeMenos = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M5 12h14" />
+  </Icone>
+);
+
+/** Seta que sai do quadro: abre um site em outra aba. */
+export const IconeSair = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M13 5h6v6M19 5l-8.5 8.5" />
+    <path d="M10 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-3" />
+  </Icone>
+);
+
+/** Dois elos: o link do site. */
+export const IconeLink = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1" />
+    <path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" />
+  </Icone>
+);
+
+/** Lupa: procurar. */
+export const IconeProcurar = (p: PropsIcone) => (
+  <Icone {...p}>
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="m15.3 15.3 5.2 5.2" />
+  </Icone>
+);
+
+/** Linhas com uma capinha na frente: ver em lista. */
+export const IconeLista = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="3.5" y="4.5" width="4.5" height="6" rx="1.2" />
+    <rect x="3.5" y="13.5" width="4.5" height="6" rx="1.2" />
+    <path d="M11.5 7.5h9M11.5 16.5h9" />
+  </Icone>
+);
+
+/** Quatro capinhas: ver em capas. */
+export const IconeCapas = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="4" y="3.5" width="6.5" height="7.5" rx="1.5" />
+    <rect x="13.5" y="3.5" width="6.5" height="7.5" rx="1.5" />
+    <rect x="4" y="13" width="6.5" height="7.5" rx="1.5" />
+    <rect x="13.5" y="13" width="6.5" height="7.5" rx="1.5" />
+  </Icone>
+);
+
+/** Folhinha de calendário com um coração: o diário. */
+export const IconeDiario = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
+    <path d="M8 3v4M16 3v4M3.5 9.5h17" />
+    <path d="M12 17.6s-2.9-1.7-2.9-3.7a1.6 1.6 0 0 1 2.9-.9 1.6 1.6 0 0 1 2.9.9c0 2-2.9 3.7-2.9 3.7Z" />
+  </Icone>
+);

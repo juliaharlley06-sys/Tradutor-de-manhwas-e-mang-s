@@ -83,10 +83,15 @@ def ligar(obra: Obra, serie: Serie) -> None:
     _guardar(obra, serie)
     obra.novidade_vista = serie.situacao.ultimo or 0.0  # o que já tinha saído até hoje não é novidade
     obra.completa = obra.ultimo_lancado = None
+    _trazer_capa(serie.achada)
+
+
+def _trazer_capa(achada: Achada) -> None:
+    _lembrar_capas([achada])
     try:
-        capa(serie.achada.id)
+        capa(achada.id)
     except CatalogoFora:
-        pass  # a obra fica sem ela
+        pass  # a obra fica sem ela até a próxima conferida
 
 
 def desligar(obra: Obra) -> None:
@@ -143,6 +148,8 @@ def conferir_lancamentos(agora: datetime | None = None) -> int:
             else:
                 _guardar(obra, serie)
             db.commit()
+        if serie is not None:
+            _trazer_capa(serie.achada)
     return len(venceram)
 
 

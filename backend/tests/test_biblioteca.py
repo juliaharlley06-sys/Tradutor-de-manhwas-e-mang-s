@@ -200,7 +200,7 @@ def test_arquivo_invalido_retorna_mensagem_amigavel(client):
         files={"arquivos": ("quebrado.cbz", b"isto nao e zip", "application/zip")},
     )
     assert resposta.status_code == 422
-    assert "corrompido" in resposta.json()["detail"]
+    assert "incompleto" in resposta.json()["detail"]
     assert client.get(f"/api/obras/{obra_id}").json()["total_capitulos"] == 0
 
 

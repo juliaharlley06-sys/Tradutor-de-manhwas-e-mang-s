@@ -1,15 +1,15 @@
 import { useId, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ErroApi, mensagemDeErro } from "../api/cliente";
 import {
   chaves,
   useAdicionarNaFila,
   useApagarCapitulo,
-  useApagarObra,
   useFila,
   useGlossario,
   useObra,
+  useOpcoes,
   useRenomearObra,
   useTarefa,
 } from "../api/consultas";
@@ -32,6 +32,7 @@ import {
   type Traducao,
 } from "../api/traducoes";
 import type { CapituloResumo, Tarefa } from "../api/tipos";
+import { ApagarObra } from "../components/ApagarObra";
 import { avisarApagado } from "../components/AvisoApagado";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
@@ -62,6 +63,7 @@ import {
   IconeRecomecar,
   IconeRelogio,
   IconeTraduzir,
+  IconeVisto,
   IconeVoltar,
 } from "../components/Icones";
 import { ConviteIdioma, SeletorIdioma } from "../components/Idioma";
@@ -72,6 +74,7 @@ import { LimparCapitulo, type PedidoLimpeza } from "../components/LimparCapitulo
 import { LinkApagados } from "../components/LinkApagados";
 import { Menu, type ItemMenu } from "../components/Menu";
 import { OrganizarPaginas } from "../components/OrganizarPaginas";
+import { Parecidas } from "../components/Parecidas";
 import {
   capituloPronto,
   estadoDoCapitulo,
@@ -80,8 +83,10 @@ import {
   type EstadoCapitulo,
   type PedidoProcessamento,
 } from "../components/ProcessarCapitulo";
+import { SuaLeitura } from "../components/SuaLeitura";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { duracaoAmigavel, formatarNumero, plural, textoFalta } from "../utils/formatar";
+import { ePalpite } from "../utils/leitura";
 import { useAvisoCurto } from "../utils/useAvisoCurto";
 import { useOrdemCapitulos } from "../utils/useOrdemCapitulos";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
@@ -92,16 +97,15 @@ export function Obra() {
   // Só para mostrar quantos termos o glossário tem, ao lado do botão.
   const glossario = useGlossario(id);
   const totalTermos = glossario.data?.length;
-  const navegar = useNavigate();
+  const comBusca = useOpcoes().data?.catalogo === true;
   const clienteQuery = useQueryClient();
 
   const renomear = useRenomearObra(id);
-  const apagarObra = useApagarObra();
   const apagarCapitulo = useApagarCapitulo(id);
 
   const [renomeando, setRenomeando] = useState(false);
   const [erroCapa, setErroCapa] = useState<string | null>(null);
-  const [confirmarApagarObra, setConfirmarApagarObra] = useState(false);
+  const [apagandoObra, setApagandoObra] = useState(false);
   const [capituloParaApagar, setCapituloParaApagar] = useState<CapituloResumo | null>(null);
   const [capituloParaEditar, setCapituloParaEditar] = useState<CapituloResumo | null>(null);
   const [capituloParaOrganizar, setCapituloParaOrganizar] = useState<CapituloResumo | null>(null);
@@ -178,7 +182,10 @@ export function Obra() {
   }
 
   const dados = obra.data;
-  const capitulos = dados.capitulos;
+  const { capitulos, leitura } = dados;
+  const comEla = new Set(leitura.com_ela?.ids);
+  const marcaDoCapitulo = (c: CapituloResumo): MarcaDeLeitura | null =>
+    leitura.lido_ate !== null && c.numero <= leitura.lido_ate ? "lido" : comEla.has(c.id) ? "já baixado" : null;
   // "Processar todos os que faltam": com páginas, ainda não prontos, fora da fila e sem nada rodando agora.
   const idsNaFila = new Set(itensFila.map((item) => item.capitulo_id));
   const faltam = capitulos.filter(
@@ -227,8 +234,8 @@ export function Obra() {
       </Link>
 
       {/* Cabeçalho da obra: capa, título e ações */}
-      {/* Lado a lado só em tela larga: no iPad em pé, os botões ficam embaixo e o título tem espaço. */}
-      <div className="mt-4 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+      {/* Lado a lado só em tela larga: no iPad, os botões ficam embaixo e o título tem espaço. */}
+      <div className="mt-4 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
         <div className="flex min-w-0 items-end gap-4 sm:gap-6">
           <CapaDaObra obra={dados} aoErro={setErroCapa} />
           <div className="min-w-0 pb-1">
@@ -261,7 +268,7 @@ export function Obra() {
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2 lg:shrink-0 lg:flex-nowrap">
+        <div className="flex flex-wrap gap-2 xl:shrink-0 xl:flex-nowrap">
           <Link
             to={`/obras/${id}/glossario`}
             className={classesBotao("secundario")}
@@ -332,6 +339,10 @@ export function Obra() {
           </BotaoIcone>
         </div>
       )}
+
+      <SuaLeitura obra={dados} naFila={itensFila.length} />
+
+      {leitura.situacao === "terminei" && leitura.catalogo && comBusca && <Parecidas obra={dados} />}
 
       {/* Capítulos */}
       <section className="mt-10" aria-labelledby="titulo-capitulos">
@@ -433,6 +444,7 @@ export function Obra() {
               <LinhaCapitulo
                 key={capitulo.id}
                 capitulo={capitulo}
+                marca={marcaDoCapitulo(capitulo)}
                 destacado={capitulo.id === importadoId || capitulo.id === ordemSalvaId}
                 ordemSalva={capitulo.id === ordemSalvaId}
                 leitura={leituras[capitulo.id]}
@@ -480,10 +492,7 @@ export function Obra() {
           variante="fantasma"
           tamanho="sm"
           className="ml-auto"
-          onClick={() => {
-            apagarObra.reset();
-            setConfirmarApagarObra(true);
-          }}
+          onClick={() => setApagandoObra(true)}
         >
           <IconeLixeira tamanho={16} />
           Apagar obra
@@ -514,6 +523,7 @@ export function Obra() {
         aoFechar={() => setExportando(null)}
         obraId={id}
         capitulos={capitulos}
+        novos={ePalpite(leitura) ? undefined : leitura.para_baixar?.ids}
         umCapitulo={exportando?.capitulo}
       />
 
@@ -571,29 +581,7 @@ export function Obra() {
         }}
       />
 
-      <DialogoConfirmar
-        aberto={confirmarApagarObra}
-        aoFechar={() => setConfirmarApagarObra(false)}
-        titulo="Apagar esta obra?"
-        textoConfirmar="Apagar obra"
-        ocupado={apagarObra.isPending}
-        erro={apagarObra.error}
-        aoConfirmar={() =>
-          apagarObra.mutate({ id }, {
-            onSuccess: ({ apagado_id }) => {
-              setConfirmarApagarObra(false);
-              avisarApagado({ apagadoId: apagado_id, obraId: id, obraTitulo: dados.titulo });
-              navegar("/");
-            },
-          })
-        }
-      >
-        <p>
-          <strong className="font-medium text-espresso">{dados.titulo}</strong>
-          {capitulos.length > 0 && `, com ${plural(capitulos.length, "capítulo", "capítulos")},`} vai sair da biblioteca.
-          Ela fica guardada por 30 dias, caso você mude de ideia.
-        </p>
-      </DialogoConfirmar>
+      <ApagarObra obra={dados} aberto={apagandoObra} aoFechar={() => setApagandoObra(false)} />
 
       <DialogoConfirmar
         aberto={capituloParaApagar !== null}
@@ -627,6 +615,9 @@ export function Obra() {
   );
 }
 
+/** Ela já leu o capítulo, ou já o baixou para ler. */
+type MarcaDeLeitura = "lido" | "já baixado";
+
 /** O capítulo está na fila de processamento: sendo processado agora ou esperando a vez. */
 type NaFila = {
   estado: "processando" | "esperando";
@@ -645,6 +636,7 @@ type Rodando = {
 
 function LinhaCapitulo({
   capitulo,
+  marca,
   destacado,
   ordemSalva,
   leitura,
@@ -664,6 +656,7 @@ function LinhaCapitulo({
   aoApagar,
 }: {
   capitulo: CapituloResumo;
+  marca: MarcaDeLeitura | null;
   destacado: boolean;
   /** Acabou de salvar uma ordem nova de páginas neste capítulo. */
   ordemSalva: boolean;
@@ -839,7 +832,7 @@ function LinhaCapitulo({
       <Link
         to={`/capitulos/${capitulo.id}`}
         className="flex min-w-0 flex-1 items-center gap-4 rounded-miniatura"
-        aria-label={`Ler capítulo ${numero}${capitulo.titulo ? `: ${capitulo.titulo}` : ""}`}
+        aria-label={`Ler capítulo ${numero}${capitulo.titulo ? `: ${capitulo.titulo}` : ""}${marca ? `, ${marca}` : ""}`}
         aria-describedby={temPaginas ? idStatus : undefined}
       >
         {/* Formato 3:4, o mesmo da capa automática do capítulo (recorte com o rosto de um personagem) */}
@@ -847,13 +840,19 @@ function LinhaCapitulo({
           <Capa url={capitulo.capa_url} alt="" className="size-full" tamanhoIcone={16} />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-espresso">
-            Capítulo {numero}
-            {capitulo.titulo && <span className="font-normal text-cacau"> · {capitulo.titulo}</span>}
-            <span className="ml-2 text-sm font-normal text-cacau">
-              {plural(capitulo.total_paginas, "página", "páginas")}
+          <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-cacau">
+            <span className="max-w-full truncate text-base font-medium text-espresso">
+              Capítulo {numero}
+              {capitulo.titulo && <span className="font-normal text-cacau"> · {capitulo.titulo}</span>}
             </span>
-            {ordemSalva && <span className="ml-2 text-xs font-normal text-rosa-escuro">ordem nova salva ♡</span>}
+            <span>{plural(capitulo.total_paginas, "página", "páginas")}</span>
+            {marca && (
+              <span className="inline-flex items-center gap-1 self-center text-xs text-rosa-escuro">
+                {marca === "lido" ? <IconeVisto tamanho={14} /> : <IconeBaixar tamanho={14} />}
+                {marca}
+              </span>
+            )}
+            {ordemSalva && <span className="text-xs text-rosa-escuro">ordem nova salva ♡</span>}
           </p>
           {temPaginas && (
             <div id={idStatus} className="mt-1.5">

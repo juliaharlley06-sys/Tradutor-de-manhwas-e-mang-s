@@ -51,6 +51,13 @@ Importação → OCR → Tradução com IA → Limpeza (inpainting) → Inserç�
 - Manter a ordem original das páginas.
 - Organizar os arquivos por obra e capítulo.
 
+### Lista de leitura, diário e pasta automática
+- Organizar as leituras: o que ela está lendo, até onde leu, se a obra terminou, quanto falta e de que site pegar.
+- Avisar quando sai capítulo novo.
+- Diário de leitura que enche sozinho, com carimbos e o resumo do mês.
+- Importar e traduzir sozinho o capítulo salvo na pasta da obra.
+- Quando ela termina uma obra, sugerir três parecidas, sem spoilers.
+
 ### Interface e experiência de uso
 - Interface moderna, intuitiva e organizada, com navegação simples.
 - Biblioteca para organizar os mangás e manhwas importados.
@@ -98,7 +105,7 @@ backend/
   tests/
 frontend/
   src/
-    pages/        # Biblioteca, Visualizador, Editor/Revisão
+    pages/        # Biblioteca, Obra, Diário, Visualizador, Editor/Revisão
     components/
     api/          # cliente da API
 data/             # biblioteca local (originais, páginas processadas, exportações) — fora do git
@@ -242,10 +249,18 @@ Como a usuária abre o app (ela não quer janelas pretas):
 - **Lista de leitura** (`services/lista.py`, rotas em `api/lista.py`; vai em `ObraResumo.leitura`): o que ela está lendo, até onde leu, o que já está com ela e quanto falta. **Ela baixa os capítulos e lê no iPad**, então o app não vê a leitura: vê o que foi baixado. Função que dependa de ela ler no computador não serve.
   - A exportação marca `Capitulo.baixado_em` (`api/exportacao._anotar`, numa sessão própria: uma falha ali nunca impede o download). Baixar os próximos em outro dia conta os de antes como lidos; "li até…" corrige (um número menor desfaz, e sai do diário). Enquanto ela não diz nada, vale o capítulo antes do primeiro que ela trouxe (`lido_ate_confirmado: false`).
   - A situação (`lendo`, `em_dia`, `quero_ler`, `terminei`) é calculada em `lista.ler`, nunca guardada; `Obra.situacao` só tem o que ela escolheu à mão. Números do catálogo são aproximados: na tela, "uns 27".
+  - O link que ela cola com um capítulo aberto vira o da obra (`sites.colado`).
   - Tirar do app capítulos já baixados conta como lidos (`vao_sair`). `DELETE /api/obras/{id}?manter_na_lista=true` tira só os capítulos e mantém a obra na lista.
 - **Diário** (`services/diario.py`, rotas em `api/diario.py`): uma linha por obra e dia (tabela `diario`), com os capítulos lidos, os baixados e os carimbos. Enche sozinho a partir da lista. Continua depois que a obra é apagada: por isso guarda o título, a capa vai para `data/diario/<obra>.jpg` e o id da obra nunca é dado a outra.
 - **Catálogo** (`pipeline/catalogo.py`, `services/catalogo.py`): o MangaUpdates, gratuito e sem conta, diz se a obra terminou, quantos capítulos saíram e três parecidas. Ela escolhe a obra uma vez, pela capa; o app confere a cada 12 h (30 dias para as que acabaram) e avisa quando sai capítulo. O estado lá é um texto escrito à mão, sobre o original, e o último capítulo é o que saiu em inglês, às vezes na conta da temporada: `catalogo.situacao` junta os dois (os testes têm exemplos de verdade). Uma obra só vai para "Terminei" quando todos já saíram em inglês. Regras dele (https://api.mangaupdates.com/): crédito com link onde os dados aparecem, `User-Agent` próprio, poucos pedidos, guardar as respostas, respeitar `Retry-After`. **Do computador só sai o nome da obra**, e ela pode desligar (`opcao("catalogo")`). Nas parecidas vão só nome e capa: ela não quer spoiler. O AniList não serve (os termos dele proíbem este uso).
 - **Pasta automática** (`services/pasta_automatica.py`): cada obra tem uma pasta em `Documentos\Tradutor de Manhwas`. CBZ, ZIP, PDF ou pasta de imagens salvos nela entram sozinhos e vão para a fila, e o original passa para "Já no app" (nada dela é apagado). Espera o arquivo ficar quieto e fechado, e o lote inteiro chegar, para os números saírem em ordem. O que não abre fica onde está e aparece como problema. O link do site vem da marca que o Windows põe no arquivo baixado (`sites.de_onde_veio`). Com `TRADUTOR_DATA_DIR`, a pasta fica dentro dela: **teste nenhum pode tocar nos Documentos dela**.
+- **Telas da lista e do diário** (`pages/Biblioteca.tsx`, `pages/Diario.tsx` e o cartão `components/SuaLeitura.tsx`, na página da obra):
+  - **Uma ação principal por obra** (`utils/leitura.acaoDaObra`, `AcaoDaObra`); o resto fica no "⋯" (`MenuDaObra`). As janelas (`JanelasDaObra`: "Li até…", baixar os novos, link do site, "Qual é esta obra?") são as mesmas na lista, na página da obra e no recado do Mochi.
+  - **Palpite** (`ePalpite`): enquanto ela não diz até onde leu, a tela escreve "Deve ter lido até o 22", com "Isso mesmo" ao lado, e nenhum capítulo aparece como novo.
+  - **Desfazer:** as mudanças na lista passam por `useAnotar`, que mostra o aviso com "Desfazer" (`avisarMudanca`).
+  - **Mochi** (`recados.tsx`): um recado por vez, na ordem do arquivo. Na estreia, pergunta de todas as obras numa janela só (`ContarLeituras`, em `LiAte.tsx`).
+  - **Diário:** os carimbos são desenhos no traço do Mochi (`Carimbos.tsx`), nunca emoji; a capa clarinha é o dia em que ela só baixou.
+  - A letra manuscrita (`font-fofa`) não tem acentos: nas etiquetas, só palavras que não levam acento.
 - **Ajustes ao abrir o app** (`services/manutencao.ajustes_em_segundo_plano`, numa thread, na ordem; cada um roda uma vez por versão da sua regra, guardada em `configuracoes.json` → `versoes`, e nunca mexe no que a usuária corrigiu à mão). Eles usam a mesma vez das etapas (`processamento.minha_vez`): com um capítulo sendo processado ao mesmo tempo, um apagava o texto que o outro ia mudar. Um ajuste que falha é tentado mais uma vez e não impede os seguintes:
   1. páginas repetidas (`propaganda.rever_todas_as_obras`, toda vez);
   2. `rever_creditos` (`REGRA_CREDITOS`): aprende o grupo de cada obra, tira as páginas dele e apaga os créditos que passavam por fala. Antes do glossário, porque nome da equipe não é nome da história;

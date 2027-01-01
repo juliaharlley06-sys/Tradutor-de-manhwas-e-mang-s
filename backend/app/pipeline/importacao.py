@@ -83,14 +83,14 @@ def _extrair_de_zip(arquivo: BinaryIO) -> list[PaginaExtraida]:
                     paginas.append(pagina)
             return paginas
     except zipfile.BadZipFile as erro:
-        raise ErroImportacao("O arquivo ZIP/CBZ parece estar corrompido.") from erro
+        raise ErroImportacao("Este arquivo parece estragado ou incompleto. Tente baixar de novo.") from erro
 
 
 def _extrair_de_pdf(dados: bytes) -> list[PaginaExtraida]:
     try:
         documento = pymupdf.open(stream=dados, filetype="pdf")
     except Exception as erro:
-        raise ErroImportacao("O arquivo PDF parece estar corrompido.") from erro
+        raise ErroImportacao("Este PDF parece estragado ou incompleto. Tente baixar de novo.") from erro
     if documento.needs_pass:
         raise ErroImportacao("O PDF está protegido por senha.")
 

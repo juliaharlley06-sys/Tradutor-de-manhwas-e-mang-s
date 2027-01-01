@@ -273,7 +273,7 @@ def test_arquivo_estragado_avisa_e_entra_quando_ela_troca(client):
     _esperar()
     assert _capitulos(obra_id) == {6: 2}
     problema = client.get("/api/pasta-automatica").json()["problemas"]
-    assert [(p["nome"], p["obra_id"]) for p in problema] == [("Cap 5.cbz", obra_id)] and "corrompido" in problema[0]["mensagem"]
+    assert [(p["nome"], p["obra_id"]) for p in problema] == [("Cap 5.cbz", obra_id)] and "incompleto" in problema[0]["mensagem"]
     _esperar()
     assert len(client.get("/api/pasta-automatica").json()["recentes"]) == 2  # não fica tentando
 

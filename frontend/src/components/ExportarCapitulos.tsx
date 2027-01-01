@@ -1,14 +1,18 @@
 // Diálogo "Exportar": baixa capítulos em CBZ (apps de leitura de mangá) ou PDF (abre em qualquer lugar).
-// Na obra: escolhe o formato e quais capítulos (por padrão, os prontos). Um capítulo só (menu "⋯" ou fim
-// do leitor): só o formato. O download é feito pelo próprio navegador, com a barra de downloads dele
-// (os arquivos podem ser enormes); aqui só mostramos "Preparando o arquivo…" enquanto ele não começa.
+// Na obra: escolhe o formato e quais capítulos (já vêm marcados os novos, que ela ainda não baixou; sem eles, os
+// prontos). Um capítulo só (menu "⋯" ou fim do leitor): só o formato. O download é feito pelo próprio navegador, com a
+// barra de downloads dele (os arquivos podem ser enormes); aqui só mostramos "Preparando o arquivo…" enquanto ele não
+// começa. O servidor anota o que ela baixou, e a lista de leitura muda sozinha.
 import { useEffect, useId, useRef, useState } from "react";
-import { baixarArquivo, urlExportarCapitulo, urlExportarObra } from "../api/cliente";
+import { urlExportarCapitulo, urlExportarObra } from "../api/cliente";
+import { useBaixar } from "../api/consultas";
 import type { CapituloResumo, FormatoExportacao } from "../api/tipos";
 import { formatarNumero, plural } from "../utils/formatar";
+import { useGuardado } from "../utils/useGuardado";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao } from "./Botao";
 import { Dialogo, RodapeDialogo } from "./Dialogo";
+import { Carregando } from "./Estados";
 import { IconeBaixar } from "./Icones";
 import { Mascote } from "./Mascote";
 
@@ -21,13 +25,13 @@ const FORMATOS: { valor: FormatoExportacao; titulo: string; explicacao: string; 
   {
     valor: "cbz",
     titulo: "CBZ",
-    explicacao: "Para apps de leitura de mangá, como Mihon, Tachiyomi e CDisplayEx. Fica pronto mais rápido.",
+    explicacao: "Para apps de leitura de mangá, como o Panels, no iPad. Fica pronto mais rápido.",
     recomendado: true,
   },
   {
     valor: "pdf",
     titulo: "PDF",
-    explicacao: "Abre em qualquer lugar: celular, computador ou navegador. Demora uns segundos a mais.",
+    explicacao: "Abre em qualquer lugar, até no app Livros do iPad. Demora uns segundos a mais.",
   },
 ];
 
@@ -38,22 +42,45 @@ interface PropsExportar {
   aberto: boolean;
   aoFechar: () => void;
   obraId: number;
-  /** Os capítulos da obra (para escolher quais). */
-  capitulos?: CapituloResumo[];
+  /** Os capítulos da obra (para escolher quais). null = ainda buscando. */
+  capitulos?: CapituloResumo[] | null;
+  /** Os ids dos prontos que ela ainda não baixou. */
+  novos?: number[];
   /** Só este capítulo: o diálogo pergunta só o formato. */
   umCapitulo?: CapituloResumo | null;
+  titulo?: string;
+  descricao?: string;
 }
 
-export function ExportarCapitulos({ aberto, aoFechar, obraId, capitulos = [], umCapitulo }: PropsExportar) {
+export function ExportarCapitulos({
+  aberto,
+  aoFechar,
+  obraId,
+  capitulos = [],
+  novos = [],
+  umCapitulo,
+  titulo = "Exportar capítulos",
+  descricao = "Cada página vai na versão mais pronta: com a tradução, quando já tiver.",
+}: PropsExportar) {
   return (
     <Dialogo
       aberto={aberto}
       aoFechar={aoFechar}
-      titulo={umCapitulo ? `Baixar o capítulo ${formatarNumero(umCapitulo.numero)}` : "Exportar capítulos"}
-      descricao="Cada página vai na versão mais pronta: com a tradução, quando já tiver."
+      titulo={umCapitulo ? `Baixar o capítulo ${formatarNumero(umCapitulo.numero)}` : titulo}
+      descricao={descricao}
       largura="largo"
     >
-      <Conteudo obraId={obraId} capitulos={capitulos} umCapitulo={umCapitulo ?? null} aoFechar={aoFechar} />
+      {capitulos ? (
+        <Conteudo
+          obraId={obraId}
+          capitulos={capitulos}
+          novos={novos}
+          umCapitulo={umCapitulo ?? null}
+          aoFechar={aoFechar}
+        />
+      ) : (
+        <Carregando texto="Separando os capítulos…" />
+      )}
     </Dialogo>
   );
 }
@@ -68,19 +95,23 @@ interface Pedido {
 function Conteudo({
   obraId,
   capitulos,
+  novos,
   umCapitulo,
   aoFechar,
 }: {
   obraId: number;
   capitulos: CapituloResumo[];
+  novos: number[];
   umCapitulo: CapituloResumo | null;
   aoFechar: () => void;
 }) {
-  const [formato, setFormato] = useState<FormatoExportacao>("cbz");
+  const baixarPeloNavegador = useBaixar();
+  const [formato, setFormato] = useGuardado<FormatoExportacao>("tradutor.formatoExportacao", ["cbz", "pdf"]);
   const comPaginas = umCapitulo ? [umCapitulo] : capitulos.filter((c) => c.total_paginas > 0);
-  const prontos = comPaginas.filter(estaPronto);
-  // Por padrão, os capítulos que já estão prontos (todas as páginas com a tradução).
-  const [marcados, setMarcados] = useState<Set<number>>(() => new Set(prontos.map((c) => c.id)));
+  const prontos = comPaginas.filter(estaPronto).map((c) => c.id);
+  // Os novos de quando a janela abriu: depois de baixar, eles deixam de ser novos.
+  const [osNovos] = useState(() => new Set(novos));
+  const [marcados, setMarcados] = useState<Set<number>>(() => new Set(osNovos.size > 0 ? osNovos : prontos));
   const [pedido, setPedido] = useState<Pedido | null>(null);
 
   const escolhidos = umCapitulo ? [umCapitulo] : comPaginas.filter((c) => marcados.has(c.id));
@@ -100,11 +131,11 @@ function Conteudo({
               formato,
               escolhidos.map((c) => c.id),
             );
-    baixarArquivo(url);
+    baixarPeloNavegador(url);
     setPedido({ url, formato, quantidade: escolhidos.length });
   }
 
-  if (pedido) return <Preparando pedido={pedido} aoFechar={aoFechar} />;
+  if (pedido) return <Preparando pedido={pedido} aoBaixarDeNovo={baixarPeloNavegador} aoFechar={aoFechar} />;
 
   if (comPaginas.length === 0) {
     return (
@@ -136,7 +167,8 @@ function Conteudo({
           capitulos={comPaginas}
           marcados={marcados}
           aoMarcar={setMarcados}
-          totalProntos={prontos.length}
+          novos={osNovos}
+          prontos={prontos}
         />
       )}
 
@@ -162,7 +194,13 @@ function Conteudo({
           <Botao variante="secundario" onClick={aoFechar}>
             Cancelar
           </Botao>
-          <Botao variante="primario" onClick={baixar} disabled={escolhidos.length === 0}>
+          {/* Com os novos já marcados, o foco começa aqui: é só confirmar. */}
+          <Botao
+            variante="primario"
+            onClick={baixar}
+            disabled={escolhidos.length === 0}
+            data-autofocus={osNovos.size > 0 || undefined}
+          >
             <IconeBaixar tamanho={18} />
             Baixar
           </Botao>
@@ -274,19 +312,28 @@ function ResumoCapitulo({ capitulo }: { capitulo: CapituloResumo }) {
   );
 }
 
-/** Lista de capítulos com caixinhas, e os atalhos "Todos", "Só os prontos" e "Nenhum". */
+/** Lista de capítulos com caixinhas, e os atalhos "Só os novos", "Todos", "Só os prontos" e "Nenhum". */
 function EscolhaCapitulos({
   capitulos,
   marcados,
   aoMarcar,
-  totalProntos,
+  novos,
+  prontos,
 }: {
   capitulos: CapituloResumo[];
   marcados: Set<number>;
   aoMarcar: (marcados: Set<number>) => void;
-  totalProntos: number;
+  /** Os que ela ainda não baixou. */
+  novos: Set<number>;
+  prontos: number[];
 }) {
   const idTitulo = useId();
+  // Numa obra comprida, os marcados podem estar lá embaixo: a lista já abre neles.
+  const lista = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const primeiro = lista.current?.querySelector<HTMLElement>("li:has(:checked)");
+    if (lista.current && primeiro) lista.current.scrollTop = primeiro.offsetTop - 4;
+  }, []);
   const quantos = capitulos.filter((c) => marcados.has(c.id)).length;
   const alternar = (id: number, marcar: boolean) => {
     const novos = new Set(marcados);
@@ -307,15 +354,20 @@ function EscolhaCapitulos({
           </span>
         </p>
         <div className="flex flex-wrap items-center gap-0.5" role="group" aria-label="Marcar capítulos">
+          {novos.size > 0 && (
+            <button type="button" className={atalho} onClick={() => aoMarcar(new Set(novos))}>
+              Só os novos
+            </button>
+          )}
           <button type="button" className={atalho} onClick={() => aoMarcar(new Set(capitulos.map((c) => c.id)))}>
             Todos
           </button>
           <button
             type="button"
             className={atalho}
-            disabled={totalProntos === 0}
-            title={totalProntos === 0 ? "Nenhum capítulo está todo traduzido ainda." : undefined}
-            onClick={() => aoMarcar(new Set(capitulos.filter(estaPronto).map((c) => c.id)))}
+            disabled={prontos.length === 0}
+            title={prontos.length === 0 ? "Nenhum capítulo está todo traduzido ainda." : undefined}
+            onClick={() => aoMarcar(new Set(prontos))}
           >
             Só os prontos
           </button>
@@ -325,13 +377,16 @@ function EscolhaCapitulos({
         </div>
       </div>
 
-      {totalProntos === 0 && quantos === 0 && (
+      {prontos.length === 0 && quantos === 0 && (
         <p className="mb-2 text-[0.8rem] leading-relaxed text-cacau">
           Nenhum capítulo está todo traduzido ainda. Marque os que quiser baixar mesmo assim.
         </p>
       )}
 
-      <ul className="max-h-64 divide-y divide-borda overflow-y-auto rounded-2xl border border-borda bg-white">
+      <ul
+        ref={lista}
+        className="relative max-h-64 divide-y divide-borda overflow-y-auto rounded-2xl border border-borda bg-white"
+      >
         {capitulos.map((capitulo) => (
           <li key={capitulo.id}>
             <label className="flex cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-rosa-bebe/40">
@@ -345,6 +400,7 @@ function EscolhaCapitulos({
                 <span className="font-medium">Capítulo {formatarNumero(capitulo.numero)}</span>
                 {capitulo.titulo && <span className="text-cacau"> · {capitulo.titulo}</span>}
                 <span className="ml-2 text-xs text-cacau">{plural(capitulo.total_paginas, "página", "páginas")}</span>
+                {novos.has(capitulo.id) && <span className="ml-2 text-xs font-medium text-rosa-escuro">novo</span>}
               </span>
               <SeloTraducao capitulo={capitulo} />
             </label>
@@ -356,7 +412,15 @@ function EscolhaCapitulos({
 }
 
 /** Depois do clique: o navegador está montando o arquivo; o download aparece na barra dele em uns segundos. */
-function Preparando({ pedido, aoFechar }: { pedido: Pedido; aoFechar: () => void }) {
+function Preparando({
+  pedido,
+  aoBaixarDeNovo,
+  aoFechar,
+}: {
+  pedido: Pedido;
+  aoBaixarDeNovo: (url: string) => void;
+  aoFechar: () => void;
+}) {
   const [comecou, setComecou] = useState(false);
   const [tentativa, setTentativa] = useState(0);
   const pdf = pedido.formato === "pdf";
@@ -384,7 +448,8 @@ function Preparando({ pedido, aoFechar }: { pedido: Pedido; aoFechar: () => void
             <p className="mt-1.5 max-w-sm text-[0.95rem] leading-relaxed text-cacau">
               Ele aparece na barra de downloads do navegador
               {pedido.quantidade > 1 ? " e vai chegando aos poucos" : ""}. Normalmente o arquivo vai para a pasta
-              Downloads.
+              Downloads. Já anotei na sua lista que{" "}
+              {pedido.quantidade > 1 ? "esses capítulos estão" : "esse capítulo está"} com você ♡
             </p>
           </>
         ) : (
@@ -410,7 +475,7 @@ function Preparando({ pedido, aoFechar }: { pedido: Pedido; aoFechar: () => void
           <Botao
             variante="fantasma"
             onClick={() => {
-              baixarArquivo(pedido.url);
+              aoBaixarDeNovo(pedido.url);
               setComecou(false);
               setTentativa((t) => t + 1);
               fechar.current?.focus();
