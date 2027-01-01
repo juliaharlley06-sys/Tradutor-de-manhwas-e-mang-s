@@ -9,9 +9,9 @@ import {
   mensagemDeErro,
 } from "../api/cliente";
 import { iniciarProcessamento } from "../api/processamentos";
-import type { ArquivoParaEnviar, Idioma, Tarefa } from "../api/tipos";
-import { EXTENSOES_ACEITAS, EXTENSOES_IMAGEM, extensao, oculto } from "../utils/arquivos";
-import { formatarNumero, formatarTamanho } from "../utils/formatar";
+import type { ArquivoParaEnviar, CapituloResumo, Idioma, Tarefa } from "../api/tipos";
+import { EXTENSOES_ACEITAS, EXTENSOES_IMAGEM, EXTENSOES_PAGINA_SALVA, extensao, oculto } from "../utils/arquivos";
+import { formatarNumero, formatarTamanho, numeroEscrito } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao } from "./Botao";
 import { AreaTexto, CampoTexto } from "./Campo";
@@ -21,7 +21,7 @@ import { Mascote } from "./Mascote";
 import { ImportarVarios } from "./ImportarVarios";
 import { OpcaoProcessar } from "./OpcaoProcessar";
 
-const ACCEPT = ".cbz,.zip,.pdf,.png,.jpg,.jpeg,.webp";
+const ACCEPT = ".cbz,.zip,.pdf,.png,.jpg,.jpeg,.webp,.html,.htm";
 
 type Modo = "arquivo" | "link" | "lote";
 type Fase = "escolhendo" | "enviando" | "organizando" | "baixando" | "concluido";
@@ -47,8 +47,8 @@ interface PropsImportar {
   obraId: number;
   /** Idioma da obra (sem ele, a opção "Já processar" pergunta junto). */
   idiomaObra: Idioma | null;
-  /** Números de capítulo que já existem (para avisar antes de enviar). */
-  numerosExistentes: number[];
+  /** Os que a obra já tem (para avisar do número repetido antes de enviar). */
+  capitulos: CapituloResumo[];
   /** Chamado quando o capítulo foi importado com sucesso (fecha a janela). Com `processar`, já processa. */
   aoImportar: (capituloId: number, processar: ProcessarDepois | null) => void;
   /** Pede para atualizar a lista sem fechar (sucesso com aviso). */
@@ -60,7 +60,7 @@ export function ImportarCapitulo(props: PropsImportar) {
   return props.aberto ? <JanelaImportar {...props} /> : null;
 }
 
-function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImportar, aoAtualizar }: PropsImportar) {
+function JanelaImportar({ aoFechar, obraId, idiomaObra, capitulos, aoImportar, aoAtualizar }: PropsImportar) {
   const navegar = useNavigate();
   const cliente = useQueryClient();
   const [modo, setModo] = useState<Modo>("arquivo");
@@ -92,7 +92,9 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
   useEffect(() => () => controle.current?.abort(), []);
 
   const trabalhando = fase === "enviando" || fase === "organizando" || fase === "baixando";
-  const proximoNumero = Math.trunc(Math.max(0, ...numerosExistentes) + 1);
+  const proximoNumero = Math.trunc(Math.max(0, ...capitulos.map((c) => c.numero)) + 1);
+  const comEsseNumero = capitulos.find((c) => c.numero === numeroEscrito(numero));
+  const emDuvida = comEsseNumero?.ordem?.estado === "duvida"; // dá lugar ao novo
 
   function pedidoProcessar(numeroCapitulo: number | null): ProcessarDepois | null {
     return processarDepois ? { numero: numeroCapitulo, idioma: idiomaObra ? null : idiomaProcessar } : null;
@@ -122,14 +124,13 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
   }
 
   function validarNumero(): number | null | false {
-    const texto = numero.trim().replace(",", ".");
-    if (!texto) return null;
-    const valor = Number(texto);
+    const valor = numeroEscrito(numero);
+    if (valor === null) return null;
     if (!Number.isFinite(valor) || valor < 0) {
       setErroNumero("Use só números, como 12 ou 12.5.");
       return false;
     }
-    if (numerosExistentes.includes(valor)) {
+    if (comEsseNumero && !emDuvida) {
       setErroNumero(`Já existe o capítulo ${formatarNumero(valor)} nesta obra.`);
       return false;
     }
@@ -328,9 +329,11 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, numerosExistentes, aoImp
                 placeholder="Ex.: O reencontro"
               />
             </div>
-            {!numero.trim() && !erroNumero && (
+            {!erroNumero && (!numero.trim() || emDuvida) && (
               <p className="mt-1.5 text-[0.8rem] text-cacau">
-                Sem número, ele vira o capítulo {proximoNumero}.
+                {emDuvida
+                  ? `Ele entra no lugar do capítulo ${formatarNumero(comEsseNumero.numero)} que está aqui, com páginas em dúvida.`
+                  : `Sem número, ele vira o capítulo ${proximoNumero}.`}
               </p>
             )}
 
@@ -692,6 +695,7 @@ function PainelConcluido({ aviso }: { aviso: string }) {
 /** Organiza o que foi escolhido e descreve em português ("38 imagens da pasta X"). */
 function montarSelecao(lista: ArquivoParaEnviar[]): Selecao | null {
   const veioDePasta = lista.some((item) => item.caminho.includes("/"));
+  const paginasSalvas = lista.filter((item) => EXTENSOES_PAGINA_SALVA.includes(extensao(item.caminho)));
 
   if (veioDePasta) {
     const imagens = lista.filter(
@@ -700,10 +704,10 @@ function montarSelecao(lista: ArquivoParaEnviar[]): Selecao | null {
     if (imagens.length === 0) return null;
     const pastas = new Set(imagens.map((item) => item.caminho.split("/")[0]));
     const nomePasta = [...pastas][0];
-    const ignorados = lista.length - imagens.length;
+    const ignorados = lista.length - imagens.length - paginasSalvas.length;
     const total = imagens.reduce((soma, item) => soma + item.arquivo.size, 0);
     return {
-      arquivos: imagens,
+      arquivos: [...imagens, ...paginasSalvas],
       icone: "pasta",
       titulo:
         pastas.size === 1
@@ -720,13 +724,18 @@ function montarSelecao(lista: ArquivoParaEnviar[]): Selecao | null {
   const total = validos.reduce((soma, item) => soma + item.arquivo.size, 0);
 
   if (validos.length === 1) {
-    return { arquivos: validos, icone: "arquivo", titulo: validos[0].caminho, detalhe: formatarTamanho(total) };
+    return {
+      arquivos: [...validos, ...paginasSalvas],
+      icone: "arquivo",
+      titulo: validos[0].caminho,
+      detalhe: formatarTamanho(total),
+    };
   }
   const todasImagens = validos.every((item) => EXTENSOES_IMAGEM.includes(extensao(item.caminho)));
   const nomes = validos.slice(0, 2).map((item) => item.caminho).join(", ");
   const resto = validos.length - 2;
   return {
-    arquivos: validos,
+    arquivos: [...validos, ...paginasSalvas],
     icone: "arquivo",
     titulo: `${validos.length} ${todasImagens ? "imagens" : "arquivos"}`,
     detalhe: `${nomes}${resto > 0 ? ` e mais ${resto}` : ""} · ${formatarTamanho(total)}`,

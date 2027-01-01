@@ -5,9 +5,13 @@ import { ExportarCapitulos } from "./ExportarCapitulos";
 import { LiAte } from "./LiAte";
 import { LinkDoSite } from "./LinkDoSite";
 import { QualObra } from "./QualObra";
+import { UltimoNoSite } from "./UltimoNoSite";
 
-/** "li" = até onde ela leu; "baixar" = os novos; "link" = o do site; "qual" = qual é esta obra. */
-export type Janela = "li" | "baixar" | "link" | "qual";
+/**
+ * "li" = até onde ela leu; "baixar" = os novos; "link" = o do site; "ultimo" = até que capítulo tem lá; "qual" = qual é
+ * esta obra.
+ */
+export type Janela = "li" | "baixar" | "link" | "ultimo" | "qual";
 
 /** As janelas de uma obra da lista, que abrem da linha dela, da página da obra ou do recado do Mochi. */
 export function JanelasDaObra({
@@ -24,6 +28,7 @@ export function JanelasDaObra({
       <LiAte obra={obra} aberto={janela === "li"} aoFechar={aoFechar} />
       <BaixarNovos obra={obra} aberto={janela === "baixar"} aoFechar={aoFechar} />
       <LinkDoSite obra={obra} aberto={janela === "link"} aoFechar={aoFechar} />
+      <UltimoNoSite obra={obra} aberto={janela === "ultimo"} aoFechar={aoFechar} />
       <QualObra obra={obra} aberto={janela === "qual"} aoFechar={aoFechar} />
     </>
   );

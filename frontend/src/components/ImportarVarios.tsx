@@ -15,7 +15,14 @@ import {
 } from "../api/cliente";
 import { chaves } from "../api/consultas";
 import type { ArquivoParaEnviar, Idioma } from "../api/tipos";
-import { EXTENSOES_ACEITAS, EXTENSOES_CAPITULO, EXTENSOES_IMAGEM, extensao, oculto } from "../utils/arquivos";
+import {
+  EXTENSOES_ACEITAS,
+  EXTENSOES_CAPITULO,
+  EXTENSOES_IMAGEM,
+  EXTENSOES_PAGINA_SALVA,
+  extensao,
+  oculto,
+} from "../utils/arquivos";
 import { formatarNumero, formatarTamanho, plural } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
@@ -516,12 +523,13 @@ function ListaLote({
 
 function LinhaLote({ item, fase, progresso }: { item: ItemLote; fase: Fase; progresso: number }) {
   const numero = formatarNumero(item.numero);
+  const extensoes = item.arquivos.map((a) => extensao(a.caminho)).filter((e) => !EXTENSOES_PAGINA_SALVA.includes(e));
   const conteudo =
     item.tipo === "arquivo"
-      ? `arquivo ${extensao(item.nome).slice(1).toUpperCase()}`
-      : item.arquivos.every((a) => EXTENSOES_IMAGEM.includes(extensao(a.caminho)))
-        ? plural(item.arquivos.length, "imagem", "imagens")
-        : plural(item.arquivos.length, "arquivo", "arquivos");
+      ? `arquivo ${extensoes[0].slice(1).toUpperCase()}`
+      : extensoes.every((e) => EXTENSOES_IMAGEM.includes(e))
+        ? plural(extensoes.length, "imagem", "imagens")
+        : plural(extensoes.length, "arquivo", "arquivos");
 
   return (
     <li className={"flex items-center gap-3 px-3 py-2.5 " + (item.repetido ? "bg-creme/60" : "")}>
@@ -594,6 +602,9 @@ function SeloEstado({ item, fase, progresso }: { item: ItemLote; fase: Fase; pro
 
 // ---------- Auxiliares ----------
 
+/** A página salva pelo navegador vem em dois: "Cap 12.html" e a pasta "Cap 12_files" (no Firefox, "Cap 12_arquivos"). */
+const DA_PAGINA_SALVA = /_(?:files|arquivos)(?=(?: \(\d+\))?$)/;
+
 /**
  * Separa os arquivos da pasta escolhida em capítulos, pela PRIMEIRA subpasta
  * (`webkitRelativePath` = "Pasta/Sub/.../arquivo"). CBZ/ZIP/PDF soltos na pasta principal contam
@@ -601,6 +612,7 @@ function SeloEstado({ item, fase, progresso }: { item: ItemLote; fase: Fase; pro
  */
 function montarPasta(arquivos: File[]): PastaEscolhida {
   const grupos = new Map<string, Grupo>();
+  const paginasSalvas = new Map<string, File>(); // pelo nome da pasta que vem com ela, sem o "_files"
   let ignorados = 0;
   let nome = "";
 
@@ -620,6 +632,8 @@ function montarPasta(arquivos: File[]): PastaEscolhida {
           arquivos: [{ arquivo, caminho: nomeArquivo }],
           tamanho: arquivo.size,
         });
+      } else if (EXTENSOES_PAGINA_SALVA.includes(extensao(nomeArquivo))) {
+        paginasSalvas.set(nomeArquivo.slice(0, nomeArquivo.lastIndexOf(".")), arquivo);
       } else {
         ignorados++;
       }
@@ -628,7 +642,7 @@ function montarPasta(arquivos: File[]): PastaEscolhida {
 
     const sub = partes[1];
     const dentro = partes.slice(2).join("/");
-    if (!EXTENSOES_ACEITAS.includes(extensao(dentro))) {
+    if (![...EXTENSOES_ACEITAS, ...EXTENSOES_PAGINA_SALVA].includes(extensao(dentro))) {
       ignorados++;
       continue;
     }
@@ -639,5 +653,20 @@ function montarPasta(arquivos: File[]): PastaEscolhida {
     grupos.set(chave, grupo);
   }
 
-  return { nome: nome || "Pasta escolhida", grupos: [...grupos.values()], ignorados };
+  const comPaginas: Grupo[] = [];
+  for (const grupo of grupos.values()) {
+    if (grupo.arquivos.every((a) => EXTENSOES_PAGINA_SALVA.includes(extensao(a.caminho)))) {
+      ignorados += grupo.arquivos.length;
+      continue;
+    }
+    const chave = grupo.nome.replace(DA_PAGINA_SALVA, "");
+    const salva = chave === grupo.nome ? undefined : paginasSalvas.get(chave);
+    if (salva) {
+      grupo.arquivos.push({ arquivo: salva, caminho: salva.name });
+      paginasSalvas.delete(chave);
+    }
+    comPaginas.push(grupo);
+  }
+
+  return { nome: nome || "Pasta escolhida", grupos: comPaginas, ignorados: ignorados + paginasSalvas.size };
 }

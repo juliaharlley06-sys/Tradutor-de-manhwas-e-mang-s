@@ -1,6 +1,6 @@
 // O Mochi na tela principal: fica ao lado das obras (no celular, acima delas, menor) com um balão de fala. Ele conta uma
 // coisa de cada vez (components/recados.tsx); sem nada para contar, dá um "bom dia". Clicar nele mostra outra dica.
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { mensagemDeErro } from "../api/cliente";
 import { useMarcarAvisoLido, useOpcoes } from "../api/consultas";
@@ -22,8 +22,14 @@ const DICA_DA_PASTA = (
   </>
 );
 
+const DICA_DO_IPAD = (
+  <>Me conta até onde você leu: o que já foi lido sai do iPad, e os próximos entram no lugar.</>
+);
+
 const DICAS: ReactNode[] = [
   DICA_DA_PASTA,
+  <>Os sites de onde você pega os capítulos ficam em <Forte>Sites</Forte>, lá em cima. Dá para acrescentar outros ♡</>,
+  DICA_DO_IPAD,
   <>O que você lê vai sozinho para o <Forte>Diário</Forte>, lá em cima. Dá até para carimbar o dia ♡</>,
   <>Na página da obra, o botão <Forte>Processar</Forte> faz tudo sozinho: lê, traduz, limpa e escreve nos balões.</>,
   <>Quer uma capa mais bonita? Na página da obra, clique em <Forte>Trocar capa</Forte> ♡</>,
@@ -111,8 +117,12 @@ export function MochiRecado({
   aoContar: () => void;
 }) {
   const { recados, ocupado } = useRecados(aoAbrir, aoContar);
-  const pastaLigada = useOpcoes().data?.pasta_automatica !== false;
-  const dicas = pastaLigada ? DICAS : DICAS.filter((dica) => dica !== DICA_DA_PASTA);
+  const opcoes = useOpcoes().data;
+  const naoServem = [
+    opcoes?.pasta_automatica === false && DICA_DA_PASTA,
+    opcoes?.no_ipad === false && DICA_DO_IPAD,
+  ];
+  const dicas = DICAS.filter((dica) => !naoServem.includes(dica as ReactElement));
   // null = o recado do momento; um número = a dica escolhida ao clicar no Mochi.
   const [dica, setDica] = useState<number | null>(null);
   const [pulo, setPulo] = useState(0);

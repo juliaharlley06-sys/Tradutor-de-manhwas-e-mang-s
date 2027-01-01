@@ -324,6 +324,22 @@ export const IconeCapas = (p: PropsIcone) => (
   </Icone>
 );
 
+/** Globinho: os sites. */
+export const IconeSites = (p: PropsIcone) => (
+  <Icone {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17M12 3.5c2.6 2.4 3.9 5.2 3.9 8.5s-1.3 6.1-3.9 8.5c-2.6-2.4-3.9-5.2-3.9-8.5s1.3-6.1 3.9-8.5Z" />
+  </Icone>
+);
+
+/** O iPad, em pé. */
+export const IconeIpad = (p: PropsIcone) => (
+  <Icone {...p}>
+    <rect x="5" y="3" width="14" height="18" rx="2.5" />
+    <path d="M10.5 17.8h3" />
+  </Icone>
+);
+
 /** Folhinha de calendário com um coração: o diário. */
 export const IconeDiario = (p: PropsIcone) => (
   <Icone {...p}>

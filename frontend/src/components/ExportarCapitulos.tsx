@@ -5,10 +5,9 @@
 // começa. O servidor anota o que ela baixou, e a lista de leitura muda sozinha.
 import { useEffect, useId, useRef, useState } from "react";
 import { urlExportarCapitulo, urlExportarObra } from "../api/cliente";
-import { useBaixar } from "../api/consultas";
+import { useBaixar, useFormato } from "../api/consultas";
 import type { CapituloResumo, FormatoExportacao } from "../api/tipos";
 import { formatarNumero, plural } from "../utils/formatar";
-import { useGuardado } from "../utils/useGuardado";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao } from "./Botao";
 import { Dialogo, RodapeDialogo } from "./Dialogo";
@@ -106,7 +105,7 @@ function Conteudo({
   aoFechar: () => void;
 }) {
   const baixarPeloNavegador = useBaixar();
-  const [formato, setFormato] = useGuardado<FormatoExportacao>("tradutor.formatoExportacao", ["cbz", "pdf"]);
+  const [formato, setFormato] = useFormato();
   const comPaginas = umCapitulo ? [umCapitulo] : capitulos.filter((c) => c.total_paginas > 0);
   const prontos = comPaginas.filter(estaPronto).map((c) => c.id);
   // Os novos de quando a janela abriu: depois de baixar, eles deixam de ser novos.

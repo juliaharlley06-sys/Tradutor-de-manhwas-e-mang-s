@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useOpcoes } from "../api/consultas";
 import type { ObraResumo } from "../api/tipos";
-import { ateOndeLeu, ePalpite, estadoDaObra, oQueTem } from "../utils/leitura";
+import { ateOndeLeu, ePalpite, estadoDaObra, maiuscula, oQueTem, semContar } from "../utils/leitura";
 import { semAnimacao } from "../utils/semAnimacao";
 import { useAnotar } from "../utils/useAnotar";
 import { AcaoDaObra } from "./AcaoDaObra";
@@ -107,10 +107,10 @@ export function FraseDaLeitura({
   const { leitura } = obra;
   const { liAte, ocupado } = useAnotar();
   const ate = ateOndeLeu(leitura);
-  const semDizer = !leitura.lido_ate_confirmado && !leitura.com_ela && ate !== null;
+  const semDizer = semContar(leitura) && ate !== null;
   const pedacos = [ate, ...oQueTem(leitura, naFila)].filter((pedaco) => pedaco !== null);
   if (pedacos.length === 0) pedacos.push("Ainda sem capítulos aqui");
-  pedacos[0] = pedacos[0][0].toUpperCase() + pedacos[0].slice(1);
+  pedacos[0] = maiuscula(pedacos[0]);
   const palpite = ePalpite(leitura);
   const botao =
     "relative ml-1.5 rounded-full border border-borda bg-white px-2 py-0.5 text-[0.8rem] font-medium whitespace-nowrap text-rosa-escuro " +

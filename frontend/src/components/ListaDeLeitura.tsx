@@ -1,6 +1,6 @@
 // A biblioteca separada nas partes da leitura (Lendo, Em dia, Quero ler…), em lista ou em capas. O app põe cada obra na
 // parte certa sozinho; só aparecem as partes que têm obra.
-import { useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import { useFila } from "../api/consultas";
 import type { ObraResumo } from "../api/tipos";
 import { plural } from "../utils/formatar";
@@ -58,13 +58,39 @@ export function ListaDeLeitura({ obras, jeito, aoAbrir, novaId }: PropsLista) {
           </Parte>
         ))}
       </div>
-      {obras.some((obra) => obra.leitura.catalogo) && (
-        <p className="mt-6 text-xs leading-relaxed text-cacau">
-          Se a obra já terminou e quantos capítulos faltam:{" "}
-          <CreditoCatalogo url="https://www.mangaupdates.com/" />
-        </p>
-      )}
+      <DeOndeVem obras={obras} />
     </>
+  );
+}
+
+/** Quem conta quantos capítulos já saíram e se a obra terminou, com o link de cada um (eles pedem). */
+function DeOndeVem({ obras }: { obras: ObraResumo[] }) {
+  const sites = new Map(
+    obras
+      .filter(({ leitura }) => leitura.ultimo_de === "site")
+      .map(({ leitura }) => [leitura.site_nome!, new URL(leitura.site_url!).origin]),
+  );
+  const doCatalogo = obras.some((obra) => obra.leitura.catalogo);
+  if (sites.size === 0 && !doCatalogo) return null;
+  return (
+    <p className="mt-6 text-xs leading-relaxed text-cacau">
+      Quem me conta quantos capítulos já saíram e se a obra terminou:{" "}
+      {[...sites].map(([nome, url]) => (
+        <Fragment key={nome}>
+          <a
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-sm underline decoration-peonia-forte underline-offset-2 transition-colors hover:text-rosa-escuro"
+          >
+            {nome}
+            <span className="sr-only"> (abre em outra aba)</span>
+          </a>
+          <span aria-hidden="true"> · </span>
+        </Fragment>
+      ))}
+      {doCatalogo && <CreditoCatalogo url="https://www.mangaupdates.com/" />}
+    </p>
   );
 }
 

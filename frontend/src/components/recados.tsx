@@ -1,11 +1,20 @@
-// O que o Mochi tem para contar, do mais importante para o menos: a estreia da lista, a pergunta "já leu?", um arquivo da
-// pasta que não entrou, capítulo novo no site, o que chegou pela pasta e a fila. Ele diz um por vez; depois da resposta, vem
-// o próximo.
+// O que o Mochi tem para contar, do mais importante para o menos: a estreia da lista, o iPad, a pergunta "já leu?", um
+// arquivo da pasta que não entrou, páginas em dúvida, capítulo novo no site, o que chegou pela pasta e a fila. Ele diz um por
+// vez; depois da resposta, vem o próximo.
 import { useState, type ReactNode } from "react";
-import { useAbrirPasta, useAindaNaoLi, useFila, useNovidadeVista, useObras, usePastaAutomatica } from "../api/consultas";
+import {
+  useAbrirPasta,
+  useAindaNaoLi,
+  useFila,
+  useNoIpad,
+  useNovidadeVista,
+  useObras,
+  useOpcoes,
+  usePastaAutomatica,
+} from "../api/consultas";
 import type { ChegouNaPasta, Fila, ObraResumo, PastaAutomatica } from "../api/tipos";
 import { formatarNumero, horaPrevista, plural, textoFalta } from "../utils/formatar";
-import { faixaPorExtenso, quaisCapitulos } from "../utils/leitura";
+import { duvidaDasPaginas, faixaPorExtenso, quaisCapitulos, semContar } from "../utils/leitura";
 import { useAnotar } from "../utils/useAnotar";
 import { avisarErro } from "./AvisoApagado";
 import type { Janela } from "./JanelasDaObra";
@@ -32,8 +41,19 @@ export interface Recado {
 const Forte = ({ children }: { children: ReactNode }) => <strong className="font-medium">{children}</strong>;
 export const Carinha = () => <span className="whitespace-nowrap">( ˶ᵔ ᵕ ᵔ˶ )</span>;
 
-/** Os que ela já leu e fechou com "Ok". Ficam na memória: some ao fechar a aba. */
-const fechados = new Set<string>();
+const DE_VEZ = "tradutor.recadosVistos";
+
+/** Os que ela fechou e não voltam mais. */
+function fechadosDeVez(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(DE_VEZ) ?? "[]") as string[];
+  } catch {
+    return []; // navegador sem acesso ao armazenamento
+  }
+}
+
+/** Os que ela já leu e fechou com "Ok": esses só voltam, se ainda valerem, quando ela abrir o app de novo. */
+const fechados = new Set<string>(fechadosDeVez());
 
 const soLetras = (texto: string) => texto.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
@@ -58,6 +78,8 @@ export function useRecados(
   const obras = useObras().data ?? [];
   const pasta = usePastaAutomatica().data;
   const fila = useFila().data;
+  const ipad = useNoIpad().data;
+  const pastaLigada = useOpcoes().data?.pasta_automatica !== false;
   const { liAte, ocupado } = useAnotar();
   const ainda = useAindaNaoLi();
   const vista = useNovidadeVista();
@@ -68,10 +90,18 @@ export function useRecados(
     chaves.forEach((chave) => fechados.add(chave));
     atualizar((n) => n + 1);
   };
+  const fecharDeVez = (chave: string) => {
+    try {
+      localStorage.setItem(DE_VEZ, JSON.stringify([...fechadosDeVez(), chave]));
+    } catch {
+      // sem armazenamento: o recado volta quando ela abrir o app de novo
+    }
+    fechar(chave);
+  };
 
   // Ela já lia antes de a lista existir, e o app não sabe nada disso: sem contar, ele ofereceria o que ela já leu.
   const estreia: Recado[] =
-    faltaContar(obras).length > 0 && !obras.some((o) => o.leitura.lido_ate_confirmado || o.leitura.com_ela)
+    faltaContar(obras).length > 0 && obras.every((obra) => semContar(obra.leitura))
       ? [
           {
             chave: "estreia",
@@ -85,26 +115,61 @@ export function useRecados(
         ]
       : [];
 
+  const doIpad: Recado[] = ipad?.problema
+    ? [
+        {
+          chave: `ipad:${ipad.problema}`,
+          humor: "preocupado",
+          texto: <>Os capítulos não estão indo para o iPad. {ipad.problema}</>,
+          botoes: [{ rotulo: "Entendi", aoClicar: () => fechar(`ipad:${ipad.problema}`) }],
+        },
+      ]
+    : ipad && ipad.capitulos > 0
+      ? [
+          {
+            chave: "ipad",
+            humor: "feliz",
+            texto: (
+              <>
+                Agora os capítulos prontos vão sozinhos para o seu iPad&nbsp;♡ Lá, abra o app <Forte>Arquivos</Forte>, entre
+                em <Forte>iCloud Drive</Forte> e procure a pasta <Forte>Tradutor de Manhwas</Forte>.
+              </>
+            ),
+            botoes: [
+              { rotulo: "Entendi", principal: true, aoClicar: () => fecharDeVez("ipad") },
+              { rotulo: "Saber mais", para: "/configuracoes" },
+            ],
+          },
+        ]
+      : [];
+
   const perguntas = obras
     .filter((obra) => obra.leitura.perguntar && obra.leitura.com_ela)
     .map((obra): Recado => {
-      const comEla = obra.leitura.com_ela!;
+      const { com_ela, no_ipad } = obra.leitura;
+      const comEla = com_ela!;
       const umSo = comEla.quantos === 1;
+      // No iPad há sempre vários de uma vez: quase nunca ela leu todos.
+      const liTudo = {
+        rotulo: umSo ? "Já li ♡" : "Li tudo ♡",
+        principal: umSo || !no_ipad,
+        aoClicar: () => liAte(obra, comEla.ate).catch(avisarErro),
+      };
+      const liUmaParte = { rotulo: "Li até...", principal: no_ipad, aoClicar: () => aoAbrir("li", obra.id) };
       return {
         chave: `leu:${obra.id}:${comEla.ate}`,
         humor: "feliz",
-        texto: (
+        texto: no_ipad ? (
+          <>
+            <Forte>{obra.titulo}</Forte> está no seu iPad, {quaisCapitulos(comEla)}. {umSo ? "Já leu?" : "Já leu algum?"}
+          </>
+        ) : (
           <>
             Você baixou <Forte>{obra.titulo}</Forte>, {quaisCapitulos(comEla)}. Já leu?
           </>
         ),
         botoes: [
-          {
-            rotulo: umSo ? "Já li ♡" : "Li tudo ♡",
-            principal: true,
-            aoClicar: () => liAte(obra, comEla.ate).catch(avisarErro),
-          },
-          ...(umSo ? [] : [{ rotulo: "Li até...", aoClicar: () => aoAbrir("li", obra.id) }]),
+          ...(umSo ? [liTudo] : no_ipad ? [liUmaParte, liTudo] : [liTudo, liUmaParte]),
           { rotulo: "Ainda não", aoClicar: () => ainda.mutate(obra.id, { onError: avisarErro }) },
         ],
       };
@@ -127,6 +192,31 @@ export function useRecados(
         { rotulo: "Abrir a pasta", principal: true, aoClicar: () => abrirPasta.mutate(p.obra_id, { onError: avisarErro }) },
         { rotulo: "Entendi", aoClicar: () => fechar(`problema:${p.obra_id}:${p.nome}:${p.mensagem}`) },
       ],
+    }),
+  );
+
+  const duvidas = obras.flatMap((obra) =>
+    obra.leitura.em_duvida.map((capitulo): Recado => {
+      const { site_url } = obra.leitura;
+      const chave = `duvida:${capitulo.id}`;
+      return {
+        chave,
+        humor: "preocupado",
+        texto: (
+          <>
+            No <Forte>capítulo {formatarNumero(capitulo.numero)}</Forte> de <Forte>{obra.titulo}</Forte>,{" "}
+            {duvidaDasPaginas(capitulo.ordem)}. Se você baixar de novo e{" "}
+            {pastaLigada ? "puser na pasta da obra" : "importar aqui"}, eu troco sozinho.
+          </>
+        ),
+        botoes: [
+          ...(site_url ? [{ rotulo: "Ir ao site", principal: true, site: site_url }] : []),
+          ...(pastaLigada
+            ? [{ rotulo: "Abrir a pasta", aoClicar: () => abrirPasta.mutate(obra.id, { onError: avisarErro }) }]
+            : []),
+          { rotulo: "Entendi", aoClicar: () => fecharDeVez(chave) },
+        ],
+      };
     }),
   );
 
@@ -153,8 +243,8 @@ export function useRecados(
     });
 
   const chegadas = doQueChegou(pasta?.recentes ?? [], fila, fechar);
-  const recados = [...estreia, ...perguntas, ...problemas, ...novidades, ...chegadas];
-  const daFila = recadoDaFila(fila, obras, aoAbrir);
+  const recados = [...estreia, ...doIpad, ...perguntas, ...problemas, ...duvidas, ...novidades, ...chegadas];
+  const daFila = recadoDaFila(fila, obras, aoAbrir, fechar);
   if (daFila) recados.push(daFila);
 
   return {
@@ -203,11 +293,12 @@ function doQueChegou(recentes: ChegouNaPasta[], fila: Fila | undefined, fechar: 
   });
 }
 
-/** O capítulo sendo preparado, os que esperam a vez ou o que acabou de ficar pronto (se ela ainda não o baixou). */
+/** O capítulo sendo preparado, os que esperam a vez ou o que acabou de ficar pronto (e já foi para o iPad, se foi). */
 function recadoDaFila(
   fila: Fila | undefined,
   obras: ObraResumo[],
   aoAbrir: (janela: Janela, obraId: number) => void,
+  fechar: (chave: string) => void,
 ): Recado | null {
   if (!fila) return null;
   const processando = fila.itens.find((item) => item.estado === "processando");
@@ -245,25 +336,29 @@ function recadoDaFila(
     };
   }
   const recente = fila.recentes[0];
-  const paraBaixar = obras.find((obra) => obra.id === recente?.obra_id)?.leitura.para_baixar;
-  if (recente?.estado === "concluida" && paraBaixar?.ids.includes(recente.capitulo_id)) {
-    return {
-      chave: `pronto:${recente.capitulo_id}`,
-      humor: "feliz",
-      texto: (
-        <>
-          O <Forte>capítulo {formatarNumero(recente.numero)}</Forte> de <Forte>{recente.obra_titulo}</Forte> ficou pronto!{" "}
-          <Carinha />
-        </>
-      ),
-      botoes: [
-        {
-          rotulo: paraBaixar.quantos === 1 ? "Baixar" : `Baixar os ${paraBaixar.quantos} novos`,
-          principal: true,
-          aoClicar: () => aoAbrir("baixar", recente.obra_id),
-        },
-      ],
-    };
-  }
-  return null;
+  const leitura = obras.find((obra) => obra.id === recente?.obra_id)?.leitura;
+  if (recente?.estado !== "concluida" || !leitura) return null;
+  const { para_baixar, com_ela, no_ipad } = leitura;
+  const noIpad = no_ipad && com_ela!.ids.includes(recente.capitulo_id);
+  if (!noIpad && !para_baixar?.ids.includes(recente.capitulo_id)) return null;
+  const chave = `${noIpad ? "no-ipad" : "pronto"}:${recente.capitulo_id}`;
+  return {
+    chave,
+    humor: "feliz",
+    texto: (
+      <>
+        O <Forte>capítulo {formatarNumero(recente.numero)}</Forte> de <Forte>{recente.obra_titulo}</Forte> ficou pronto
+        {noIpad && " e já está no seu iPad"}! <Carinha />
+      </>
+    ),
+    botoes: no_ipad
+      ? [{ rotulo: "Ok", aoClicar: () => fechar(chave) }]
+      : [
+          {
+            rotulo: para_baixar!.quantos === 1 ? "Baixar" : `Baixar os ${para_baixar!.quantos} novos`,
+            principal: true,
+            aoClicar: () => aoAbrir("baixar", recente.obra_id),
+          },
+        ],
+  };
 }

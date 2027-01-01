@@ -4,6 +4,8 @@ export const EXTENSOES_IMAGEM = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp
 /** Arquivos que já são um capítulo inteiro. */
 export const EXTENSOES_CAPITULO = [".cbz", ".zip", ".pdf"];
 export const EXTENSOES_ACEITAS = [...EXTENSOES_CAPITULO, ...EXTENSOES_IMAGEM];
+/** A página do site que ela salvou junto com as imagens: não é uma página do capítulo, mas diz a ordem delas. */
+export const EXTENSOES_PAGINA_SALVA = [".html", ".htm"];
 
 /** ".png", ".cbz"… (sempre minúscula); "" quando não tem. */
 export function extensao(nome: string): string {

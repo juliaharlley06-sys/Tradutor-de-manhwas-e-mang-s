@@ -53,6 +53,7 @@ import {
   IconeFechar,
   IconeFila,
   IconeGlossario,
+  IconeIpad,
   IconeLapis,
   IconeLixeira,
   IconeMais,
@@ -83,10 +84,11 @@ import {
   type EstadoCapitulo,
   type PedidoProcessamento,
 } from "../components/ProcessarCapitulo";
+import { classesSelo } from "../components/SeloEstado";
 import { SuaLeitura } from "../components/SuaLeitura";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
 import { duracaoAmigavel, formatarNumero, plural, textoFalta } from "../utils/formatar";
-import { ePalpite } from "../utils/leitura";
+import { duvidaDasPaginas, ePalpite, maiuscula } from "../utils/leitura";
 import { useAvisoCurto } from "../utils/useAvisoCurto";
 import { useOrdemCapitulos } from "../utils/useOrdemCapitulos";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
@@ -185,7 +187,13 @@ export function Obra() {
   const { capitulos, leitura } = dados;
   const comEla = new Set(leitura.com_ela?.ids);
   const marcaDoCapitulo = (c: CapituloResumo): MarcaDeLeitura | null =>
-    leitura.lido_ate !== null && c.numero <= leitura.lido_ate ? "lido" : comEla.has(c.id) ? "já baixado" : null;
+    leitura.lido_ate !== null && c.numero <= leitura.lido_ate
+      ? "lido"
+      : c.no_ipad
+        ? "no iPad"
+        : comEla.has(c.id)
+          ? "já baixado"
+          : null;
   // "Processar todos os que faltam": com páginas, ainda não prontos, fora da fila e sem nada rodando agora.
   const idsNaFila = new Set(itensFila.map((item) => item.capitulo_id));
   const faltam = capitulos.filter(
@@ -505,7 +513,7 @@ export function Obra() {
         aoFechar={() => setImportando(false)}
         obraId={id}
         idiomaObra={dados.idioma_original}
-        numerosExistentes={capitulos.map((c) => c.numero)}
+        capitulos={capitulos}
         aoAtualizar={atualizar}
         aoImportar={(capituloId, processar) => {
           setImportando(false);
@@ -615,8 +623,10 @@ export function Obra() {
   );
 }
 
-/** Ela já leu o capítulo, ou já o baixou para ler. */
-type MarcaDeLeitura = "lido" | "já baixado";
+/** Ela já leu o capítulo, o app o pôs no iPad ou ela o baixou para ler. */
+type MarcaDeLeitura = "lido" | "no iPad" | "já baixado";
+
+const ICONES_DA_MARCA = { lido: IconeVisto, "no iPad": IconeIpad, "já baixado": IconeBaixar };
 
 /** O capítulo está na fila de processamento: sendo processado agora ou esperando a vez. */
 type NaFila = {
@@ -677,6 +687,8 @@ function LinhaCapitulo({
   aoApagar: () => void;
 }) {
   const numero = formatarNumero(capitulo.numero);
+  const IconeDaMarca = ICONES_DA_MARCA[marca ?? "lido"];
+  const emDuvida = capitulo.ordem?.estado === "duvida";
   const idStatus = useId();
   const idTempo = useId();
   const temPaginas = capitulo.total_paginas > 0;
@@ -848,8 +860,13 @@ function LinhaCapitulo({
             <span>{plural(capitulo.total_paginas, "página", "páginas")}</span>
             {marca && (
               <span className="inline-flex items-center gap-1 self-center text-xs text-rosa-escuro">
-                {marca === "lido" ? <IconeVisto tamanho={14} /> : <IconeBaixar tamanho={14} />}
+                <IconeDaMarca tamanho={14} />
                 {marca}
+              </span>
+            )}
+            {emDuvida && marca !== "lido" && (
+              <span title={maiuscula(duvidaDasPaginas(capitulo.ordem!))} className={`${classesSelo} self-center bg-baunilha`}>
+                páginas em dúvida
               </span>
             )}
             {ordemSalva && <span className="text-xs text-rosa-escuro">ordem nova salva ♡</span>}

@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { mensagemDeErro } from "../api/cliente";
 import { useEscolherNoCatalogo, useMudarLista, useNomeParaProcurar, useOpcoes } from "../api/consultas";
 import type { ObraDoCatalogo, ObraResumo } from "../api/tipos";
-import { formatarNumero } from "../utils/formatar";
+import { formatarNumero, numeroEscrito } from "../utils/formatar";
 import { nomeDoEstado, uns } from "../utils/leitura";
 import { avisarMudanca } from "./AvisoApagado";
 import { Botao } from "./Botao";
@@ -45,11 +45,11 @@ function Conteudo({ obra, aoFechar }: { obra: ObraResumo; aoFechar: () => void }
       {
         onSuccess: (ligada) => {
           aoFechar();
-          const { ultimo_lancado } = ligada.leitura;
+          const { ultimo_lancado, ultimo_de } = ligada.leitura;
           const estado = nomeDoEstado(ligada.leitura);
           const sei = [
             estado && `está ${estado}`,
-            ultimo_lancado !== null && `tem ${uns(ultimo_lancado)} capítulos em inglês`,
+            ultimo_de === "catalogo" && `tem ${uns(ultimo_lancado!)} capítulos em inglês`,
           ].filter(Boolean);
           avisarMudanca({
             texto: sei.length > 0 ? `Achei! Ela ${sei.join(" e ")}.` : `Pronto! Agora eu sei qual é ${obra.titulo} ♡`,
@@ -157,9 +157,11 @@ function EuConto({ obra, aoFechar, focar }: { obra: ObraResumo; aoFechar: () => 
   const [terminou, setTerminou] = useState<"sim" | "nao" | "nao_sei">(
     leitura.completa === null ? "nao_sei" : leitura.completa ? "sim" : "nao",
   );
+  // Se o app vê os capítulos no site dela, não precisa perguntar.
+  const perguntarUltimo = leitura.ultimo_de !== "site";
   const [ultimo, setUltimo] = useState(leitura.ultimo_lancado === null ? "" : formatarNumero(leitura.ultimo_lancado));
   const id = useId();
-  const numero = ultimo.trim() === "" ? null : Number(ultimo.trim().replace(",", "."));
+  const numero = numeroEscrito(ultimo);
   const invalido = numero !== null && !(numero > 0);
 
   return (
@@ -174,7 +176,7 @@ function EuConto({ obra, aoFechar, focar }: { obra: ObraResumo; aoFechar: () => 
           {
             obraId: obra.id,
             completa: terminou === "nao_sei" ? null : terminou === "sim",
-            ultimo_lancado: numero,
+            ultimo_lancado: perguntarUltimo ? numero : undefined,
           },
           {
             onSuccess: () => {
@@ -185,7 +187,7 @@ function EuConto({ obra, aoFechar, focar }: { obra: ObraResumo; aoFechar: () => 
                   mudar.mutateAsync({
                     obraId: obra.id,
                     completa: leitura.completa,
-                    ultimo_lancado: leitura.ultimo_lancado,
+                    ultimo_lancado: perguntarUltimo ? leitura.ultimo_lancado : undefined,
                   }),
               });
             },
@@ -207,19 +209,21 @@ function EuConto({ obra, aoFechar, focar }: { obra: ObraResumo; aoFechar: () => 
             aoTrocar={setTerminou}
           />
         </div>
-        <div className="w-64">
-          <CampoTexto
-            id={id}
-            rotulo="Último capítulo que saiu"
-            opcional
-            inputMode="decimal"
-            autoComplete="off"
-            value={ultimo}
-            onChange={(e) => setUltimo(e.target.value)}
-            placeholder="Ex.: 45"
-            erro={invalido ? "Escreva só o número." : undefined}
-          />
-        </div>
+        {perguntarUltimo && (
+          <div className="w-64">
+            <CampoTexto
+              id={id}
+              rotulo="Último capítulo que saiu"
+              opcional
+              inputMode="decimal"
+              autoComplete="off"
+              value={ultimo}
+              onChange={(e) => setUltimo(e.target.value)}
+              placeholder="Ex.: 45"
+              erro={invalido ? "Escreva só o número." : undefined}
+            />
+          </div>
+        )}
       </div>
       {mudar.isError && <AvisoErro>{mensagemDeErro(mudar.error)}</AvisoErro>}
       <div className="mt-5 flex justify-end">

@@ -37,7 +37,7 @@ export interface CapitulosDaLista extends Faixa {
   ids: number[];
 }
 
-/** Uma obra na lista de leitura. Ela lê no iPad: o app não vê a leitura, vê o que ela baixou. */
+/** Uma obra na lista de leitura. Ela lê no iPad: o app não vê a leitura, vê o que ela baixou (ou o que ele pôs lá). */
 export interface LeituraDaObra {
   situacao: Situacao;
   /** true = ela escolheu a situação; false = o app decidiu. */
@@ -46,12 +46,16 @@ export interface LeituraDaObra {
   lido_ate: number | null;
   /** false = é só um palpite (o capítulo antes do primeiro que ela trouxe para o app): vale a pena confirmar. */
   lido_ate_confirmado: boolean;
-  /** Já baixou e ainda não leu. */
+  /** Já baixados, e ela ainda não leu. */
   com_ela: CapitulosDaLista | null;
+  /** Foi o app que pôs os `com_ela` no iPad: isso não diz nada do que ela já leu. */
+  no_ipad: boolean;
   /** Prontos (traduzidos) e ainda não baixados. */
   para_baixar: CapitulosDaLista | null;
   /** Quantos estão no app ainda sem a tradução pronta. */
   em_preparo: number;
+  /** Ela ainda não leu, e podem estar com páginas fora do lugar ou faltando. */
+  em_duvida: { id: number; numero: number; ordem: OrdemDasPaginas }[];
   ultimo_no_app: number | null;
   /** Buracos no meio: capítulos que ela ainda não leu e que o app não tem. */
   faltando: Faixa[];
@@ -59,10 +63,14 @@ export interface LeituraDaObra {
   completa: boolean | null;
   /** Quantos capítulos são no original, só quando ainda há os que não saíram em inglês. null = nada a dizer. */
   total_no_original: number | null;
-  /** O último capítulo que saiu em inglês. null = não dá para saber. É aproximado: o site dela pode estar na frente. */
+  /** O último capítulo que ela consegue pegar. null = não dá para saber. */
   ultimo_lancado: number | null;
-  /** Quantos já saíram depois do último que o app tem. null = não dá para saber. Também é aproximado. */
+  /** Quem disse o último: o site dela (certo), ela mesma ou o catálogo (aproximado: costuma estar atrasado). */
+  ultimo_de: "site" | "ela" | "catalogo" | null;
+  /** Quantos já saíram depois do último que o app tem. null = não dá para saber. */
   faltam_no_site: number | null;
+  /** Os que já estão no site, mas ele cobra (só os de depois do último que o app tem). */
+  trancados: number[];
   /** Quantos já saíram e ela ainda não leu (os do app e os que faltam). */
   faltam_ler: number;
   /** Capítulos que saíram e ela ainda não sabe (some com `novidadeVista`). */
@@ -71,8 +79,17 @@ export interface LeituraDaObra {
   perguntar: boolean;
   /** A página da obra no site de onde ela tira os capítulos. */
   site_url: string | null;
-  /** O nome curto do site, para o botão. */
+  /** O nome que ela deu ao site ou, sem ele, o endereço curto. */
   site_nome: string | null;
+  /** O que o app viu na página do link. null = ainda não olhou. */
+  no_site: {
+    estado: EstadoDoSite;
+    olhado_em: string;
+    /** A última vez em que ele viu a lista de capítulos. */
+    visto_em: string | null;
+    /** O último capítulo que ele viu lá, sem contar os que o site cobra. */
+    ultimo: number | null;
+  } | null;
   /** A obra no catálogo; null = ela ainda não escolheu qual é (ou o catálogo não a tem). */
   catalogo: NoCatalogo | null;
 }
@@ -95,6 +112,7 @@ export interface MudancaNaLista {
   site_url?: string | null;
   /** Só para a obra que não está ligada ao catálogo. */
   completa?: boolean | null;
+  /** Vale quando o app não consegue ver o site dela. */
   ultimo_lancado?: number | null;
 }
 
@@ -109,6 +127,30 @@ export interface ObraDoCatalogo {
   ano: string;
   adulta: boolean;
   capa_url: string | null;
+}
+
+// ---------- Os sites de onde ela pega os capítulos ----------
+
+/** "ok" = o app vê os capítulos; os outros dizem por que não. */
+export type EstadoDoSite = "ok" | "nao_deixa" | "sem_lista" | "sumiu";
+
+export interface Site {
+  id: number;
+  nome: string;
+  /** O que não se repete na lista ("exemplo.com"). */
+  dominio: string;
+  url: string;
+  /** As que ela pega nele, com o link de cada uma. */
+  obras: { id: number; titulo: string; url: string }[];
+  /** null = o app ainda não olhou (ou nenhuma obra usa este site). */
+  estado: EstadoDoSite | null;
+}
+
+/** GET /api/no-site: o app olhando os sites, em segundo plano. */
+export interface OlhadaNosSites {
+  olhando: boolean;
+  /** Aumenta quando chega a resposta de um site. */
+  mudancas: number;
 }
 
 // ---------- Diário de leitura ----------
@@ -163,7 +205,31 @@ export interface EdicaoNota {
 export interface Opcoes {
   /** Procurar as obras na internet (só o nome da obra sai do computador). */
   catalogo: boolean;
+  /** Olhar no site de cada obra se saiu capítulo novo. */
+  no_site: boolean;
   pasta_automatica: boolean;
+  /** Pôr os capítulos prontos no iCloud Drive, para o iPad. */
+  no_ipad: boolean;
+}
+
+/** GET /api/no-ipad: os capítulos que o app põe no iCloud Drive. */
+export interface NoIpad {
+  /** null = este computador não tem o iCloud Drive. */
+  pasta: string | null;
+  /** null = ainda falta dizer qual ela costuma baixar (ver `useSincronizarIpad`): sem ele, nada vai. */
+  formato: FormatoExportacao | null;
+  /** Quanto eles podem ocupar lá, em bytes. */
+  espaco: number;
+  ocupado: number;
+  /** Quantos estão lá. */
+  capitulos: number;
+  /** Quantos esperam ela ler os que estão lá. */
+  sem_espaco: number;
+  mandando: { obra_titulo: string; numero: number } | null;
+  /** Aumenta quando um capítulo vai ou sai. */
+  mudancas: number;
+  /** Por que não está conseguindo, já em português. */
+  problema: string | null;
 }
 
 /** Um capítulo que chegou pela pasta automática. */
@@ -191,6 +257,19 @@ export interface PastaAutomatica {
   problemas: { obra_id: number; obra_titulo: string; nome: string; mensagem: string }[];
 }
 
+/** O que o app sabe da ordem das páginas de um capítulo. */
+export interface OrdemDasPaginas {
+  /**
+   * "igual" = ela trouxe o capítulo de novo e veio igual (é assim que o site o tem); "dela" = ela mesma pôs em ordem;
+   * "duvida" = se ela trouxer o capítulo de novo, o novo entra no lugar deste.
+   */
+  estado: "certa" | "arrumada" | "duvida" | "igual" | "dela";
+  /** Da dúvida: nomes sem número, páginas que faltam, páginas soltas ou tudo embaralhado. */
+  motivo: "nomes" | "faltam" | "soltas" | "embaralhadas" | null;
+  /** Quantas o app mudou de lugar, quantas faltam ou quantas estão soltas. */
+  quantas: number;
+}
+
 export interface CapituloResumo {
   id: number;
   numero: number;
@@ -216,6 +295,10 @@ export interface CapituloResumo {
    * enquanto ela não fica pronta, a primeira página.
    */
   capa_url: string | null;
+  /** O app o pôs no iPad, e ela ainda não o apagou de lá. */
+  no_ipad: boolean;
+  /** null = nada diz se as páginas estão em ordem. */
+  ordem: OrdemDasPaginas | null;
   criado_em: string;
 }
 
@@ -396,7 +479,7 @@ export interface CapituloDoLote {
   numero: number;
   /** O nome não tinha número: ele vira o próximo depois do maior. */
   numero_adivinhado: boolean;
-  /** A obra já tem esse número (ou ele se repete no lote): vai ser pulado. */
+  /** A obra já tem esse número, e ele não está em dúvida (ou o número se repete no lote): vai ser pulado. */
   repetido: boolean;
 }
 

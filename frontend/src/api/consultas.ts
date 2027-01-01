@@ -1,8 +1,11 @@
 // Ganchos do TanStack Query: buscam e guardam em memória os dados da API.
 import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useGuardado } from "../utils/useGuardado";
 import {
   abrirPastaDaObra,
+  abrirPastaDoIpad,
+  acrescentarSite,
   adicionarNaFila,
   aindaNaoLi,
   apagarCapitulo,
@@ -18,6 +21,7 @@ import {
   buscarDiario,
   buscarFila,
   buscarModeloLimpeza,
+  buscarNoIpad,
   buscarObra,
   buscarOpcoes,
   buscarParecidas,
@@ -28,6 +32,7 @@ import {
   criarObra,
   criarTermo,
   definirIdiomaObra,
+  deixarNaOrdem,
   desligarDoCatalogo,
   devolverApagado,
   liAte,
@@ -36,16 +41,22 @@ import {
   listarGlossario,
   listarGlossarios,
   listarObras,
+  listarSites,
   marcarAvisoLido,
+  mudarNoIpad,
   mudarNota,
   mudarOpcoes,
+  mudarSite,
   nomeParaProcurar,
   novidadeVista,
+  olharOsSites,
   ordenarPaginas,
   procurarNoCatalogo,
   renomearObra,
   tirarDaFila,
+  tirarSite,
   trocarCapaObra,
+  verOlhada,
   voltarCapaAutomatica,
 } from "./cliente";
 import type {
@@ -55,11 +66,14 @@ import type {
   EdicaoCapitulo,
   EdicaoNota,
   Fila,
+  FormatoExportacao,
   Idioma,
   MudancaNaLista,
+  NoIpad,
   ObraDetalhe,
   ObraResumo,
   Opcoes,
+  Site,
   Termo,
   TermoNovo,
 } from "./tipos";
@@ -85,7 +99,21 @@ export const chaves = {
   /** O que o app faz sozinho e ela pode desligar. */
   opcoes: ["opcoes"] as const,
   pastaAutomatica: ["pasta-automatica"] as const,
+  sites: ["sites"] as const,
+  /** O app olhando os sites. */
+  olhada: ["olhada"] as const,
+  noIpad: ["no-ipad"] as const,
 };
+
+/** Um número que o servidor aumenta quando algo muda sem ela fazer nada: quando ele muda, as telas se atualizam. */
+function useQuandoMudar(numero: number | undefined, aoMudar: () => void) {
+  const antes = useRef(0);
+  useEffect(() => {
+    if (numero === undefined || numero === antes.current) return;
+    antes.current = numero;
+    aoMudar();
+  });
+}
 
 /** O tradutor já foi baixado? */
 export function useTradutor() {
@@ -275,11 +303,11 @@ export function useEditarCapitulo(obraId: number) {
   });
 }
 
-/** Grava a ordem nova das páginas de um capítulo. */
+/** Grava a ordem nova das páginas de um capítulo (sem ela: "deixar assim", e a de hoje passa a ser a que ela escolheu). */
 export function useOrdenarPaginas(capituloId: number, obraId: number) {
   const cliente = useQueryClient();
   return useMutation({
-    mutationFn: (paginaIds: number[]) => ordenarPaginas(capituloId, paginaIds),
+    mutationFn: (paginaIds?: number[]) => (paginaIds ? ordenarPaginas(capituloId, paginaIds) : deixarNaOrdem(capituloId)),
     onSuccess: (capitulo) => {
       // A resposta já é o capítulo na ordem nova: o leitor muda na hora.
       cliente.setQueryData(chaves.capitulo(capituloId), capitulo);
@@ -336,12 +364,18 @@ export function useNovidadeVista() {
   return useMutation({ mutationFn: (obraId: number) => novidadeVista(obraId), onSuccess: aoMudar });
 }
 
-/** Muda a situação, o link do site ou (sem o catálogo) quantos capítulos a obra tem. */
+/** Muda a situação, o link do site ou o que ela sabe da obra (se terminou, qual foi o último capítulo). */
 export function useMudarLista() {
+  const cliente = useQueryClient();
   const aoMudar = useAoMudarLeitura();
   return useMutation({
     mutationFn: ({ obraId, ...dados }: { obraId: number } & MudancaNaLista) => atualizarObra(obraId, dados),
-    onSuccess: aoMudar,
+    onSuccess: (obra, { site_url }) => {
+      aoMudar(obra);
+      if (site_url === undefined) return;
+      cliente.invalidateQueries({ queryKey: chaves.sites });
+      cliente.invalidateQueries({ queryKey: chaves.olhada }); // o app já foi olhar o link novo
+    },
   });
 }
 
@@ -364,6 +398,71 @@ export function useBaixar() {
     },
     [cliente],
   );
+}
+
+// ---------- Os sites de onde ela pega os capítulos ----------
+
+export function useSites() {
+  return useQuery({ queryKey: chaves.sites, queryFn: listarSites });
+}
+
+/** Depois de mudar a lista de sites: os links e os nomes deles aparecem nas obras. */
+function useAoMudarSites() {
+  const cliente = useQueryClient();
+  return () => {
+    for (const queryKey of [chaves.sites, chaves.obras, ["obra"], chaves.olhada]) cliente.invalidateQueries({ queryKey });
+  };
+}
+
+/** Acrescenta um site ou, com `id`, muda o que já está na lista. */
+export function useSalvarSite() {
+  const aoMudar = useAoMudarSites();
+  return useMutation({
+    mutationFn: ({ id, ...dados }: { id?: number; url: string; nome: string }) =>
+      id === undefined ? acrescentarSite(dados) : mudarSite(id, dados),
+    onSuccess: aoMudar,
+  });
+}
+
+export function useTirarSite() {
+  const cliente = useQueryClient();
+  const aoMudar = useAoMudarSites();
+  return useMutation({
+    mutationFn: tirarSite,
+    onSuccess: (_resultado, id) => {
+      cliente.setQueryData<Site[]>(chaves.sites, (sites) => sites?.filter((site) => site.id !== id)); // some na hora
+      aoMudar();
+    },
+  });
+}
+
+/** O app está olhando os sites agora? (Ao abrir, depois de um link novo e de tempos em tempos.) */
+export function useOlhada() {
+  return useQuery({
+    queryKey: chaves.olhada,
+    queryFn: verOlhada,
+    staleTime: 1_000,
+    refetchInterval: (consulta) => (consulta.state.data?.olhando ? 1_500 : 60_000),
+  });
+}
+
+/** "Olhar agora". */
+export function useOlharOsSites() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: olharOsSites,
+    onSuccess: (olhada) => cliente.setQueryData(chaves.olhada, olhada),
+  });
+}
+
+/** Ao abrir o app, olha os sites; quando chega a resposta de um, as telas se atualizam (chame uma vez só, no App). */
+export function useSincronizarSites() {
+  const cliente = useQueryClient();
+  const { mutate: olhar } = useOlharOsSites();
+  useEffect(() => olhar(), [olhar]);
+  useQuandoMudar(useOlhada().data?.mudancas, () => {
+    for (const queryKey of [chaves.sites, chaves.obras, ["obra"]]) cliente.invalidateQueries({ queryKey });
+  });
 }
 
 // ---------- Catálogo de obras ----------
@@ -453,6 +552,7 @@ export function useMudarOpcoes() {
       cliente.setQueryData(chaves.opcoes, opcoes);
       cliente.removeQueries({ queryKey: ["catalogo"] }); // as buscas que falharam porque ele estava desligado
       cliente.invalidateQueries({ queryKey: chaves.pastaAutomatica });
+      cliente.invalidateQueries({ queryKey: chaves.noIpad });
     },
   });
 }
@@ -476,17 +576,62 @@ export function usePastaAutomatica() {
 /** Mantém as telas em dia quando um capítulo chega pela pasta automática (chame uma vez só, no App). */
 export function useSincronizarPasta() {
   const cliente = useQueryClient();
-  const entraram = usePastaAutomatica().data?.entraram;
-  const antes = useRef<number | undefined>(undefined);
+  useQuandoMudar(usePastaAutomatica().data?.entraram, () => {
+    // Nos capítulos, os vizinhos mudam de "anterior/próximo".
+    for (const queryKey of [chaves.obras, ["obra"], chaves.fila, ["capitulo"]]) cliente.invalidateQueries({ queryKey });
+  });
+}
+
+/** Os capítulos que vão sozinhos para o iPad. */
+export function useNoIpad() {
+  return useQuery({
+    queryKey: chaves.noIpad,
+    queryFn: buscarNoIpad,
+    staleTime: 2_000,
+    refetchInterval: (consulta) => (consulta.state.data?.mandando ? 3_000 : 20_000),
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** Os prontos vão sozinhos para o iPad? Ela pode desligar, e nem todo computador tem o iCloud Drive. */
+export function useVaoParaOIpad(): boolean {
+  const ligado = useOpcoes().data?.no_ipad === true;
+  return Boolean(useNoIpad().data?.pasta) && ligado;
+}
+
+/** Muda o formato ou o espaço dos que vão para o iPad. */
+export function useMudarNoIpad() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: mudarNoIpad,
+    onSuccess: (estado) => cliente.setQueryData<NoIpad>(chaves.noIpad, estado),
+  });
+}
+
+/** Abre a pasta do iPad numa janela do Windows. */
+export function useAbrirPastaDoIpad() {
+  return useMutation({ mutationFn: abrirPastaDoIpad });
+}
+
+/** O formato em que ela costuma baixar (o navegador lembra). */
+export const useFormato = () => useGuardado<FormatoExportacao>("tradutor.formatoExportacao", ["cbz", "pdf"]);
+
+/**
+ * Mantém as telas em dia quando um capítulo vai para o iPad ou sai dele (chame uma vez só, no App). Da primeira vez, diz ao
+ * servidor em que formato ela costuma baixar: antes disso, nada vai.
+ */
+export function useSincronizarIpad() {
+  const cliente = useQueryClient();
+  const estado = useNoIpad().data;
+  const [formato] = useFormato();
+  const { mutate: mudar } = useMudarNoIpad();
+  const faltaFormato = estado?.formato === null;
   useEffect(() => {
-    if (antes.current !== undefined && entraram !== undefined && entraram !== antes.current) {
-      cliente.invalidateQueries({ queryKey: chaves.obras });
-      cliente.invalidateQueries({ queryKey: ["obra"] });
-      cliente.invalidateQueries({ queryKey: chaves.fila });
-      cliente.invalidateQueries({ queryKey: ["capitulo"] }); // os vizinhos mudam de "anterior/próximo"
-    }
-    if (entraram !== undefined) antes.current = entraram;
-  }, [cliente, entraram]);
+    if (faltaFormato) mudar({ formato });
+  }, [faltaFormato, formato, mudar]);
+  useQuandoMudar(estado?.mudancas, () => {
+    for (const queryKey of [chaves.obras, ["obra"]]) cliente.invalidateQueries({ queryKey });
+  });
 }
 
 // ---------- Glossário da obra ----------

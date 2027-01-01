@@ -18,10 +18,12 @@ import type {
   GlossarioDaObra,
   Idioma,
   MudancaNaLista,
+  NoIpad,
   NotaDoDiario,
   ObraDetalhe,
   ObraDoCatalogo,
   ObraResumo,
+  OlhadaNosSites,
   Opcoes,
   PastaAutomatica,
   PedidoColocarTraducao,
@@ -30,6 +32,7 @@ import type {
   PedidoLimpar,
   PedidoProcessar,
   PedidoTraduzir,
+  Site,
   Tarefa,
   TarefaCriada,
   Termo,
@@ -154,6 +157,26 @@ export const aindaNaoLi = (id: number) => requisitar<ObraResumo>(`/api/obras/${i
 export const novidadeVista = (id: number) =>
   requisitar<ObraResumo>(`/api/obras/${id}/novidade-vista`, { method: "POST" });
 
+// ---------- Os sites de onde ela pega os capítulos ----------
+
+/** Em ordem alfabética. O site do link de uma obra entra na lista sozinho. */
+export const listarSites = () => requisitar<Site[]>("/api/sites");
+
+/** Sem nome, ele fica com o endereço. 409 = já está na lista; 422 = não é um link. */
+export const acrescentarSite = (dados: { url: string; nome: string }) => enviarJson<Site>("/api/sites", "POST", dados);
+
+/** Com outro endereço, os links das obras que usam o site mudam junto. */
+export const mudarSite = (id: number, dados: { url: string; nome: string }) =>
+  enviarJson<Site>(`/api/sites/${id}`, "PATCH", dados);
+
+/** Sai só da lista: as obras continuam com o link delas. */
+export const tirarSite = (id: number) => requisitar<void>(`/api/sites/${id}`, { method: "DELETE" });
+
+/** Vê se saiu capítulo novo nos sites das obras (menos nas olhadas há poucos minutos). Responde na hora. */
+export const olharOsSites = () => requisitar<OlhadaNosSites>("/api/no-site", { method: "POST" });
+
+export const verOlhada = () => requisitar<OlhadaNosSites>("/api/no-site");
+
 // ---------- Catálogo de obras ----------
 // 503 = o catálogo não respondeu ou está desligado nas Configurações (a mensagem diz qual).
 
@@ -200,6 +223,14 @@ export const buscarPastaAutomatica = () => requisitar<PastaAutomatica>("/api/pas
 export const abrirPastaDaObra = (obraId: number) =>
   requisitar<void>(`/api/obras/${obraId}/abrir-pasta`, { method: "POST" });
 
+export const buscarNoIpad = () => requisitar<NoIpad>("/api/no-ipad");
+
+export const mudarNoIpad = (dados: Partial<Pick<NoIpad, "formato" | "espaco">>) =>
+  enviarJson<NoIpad>("/api/no-ipad", "PATCH", dados);
+
+/** Abre a pasta do iPad (no iCloud Drive) numa janela do Windows. */
+export const abrirPastaDoIpad = () => requisitar<void>("/api/no-ipad/abrir-pasta", { method: "POST" });
+
 // ---------- Capítulos ----------
 
 export const buscarCapitulo = (id: number) =>
@@ -222,6 +253,15 @@ export const apagarCapitulo = (id: number) =>
  */
 export const ordenarPaginas = (id: number, paginaIds: number[]) =>
   enviarJson<CapituloDetalhe>(`/api/capitulos/${id}/paginas`, "PUT", { pagina_ids: paginaIds });
+
+/** "Deixar assim": a ordem de hoje passa a ser a que ela escolheu, e o app não tem mais dúvida. */
+export async function deixarNaOrdem(id: number) {
+  const { paginas } = await buscarCapitulo(id);
+  return ordenarPaginas(
+    id,
+    paginas.map((p) => p.id),
+  );
+}
 
 export interface OpcoesImportacao {
   arquivos: ArquivoParaEnviar[];

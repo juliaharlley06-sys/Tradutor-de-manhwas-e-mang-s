@@ -12,6 +12,7 @@ import { TrocaVersao, VERSOES, type Versao } from "../components/TrocaVersao";
 import { useAvisoCurto } from "../utils/useAvisoCurto";
 import { useTituloDaAba } from "../utils/useTituloDaAba";
 import { formatarNumero } from "../utils/formatar";
+import { duvidaDasPaginas, maiuscula } from "../utils/leitura";
 
 /**
  * Leitor: páginas em rolagem vertical contínua, sobre fundo neutro e liso.
@@ -259,6 +260,7 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
             : `Tirei ${capitulo.paginas_propaganda} páginas que não são da história (propaganda, créditos do grupo e páginas repetidas).`}
         </p>
       )}
+      <OrdemDasPaginas ordem={capitulo.ordem} />
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">
         <Link to={`/obras/${capitulo.obra_id}`} className={classesBotao("secundario")}>
           Voltar para a obra
@@ -312,6 +314,21 @@ function FimDoCapitulo({ capitulo }: { capitulo: CapituloDetalhe }) {
       />
     </section>
   );
+}
+
+/** O app confere a ordem das páginas de todo capítulo que chega. */
+function OrdemDasPaginas({ ordem }: { ordem: CapituloDetalhe["ordem"] }) {
+  let texto: string;
+  if (ordem?.estado === "certa") texto = "Conferi a ordem das páginas: está certa.";
+  else if (ordem?.estado === "arrumada") {
+    texto =
+      ordem.quantas === 1
+        ? "1 página veio fora do lugar, e eu arrumei."
+        : `${ordem.quantas} páginas vieram fora do lugar, e eu arrumei.`;
+  } else if (ordem?.estado === "duvida") {
+    texto = `${maiuscula(duvidaDasPaginas(ordem))}. Se você trouxer o capítulo de novo, eu troco sozinho.`;
+  } else return null;
+  return <p className="mt-2 text-xs text-cacau">{texto}</p>;
 }
 
 /** Descobre qual página está na tela, olhando a rolagem (a que cruza ~1/3 da altura da janela). */

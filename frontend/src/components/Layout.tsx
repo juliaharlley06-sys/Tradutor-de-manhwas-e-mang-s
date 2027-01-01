@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
 import { useFila } from "../api/consultas";
-import { IconeDiario, IconeEngrenagem, IconeFila, IconeGlossario } from "./Icones";
+import { IconeDiario, IconeEngrenagem, IconeFila, IconeGlossario, IconeSites } from "./Icones";
 
 /** Visual dos links do menu do cabeçalho (só o ícone em tela pequena; ícone e nome no computador). */
 const classesLinkMenu = ({ isActive }: { isActive: boolean }) =>
@@ -31,7 +31,7 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
             >
               ♡
             </span>
-            <span aria-hidden="true" className="hidden text-sm text-rosa-escuro/70 sm:inline">
+            <span aria-hidden="true" className="hidden text-sm text-rosa-escuro/70 sm:inline lg:max-xl:hidden">
               ˚₊‧
             </span>
           </Link>
@@ -44,6 +44,10 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
             <NavLink to="/glossarios" title="Glossários" className={classesLinkMenu}>
               <IconeGlossario tamanho={19} />
               <span className="max-lg:sr-only">Glossários</span>
+            </NavLink>
+            <NavLink to="/sites" title="Meus sites" className={classesLinkMenu}>
+              <IconeSites tamanho={19} />
+              <span className="max-lg:sr-only">Sites</span>
             </NavLink>
             <NavLink to="/configuracoes" title="Configurações" className={classesLinkMenu}>
               <IconeEngrenagem tamanho={19} />

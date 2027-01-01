@@ -1,6 +1,7 @@
 // As palavras da lista de leitura: onde ela está em cada obra, o que falta e o que dá para fazer agora.
-// O que vem do catálogo é aproximado, e a frase sempre diz isso ("uns 27"). O que o app não sabe não aparece.
-import type { CapitulosDaLista, Faixa, LeituraDaObra, ObraResumo, Situacao } from "../api/tipos";
+// O que o app viu no site dela é certo; o que vem do catálogo é aproximado, e a frase sempre diz isso ("uns 27"). O que o
+// app não sabe não aparece.
+import type { CapitulosDaLista, Faixa, LeituraDaObra, ObraResumo, OrdemDasPaginas, Situacao } from "../api/tipos";
 import { formatarNumero } from "./formatar";
 
 /** As partes da lista, na ordem em que aparecem. */
@@ -32,22 +33,25 @@ export function estadoDaObra({ catalogo, completa }: LeituraDaObra): EstadoDaObr
   return completa === null ? null : completa ? "completa" : "em_andamento";
 }
 
-/** "completa", "em andamento"… Se ainda falta sair em inglês, a completa é só no original. */
+/** "completa", "em andamento"… Se ainda há capítulos que ela não consegue pegar, a completa é só no original. */
 export function nomeDoEstado(l: LeituraDaObra): string | null {
   const estado = estadoDaObra(l);
   if (estado === null) return null;
   return estado === "completa" && l.total_no_original ? "completa no original" : ESTADOS[estado];
 }
 
-/** Quantos capítulos há no original e ainda não saíram em inglês. null = nada a dizer. */
+/** Quantos capítulos há no original e ainda não chegaram para ela. null = nada a dizer. */
 export function noOriginal(l: LeituraDaObra): string | null {
   if (!l.total_no_original) return null;
   const total = uns(l.total_no_original);
-  const emIngles = l.ultimo_lancado ? uns(l.ultimo_lancado) : null;
-  if (!l.completa) return `No original já saíram ${total}${emIngles ? `; em inglês, ${emIngles}` : ""}.`;
-  const sairam = emIngles ? ` Em inglês saíram ${emIngles}.` : "";
+  const onde = l.ultimo_de === "site" ? "no site" : "em inglês";
+  const la = l.ultimo_lancado ? oUltimo(l) : null;
+  if (!l.completa) return `No original já saíram ${total}${la ? `; ${onde}, ${la}` : ""}.`;
+  const sairam = la ? ` ${maiuscula(onde)}, por enquanto, ${la}.` : "";
   return `No original ela já ${estadoDaObra(l) === "cancelada" ? "parou" : "terminou"}, com ${total} capítulos.${sairam}`;
 }
+
+export const maiuscula = (texto: string) => texto[0].toUpperCase() + texto.slice(1);
 
 /** "o 10", "o 26 e o 27", "do 25 ao 32" (o número não se separa do "o" no fim da linha). */
 export function faixaPorExtenso({ de, ate }: Faixa): string {
@@ -74,12 +78,23 @@ export function buracos(faltando: Faixa[]): string | null {
   return `${verbo} ${juntar(faltando.length > 3 ? [...ditos, "outros"] : ditos)}`;
 }
 
+/** Todos os prontos são de depois de um que falta no app. */
+const faltaAntes = ({ faltando, para_baixar }: LeituraDaObra) =>
+  faltando.length > 0 && para_baixar !== null && faltando[0].de < para_baixar.de;
+
 /** "uns 27", "mais ou menos 1": o número do catálogo nunca é exato. */
 export const uns = (quantos: number) =>
   Math.floor(quantos) === 1 ? "mais ou menos 1" : `uns ${formatarNumero(Math.floor(quantos))}`;
 
+/** O último capítulo que ela consegue pegar: "38" ou, se quem disse foi o catálogo, "uns 38". */
+export const oUltimo = ({ ultimo_lancado, ultimo_de }: LeituraDaObra) =>
+  ultimo_de === "catalogo" ? uns(ultimo_lancado!) : formatarNumero(ultimo_lancado!);
+
+/** Ela ainda não contou até onde leu. (Quando ela mesma baixa, já dá para saber; o que o app põe no iPad não diz nada.) */
+export const semContar = (l: LeituraDaObra) => !l.lido_ate_confirmado && (!l.com_ela || l.no_ipad);
+
 /** O app acha que ela leu até ali, mas ela ainda não disse: antes de qualquer outra coisa, vale confirmar. */
-export const ePalpite = (l: LeituraDaObra) => l.lido_ate !== null && !l.lido_ate_confirmado && !l.com_ela;
+export const ePalpite = (l: LeituraDaObra) => l.lido_ate !== null && semContar(l);
 
 // Os três pontos de "Li até..." são três mesmo: nesta letra, o sinal "…" fica no meio da linha e parece o "⋯" do menu.
 /** Quanto ela já leu. null = não começou (e ainda não trouxe nada para começar). */
@@ -88,17 +103,20 @@ export function ateOndeLeu(l: LeituraDaObra): string | null {
   const numero = formatarNumero(l.lido_ate);
   if (!l.lido_ate_confirmado) return `Deve ter lido até o ${numero}`;
   if (l.situacao === "terminei" && l.faltam_ler === 0) return `Leu até o fim, no ${numero}`;
-  if (l.situacao === "em_dia" && l.ultimo_lancado !== null) return `Leu até o ${numero}, o último que saiu`;
+  if (l.situacao === "em_dia" && l.ultimo_lancado !== null) {
+    return `Leu até o ${numero}, ${l.trancados.length > 0 ? "o último grátis" : "o último que saiu"}`;
+  }
   return `Leu até o ${numero}`;
 }
 
 /** O que já está aqui ou com ela e o que falta, em pedaços curtos. `naFila`: capítulos desta obra esperando a vez. */
 export function oQueTem(l: LeituraDaObra, naFila = 0): string[] {
   const pedacos: string[] = [];
-  if (l.com_ela) pedacos.push(`${quaisCapitulos(l.com_ela)} com você`);
+  if (l.com_ela) pedacos.push(`${quaisCapitulos(l.com_ela)} ${l.no_ipad ? "no seu iPad" : "com você"}`);
   if (l.para_baixar) {
     const prontos = `${l.para_baixar.quantos} ${l.para_baixar.quantos === 1 ? "pronto" : "prontos"}`;
-    pedacos.push(ePalpite(l) ? `${prontos} aqui` : `${prontos} para baixar`); // com palpite, ela pode já ter lido
+    // Com palpite, ela pode já ter lido; e, se os de antes estão no iPad, estes vão sozinhos.
+    pedacos.push(ePalpite(l) || l.no_ipad ? `${prontos} aqui` : `${prontos} para baixar`);
   }
   const preparando = Math.min(naFila, l.em_preparo);
   if (preparando > 0) pedacos.push(`${preparando} na fila`);
@@ -106,11 +124,34 @@ export function oQueTem(l: LeituraDaObra, naFila = 0): string[] {
   const faltando = buracos(l.faltando);
   if (faltando) pedacos.push(faltando);
   if (l.faltam_no_site) {
-    const quantos = uns(l.faltam_no_site);
-    if (l.lido_ate === null && l.ultimo_no_app === null) pedacos.push(`${quantos} capítulos no site`);
-    else pedacos.push(`${l.faltam_no_site === 1 ? "falta" : "faltam"} ${quantos} no site`);
+    const quantos = l.ultimo_de === "catalogo" ? uns(l.faltam_no_site) : formatarNumero(l.faltam_no_site);
+    const umSo = l.faltam_no_site === 1;
+    if (l.lido_ate === null && l.ultimo_no_app === null) pedacos.push(`${quantos} ${umSo ? "capítulo" : "capítulos"} no site`);
+    else pedacos.push(`${umSo ? "falta" : "faltam"} ${quantos} no site`);
   }
   return pedacos;
+}
+
+/** "O 39 já está lá, mas é pago." null = nenhum. */
+export function pagos({ trancados }: LeituraDaObra): string | null {
+  if (trancados.length === 0) return null;
+  const quais = maiuscula(faixaPorExtenso({ de: trancados[0], ate: trancados[trancados.length - 1] }));
+  return trancados.length === 1 ? `${quais} já está lá, mas é pago.` : `${quais} já estão lá, mas são pagos.`;
+}
+
+/** O que pode estar errado nas páginas de um capítulo, sem contar nada da história. */
+export function duvidaDasPaginas({ motivo, quantas }: OrdemDasPaginas): string {
+  const paginas = quantas === 1 ? "1 página" : `${quantas} páginas`;
+  switch (motivo) {
+    case "faltam":
+      return `${quantas === 1 ? "parece que falta" : "parece que faltam"} ${paginas}`;
+    case "soltas":
+      return `${paginas} ${quantas === 1 ? "pode estar" : "podem estar"} fora do lugar`;
+    case "nomes":
+      return "as imagens vieram sem número no nome, e não sei se as páginas estão em ordem";
+    default:
+      return "as páginas parecem estar fora de ordem";
+  }
 }
 
 /** De 0 a 1: o que ela leu e o que já está aqui ou com ela (o resto ainda está no site). null = nada para mostrar. */
@@ -124,10 +165,13 @@ export function fracoesDaBarra(l: LeituraDaObra): { lido: number; aqui: number }
 }
 
 /**
- * O número que já vem escrito no "Li até…": o último que está com ela ou, sem ele, até onde o app acha que ela leu. Se ele
- * não acha nada, o último que está no app.
+ * O número que já vem escrito no "Li até…": o último que ela baixou ou, sem ele, até onde o app acha que ela leu. Se ele não
+ * acha nada, o último que está no app. (No iPad há sempre vários esperando por ela: aí, o próximo que ela ia ler.)
  */
-export const lidoMaisProvavel = (l: LeituraDaObra) => l.com_ela?.ate ?? l.lido_ate ?? l.ultimo_no_app ?? 1;
+export function lidoMaisProvavel(l: LeituraDaObra): number {
+  if (l.com_ela && !ePalpite(l)) return l.no_ipad ? l.com_ela.de : l.com_ela.ate;
+  return l.lido_ate ?? l.ultimo_no_app ?? 1;
+}
 
 /** O que o botão do site diz: o que ela vai procurar lá. */
 export function oQueBuscar(l: LeituraDaObra): string {
@@ -135,7 +179,9 @@ export function oQueBuscar(l: LeituraDaObra): string {
   if (l.faltando.length > 1) return "Buscar os que faltam";
   if (l.lido_ate === null && l.ultimo_no_app === null) return "Buscar os capítulos";
   if (!l.faltam_no_site && l.ultimo_lancado !== null) return "Ver no site";
-  return `Buscar do ${Math.floor(Math.max(l.ultimo_no_app ?? 0, l.lido_ate ?? 0)) + 1} em diante`;
+  const proximo = Math.floor(Math.max(l.ultimo_no_app ?? 0, l.lido_ate ?? 0)) + 1;
+  if (l.ultimo_de !== "site") return `Buscar do ${proximo} em diante`;
+  return `Buscar ${faixaPorExtenso({ de: Math.min(proximo, l.ultimo_lancado!), ate: l.ultimo_lancado! })}`;
 }
 
 /** A única ação que faz sentido agora para a obra (o resto fica no menu). null = nada a fazer. */
@@ -144,7 +190,9 @@ export type AcaoDaObra = "baixar" | "li" | "preparar" | "buscar" | "link" | "par
 export function acaoDaObra({ leitura: l }: ObraResumo): AcaoDaObra {
   if (l.situacao === "terminei") return l.catalogo ? "parecidas" : null;
   if (ePalpite(l)) return "li";
-  if (l.para_baixar) return "baixar";
+  // Se o próximo que ela ia ler falta aqui, antes dos seguintes vale ir buscar. E os do iPad vão sozinhos.
+  const buscarAntes = l.site_url !== null && faltaAntes(l);
+  if (l.para_baixar && !l.no_ipad && !buscarAntes) return "baixar";
   if (l.com_ela) return "li";
   if (l.em_preparo > 0) return "preparar";
   return l.site_url ? "buscar" : "link";

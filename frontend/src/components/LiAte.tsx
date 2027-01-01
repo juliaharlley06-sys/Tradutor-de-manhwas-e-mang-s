@@ -1,5 +1,5 @@
-// "Li até…": ela diz em que capítulo parou. O número já vem escrito (o último que ela baixou, ou o palpite do app); quase
-// sempre é só confirmar.
+// "Li até…": ela diz em que capítulo parou. O número já vem escrito (o último que ela baixou, o próximo que está no iPad ou o
+// palpite do app); quase sempre é só confirmar.
 import { useId, useState, type ReactNode } from "react";
 import { mensagemDeErro } from "../api/cliente";
 import { useLiAte } from "../api/consultas";
@@ -54,7 +54,7 @@ export function ContarLeituras({
       aberto={aberto}
       aoFechar={aoFechar}
       titulo="Até onde você leu?"
-      descricao="Me conta uma vez só. Depois eu acompanho pelo que você baixar."
+      descricao="Me conta agora, e depois eu só pergunto de vez em quando."
     >
       <UmaPorUma obras={obras} aoFechar={aoFechar} />
     </Dialogo>
@@ -165,7 +165,7 @@ function Formulario({
   aoResponder: (ate: number | null) => void;
   aoLado?: ReactNode;
 }) {
-  const { com_ela, ultimo_no_app } = obra.leitura;
+  const { com_ela, no_ipad, ultimo_no_app } = obra.leitura;
   const [texto, setTexto] = useState(() => formatarNumero(inicial));
   const id = useId();
   const numero = /^\d+([.,]\d+)?$/.test(texto.trim()) ? Number(texto.trim().replace(",", ".")) : null;
@@ -224,7 +224,7 @@ function Formulario({
             Já li todos os daqui, até o {formatarNumero(ultimo_no_app)}
           </Botao>
         ) : (
-          com_ela && `Com você: ${quaisCapitulos(com_ela)}.`
+          com_ela && `${no_ipad ? "No seu iPad" : "Com você"}: ${quaisCapitulos(com_ela)}.`
         )}
       </p>
 

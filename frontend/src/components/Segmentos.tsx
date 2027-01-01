@@ -4,13 +4,14 @@ interface PropsSegmentos<T> {
   /** O que se escolhe aqui, para leitores de tela. */
   rotulo: string;
   opcoes: readonly { valor: T; rotulo: string; icone?: ReactNode }[];
-  valor: T;
+  /** null = nenhuma ainda. */
+  valor: T | null;
   aoTrocar: (valor: T) => void;
   className?: string;
 }
 
-/** Duas ou três opções grudadinhas, com a escolhida em rosa (o mesmo desenho do TrocaVersao, do leitor). */
-export function Segmentos<T extends string>({ rotulo, opcoes, valor, aoTrocar, className = "" }: PropsSegmentos<T>) {
+/** De duas a quatro opções grudadinhas, com a escolhida em rosa (o mesmo desenho do TrocaVersao, do leitor). */
+export function Segmentos<T extends string | number>({ rotulo, opcoes, valor, aoTrocar, className = "" }: PropsSegmentos<T>) {
   return (
     <div
       role="group"

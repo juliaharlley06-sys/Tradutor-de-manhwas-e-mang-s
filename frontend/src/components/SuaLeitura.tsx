@@ -1,24 +1,39 @@
 // "Sua leitura", no alto da página da obra: em que parte da lista ela está, até onde ela leu, o que falta e onde pegar.
 import { useId, useState, type ReactNode } from "react";
 import { mensagemDeErro } from "../api/cliente";
-import { useAbrirPasta, useOpcoes, usePastaAutomatica } from "../api/consultas";
-import type { ObraResumo } from "../api/tipos";
+import {
+  useAbrirPasta,
+  useNoIpad,
+  useOlhada,
+  useOpcoes,
+  useOrdenarPaginas,
+  usePastaAutomatica,
+  useVaoParaOIpad,
+} from "../api/consultas";
+import type { LeituraDaObra, ObraResumo } from "../api/tipos";
+import { diaEHora, formatarNumero } from "../utils/formatar";
 import {
   acaoDaObra,
-  ePalpite,
+  buracos,
+  duvidaDasPaginas,
   estadoDaObra,
+  faixaPorExtenso,
   fracoesDaBarra,
   juntar,
+  maiuscula,
   nomeDaParte,
   noOriginal,
+  oUltimo,
+  pagos,
   PARTES,
   quaisCapitulos,
 } from "../utils/leitura";
 import { AcaoDaObra } from "./AcaoDaObra";
+import { avisarErro } from "./AvisoApagado";
 import { BarraLeitura, LegendaBarra } from "./BarraLeitura";
 import { Botao } from "./Botao";
 import { CreditoCatalogo } from "./BuscaCatalogo";
-import { IconeBaixar, IconeLink, IconeLivro, IconePasta, IconeSair, IconeSetaBaixo } from "./Icones";
+import { IconeBaixar, IconeIpad, IconeLink, IconeLivro, IconePasta, IconeSair, IconeSetaBaixo } from "./Icones";
 import { JanelasDaObra, type Janela } from "./JanelasDaObra";
 import { FraseDaLeitura } from "./LinhaObra";
 import { Menu } from "./Menu";
@@ -28,7 +43,8 @@ import { SeloEstado, SeloNovidade } from "./SeloEstado";
 
 /** Botão com cara de link, no meio das frases. */
 const classesLink =
-  "rounded-sm font-medium text-rosa-escuro underline decoration-peonia-forte underline-offset-3 transition-colors hover:text-rosa-escuro-forte";
+  "rounded-sm font-medium text-rosa-escuro underline decoration-peonia-forte underline-offset-3 transition-colors " +
+  "hover:text-rosa-escuro-forte disabled:cursor-wait disabled:opacity-60";
 
 interface PropsSuaLeitura {
   obra: ObraResumo;
@@ -68,7 +84,7 @@ export function SuaLeitura({ obra, naFila }: PropsSuaLeitura) {
           {original && <p className="mt-3 text-sm leading-relaxed text-cacau">{original}</p>}
           <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">
             <AcaoDaObra obra={obra} aoAbrir={setJanela} naFila={naFila} naPagina />
-            {leitura.para_baixar && ePalpite(leitura) && (
+            {leitura.para_baixar && !leitura.no_ipad && acao !== "baixar" && (
               <Botao variante="secundario" tamanho="sm" onClick={() => setJanela("baixar")}>
                 <IconeBaixar tamanho={17} />
                 Baixar {quaisCapitulos(leitura.para_baixar)}
@@ -85,6 +101,7 @@ export function SuaLeitura({ obra, naFila }: PropsSuaLeitura) {
         <OndePegar obra={obra} semLink={acao === "link"} aoAbrir={setJanela} />
       </div>
 
+      <EmDuvida obra={obra} />
       <ProblemasDaPasta obraId={obra.id} />
       <QualObraE obra={obra} aoAbrir={() => setJanela("qual")} />
 
@@ -120,7 +137,7 @@ function Parte({ obra }: { obra: ObraResumo }) {
   );
 }
 
-/** O site, quem publica em inglês e a pasta em que os capítulos entram sozinhos. */
+/** O site (e o que o app viu nele), quem publica em inglês, a pasta em que os capítulos entram sozinhos e o iPad. */
 function OndePegar({
   obra,
   semLink,
@@ -135,7 +152,8 @@ function OndePegar({
   const pastaLigada = useOpcoes().data?.pasta_automatica === true;
   const abrirPasta = useAbrirPasta();
   const oficiais = catalogo?.oficiais ?? [];
-  if (semLink && oficiais.length === 0 && !pastaLigada) return null;
+  const doIpad = useDoIpad(obra.leitura, () => aoAbrir("li"));
+  if (semLink && oficiais.length === 0 && !pastaLigada && !doIpad) return null;
 
   return (
     <ul className="grid content-start gap-3.5 lg:border-l lg:border-borda lg:pl-8">
@@ -150,6 +168,7 @@ function OndePegar({
           <button type="button" onClick={() => aoAbrir("link")} className={classesLink}>
             Trocar
           </button>
+          <OQueVi leitura={obra.leitura} aoContar={() => aoAbrir("ultimo")} />
         </Item>
       ) : (
         !semLink &&
@@ -159,7 +178,7 @@ function OndePegar({
               Colocar o link do site
             </button>
             <br />
-            Com ele, a lista abre o site direto na página da obra.
+            Com ele, eu vejo quando sai capítulo novo.
           </Item>
         )
       )}
@@ -186,7 +205,84 @@ function OndePegar({
           )}
         </Item>
       )}
+      {doIpad && <Item icone={<IconeIpad tamanho={17} />}>No iPad: {doIpad}</Item>}
     </ul>
+  );
+}
+
+/** Onde achar os capítulos no iPad e, se há prontos que não foram, o motivo. null = nada a dizer. */
+function useDoIpad({ situacao, no_ipad, para_baixar, faltando }: LeituraDaObra, aoContar: () => void): ReactNode {
+  const ligado = useVaoParaOIpad();
+  const semEspaco = (useNoIpad().data?.sem_espaco ?? 0) > 0;
+  const deviamIr = ligado && para_baixar !== null && situacao !== "tempo" && situacao !== "terminei";
+  const falta = deviamIr && faltando.length > 0 && faltando[0].de < para_baixar.ate ? faltando[0] : null;
+  const meConte = (
+    <button type="button" onClick={aoContar} className={classesLink}>
+      Me conte
+    </button>
+  );
+  const onde = no_ipad && (
+    <>
+      app <strong className="font-medium text-espresso">Arquivos</strong>, em iCloud Drive › Tradutor de Manhwas, na pasta com
+      o nome da obra.
+    </>
+  );
+  const porQue = falta ? (
+    <>
+      {no_ipad ? maiuscula(buracos([falta])!) : buracos([falta])}, e os seguintes esperam, para você não pular nada. Já leu{" "}
+      {faixaPorExtenso(falta)}? {meConte}.
+    </>
+  ) : (
+    no_ipad && deviamIr && semEspaco && <>Os próximos entram no lugar dos que você já leu. {meConte} até onde.</>
+  );
+  if (!onde && !porQue) return null;
+  return (
+    <>
+      {onde} {porQue}
+    </>
+  );
+}
+
+/** O que o app viu na página do link ou, se ele não consegue ver, quem está contando os capítulos. */
+function OQueVi({ leitura, aoContar }: { leitura: LeituraDaObra; aoContar: () => void }) {
+  const ligado = useOpcoes().data?.no_site !== false;
+  const olhando = useOlhada().data?.olhando === true;
+  const { no_site, ultimo_de } = leitura;
+  const tudoAqui = leitura.completa && leitura.faltam_no_site === 0 && leitura.total_no_original === null;
+  if (tudoAqui && no_site?.estado !== "ok") return null; // não há mais o que procurar lá
+  if (!no_site) {
+    if (!ligado) return null;
+    return <p className="mt-0.5">{olhando ? "Olhando quantos capítulos tem lá…" : "Ainda não olhei quantos capítulos tem lá."}</p>;
+  }
+  const { estado, olhado_em, visto_em, ultimo } = no_site;
+  const ate = ultimo === null ? "" : `: tem até o\u00a0${formatarNumero(ultimo)}`;
+  if (estado === "ok") {
+    return (
+      <p className="mt-0.5">
+        Olhei {diaEHora(olhado_em)}
+        {ate}. {pagos(leitura)}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-0.5">
+      {estado === "sumiu"
+        ? "Esta página não existe mais lá: vale trocar o link. "
+        : estado === "nao_deixa"
+          ? "O site não deixa programas olharem os capítulos. "
+          : "Abri a página, mas não achei a lista de capítulos. "}
+      {visto_em ? (
+        `A última vez que consegui ver foi ${diaEHora(visto_em)}${ate}.`
+      ) : (
+        <>
+          {ultimo_de === "ela" && `Você me contou que tem até o\u00a0${oUltimo(leitura)}. `}
+          {ultimo_de === "catalogo" && `Pelo MangaUpdates, são ${oUltimo(leitura)}. `}
+          <button type="button" onClick={aoContar} className={classesLink}>
+            {ultimo_de === "ela" ? "Mudar" : ultimo_de === "catalogo" ? "Contar o certo" : "Contar até onde tem"}
+          </button>
+        </>
+      )}
+    </p>
   );
 }
 
@@ -196,6 +292,50 @@ const Item = ({ icone, children }: { icone: ReactNode; children: ReactNode }) =>
     <div className="min-w-0 text-sm leading-relaxed text-cacau">{children}</div>
   </li>
 );
+
+/** Os capítulos em que o app não tem certeza das páginas, e o que fazer (sem contar nada da história). */
+function EmDuvida({ obra }: { obra: ObraResumo }) {
+  const opcoes = useOpcoes().data;
+  const ipad = useVaoParaOIpad();
+  const { em_duvida } = obra.leitura;
+  if (em_duvida.length === 0) return null;
+  const umSo = em_duvida.length === 1;
+  const esperam = ipad && em_duvida.some(({ ordem }) => ordem.motivo !== "faltam");
+  return (
+    <div className="mx-5 mb-5 rounded-2xl bg-baunilha px-4 py-3 text-sm leading-relaxed text-espresso sm:mx-6">
+      <ul className="grid max-h-40 gap-1 overflow-y-auto">
+        {em_duvida.map((capitulo) => (
+          <li key={capitulo.id}>
+            <strong className="font-medium">Capítulo {formatarNumero(capitulo.numero)}:</strong>{" "}
+            {duvidaDasPaginas(capitulo.ordem)}.{" "}
+            <DeixarAssim capituloId={capitulo.id} obraId={obra.id} numero={capitulo.numero} />
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-cacau">
+        Se você baixar {!umSo && "um deles "}de novo e{" "}
+        {opcoes?.pasta_automatica === false ? "importar aqui" : "puser na pasta da obra"}, eu troco sozinho.
+        {esperam && ` Até lá, ${umSo ? "ele" : "eles"} e os próximos não vão para o iPad.`}
+      </p>
+    </div>
+  );
+}
+
+/** Ela prefere ficar com as páginas como estão: o app não pergunta mais. */
+function DeixarAssim({ capituloId, obraId, numero }: { capituloId: number; obraId: number; numero: number }) {
+  const ordenar = useOrdenarPaginas(capituloId, obraId);
+  return (
+    <button
+      type="button"
+      onClick={() => ordenar.mutate(undefined, { onError: avisarErro })}
+      disabled={ordenar.isPending}
+      aria-label={`Deixar o capítulo ${formatarNumero(numero)} assim mesmo`}
+      className={classesLink}
+    >
+      Deixar assim
+    </button>
+  );
+}
 
 /** O que está na pasta desta obra e não entrou, com o motivo. Some sozinho quando o arquivo sai de lá. */
 function ProblemasDaPasta({ obraId }: { obraId: number }) {

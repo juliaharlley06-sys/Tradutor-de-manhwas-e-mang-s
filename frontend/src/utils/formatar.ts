@@ -3,6 +3,9 @@ export function formatarNumero(numero: number): string {
   return Number.isInteger(numero) ? String(numero) : String(Number(numero.toFixed(4)));
 }
 
+/** O número que ela escreveu num campo: "12", "12,5". null = vazio; NaN = não é um número. */
+export const numeroEscrito = (texto: string) => (texto.trim() === "" ? null : Number(texto.trim().replace(",", ".")));
+
 /** "1 capítulo", "3 capítulos", "nenhum capítulo". */
 export function plural(quantidade: number, singular: string, pluralTexto: string): string {
   if (quantidade === 0) return `nenhum ${singular}`;

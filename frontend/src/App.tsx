@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
-import { useSincronizarFila, useSincronizarPasta } from "./api/consultas";
+import { useSincronizarFila, useSincronizarIpad, useSincronizarPasta, useSincronizarSites } from "./api/consultas";
 import { AvisoApagado } from "./components/AvisoApagado";
 import { classesBotao } from "./components/Botao";
 import { EstadoComMascote } from "./components/Estados";
@@ -14,12 +14,15 @@ import { Glossario } from "./pages/Glossario";
 import { Glossarios } from "./pages/Glossarios";
 import { Leitor } from "./pages/Leitor";
 import { Obra } from "./pages/Obra";
+import { Sites } from "./pages/Sites";
 
 export default function App() {
   const { pathname } = useLocation();
-  // A fila trabalha sozinha no servidor: mantém a biblioteca e as obras em dia em qualquer tela.
+  // O servidor trabalha sozinho (a fila, a pasta, os sites, o iPad): a biblioteca e as obras ficam em dia em qualquer tela.
   useSincronizarFila();
   useSincronizarPasta();
+  useSincronizarSites();
+  useSincronizarIpad();
   // Cada tela nova começa no topo.
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -32,6 +35,7 @@ export default function App() {
         <Route path="/obras/:id" element={<Obra />} />
         <Route path="/obras/:id/glossario" element={<Glossario />} />
         <Route path="/glossarios" element={<Glossarios />} />
+        <Route path="/sites" element={<Sites />} />
         <Route path="/diario" element={<Diario />} />
         <Route path="/configuracoes" element={<Configuracoes />} />
         <Route path="/apagados" element={<Apagados />} />
