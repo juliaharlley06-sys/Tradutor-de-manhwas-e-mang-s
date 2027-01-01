@@ -14,6 +14,179 @@ export interface ObraResumo {
   capa_url: string | null;
   /** true = a usuária escolheu a capa (dá para voltar à automática). */
   capa_personalizada: boolean;
+  leitura: LeituraDaObra;
+}
+
+// ---------- A lista de leitura ----------
+
+/**
+ * As partes da lista. O app põe cada obra na parte certa sozinho, pelo que ela baixa e diz que leu; só "quero_ler",
+ * "terminei" e "tempo" (dei um tempo) também podem ser escolhidas por ela.
+ */
+export type Situacao = "lendo" | "em_dia" | "quero_ler" | "terminei" | "tempo";
+
+/** Do capítulo `de` ao capítulo `ate` (os dois contam). */
+export interface Faixa {
+  de: number;
+  ate: number;
+}
+
+export interface CapitulosDaLista extends Faixa {
+  quantos: number;
+  /** Os ids, na ordem dos números (ex.: para baixar). */
+  ids: number[];
+}
+
+/** Uma obra na lista de leitura. Ela lê no iPad: o app não vê a leitura, vê o que ela baixou. */
+export interface LeituraDaObra {
+  situacao: Situacao;
+  /** true = ela escolheu a situação; false = o app decidiu. */
+  situacao_escolhida: boolean;
+  /** null = ainda não começou. */
+  lido_ate: number | null;
+  /** false = é só um palpite (o capítulo antes do primeiro que ela trouxe para o app): vale a pena confirmar. */
+  lido_ate_confirmado: boolean;
+  /** Já baixou e ainda não leu. */
+  com_ela: CapitulosDaLista | null;
+  /** Prontos (traduzidos) e ainda não baixados. */
+  para_baixar: CapitulosDaLista | null;
+  /** Quantos estão no app ainda sem a tradução pronta. */
+  em_preparo: number;
+  ultimo_no_app: number | null;
+  /** Buracos no meio: capítulos que ela ainda não leu e que o app não tem. */
+  faltando: Faixa[];
+  /** A obra já terminou de sair? null = não dá para saber. */
+  completa: boolean | null;
+  /** O último capítulo que saiu. null = não dá para saber. É aproximado: o site dela pode estar na frente. */
+  ultimo_lancado: number | null;
+  /** Quantos já saíram depois do último que o app tem. null = não dá para saber. Também é aproximado. */
+  faltam_no_site: number | null;
+  /** Quantos já saíram e ela ainda não leu (os do app e os que faltam). */
+  faltam_ler: number;
+  /** Capítulos que saíram e ela ainda não sabe (some com `novidadeVista`). */
+  novidade: Faixa | null;
+  /** O Mochi deve perguntar "Você baixou do 27 ao 33 (`com_ela`). Já leu?". */
+  perguntar: boolean;
+  /** A página da obra no site de onde ela tira os capítulos. */
+  site_url: string | null;
+  /** O nome curto do site, para o botão. */
+  site_nome: string | null;
+  /** A obra no catálogo; null = ela ainda não escolheu qual é (ou o catálogo não a tem). */
+  catalogo: NoCatalogo | null;
+}
+
+/** A obra no catálogo (MangaUpdates). Onde os dados dele aparecem, tem que ter o nome dele com o link (`url`). */
+export interface NoCatalogo {
+  /** O nome dela lá (em inglês ou no original). */
+  titulo: string;
+  url: string;
+  estado: "completa" | "em_andamento" | "em_pausa" | "cancelada" | null;
+  /** Quem a publica em inglês, oficialmente (pode ser vazio). */
+  oficiais: string[];
+}
+
+/** O que ela muda na lista à mão (PATCH /api/obras/{id}): só o que for enviado. */
+export interface MudancaNaLista {
+  /** null = volta a ser o app que decide. */
+  situacao?: "quero_ler" | "terminei" | "tempo" | null;
+  /** Vazio ou null tira o link. 422 = não é um link. */
+  site_url?: string | null;
+  /** Só para a obra que não está ligada ao catálogo. */
+  completa?: boolean | null;
+  ultimo_lancado?: number | null;
+}
+
+/** Uma obra achada no catálogo (na busca ou em "Parecidas com esta"). */
+export interface ObraDoCatalogo {
+  serie_id: number;
+  titulo: string;
+  /** A página dela no catálogo. */
+  url: string;
+  /** "Manga", "Manhwa", "Manhua"… */
+  tipo: string;
+  ano: string;
+  adulta: boolean;
+  capa_url: string | null;
+}
+
+// ---------- Diário de leitura ----------
+
+export type Carimbo = "amei" | "chorei" | "ri" | "quero_mais" | "que_raiva";
+
+/** Uma obra num dia do diário. */
+export interface NotaDoDiario {
+  id: number;
+  /** "2026-12-31" */
+  dia: string;
+  /** null = a obra não está mais na biblioteca. */
+  obra_id: number | null;
+  obra_titulo: string;
+  capa_url: string | null;
+  /** Os números dos capítulos que ela leu. Vazio = só baixou. */
+  lidos: number[];
+  /** Os que baixou nesse dia e não leu no mesmo dia. */
+  baixados: number[];
+  carimbos: Carimbo[];
+  /** Nesse dia ela terminou a obra. */
+  terminou: boolean;
+}
+
+/** GET /api/diario?mes=2026-12 */
+export interface DiarioDoMes {
+  /** Em ordem de dia. */
+  notas: NotaDoDiario[];
+  resumo: {
+    /** Capítulos lidos. */
+    capitulos: number;
+    /** Dias com leitura. */
+    dias: number;
+    obras: number;
+    terminadas: number;
+    /** O título da obra com mais capítulos lidos. */
+    preferida: string | null;
+  };
+  /** A nota mais antiga do diário inteiro (até onde dá para voltar). null = o diário está vazio. */
+  primeiro_dia: string | null;
+}
+
+export interface EdicaoNota {
+  carimbos?: Carimbo[];
+  /** Passa para outro dia. 422 = o dia ainda não chegou. */
+  dia?: string;
+}
+
+// ---------- O que o app faz sozinho ----------
+
+/** O que ela pode desligar nas Configurações. */
+export interface Opcoes {
+  /** Procurar as obras na internet (só o nome da obra sai do computador). */
+  catalogo: boolean;
+  pasta_automatica: boolean;
+}
+
+/** Um capítulo que chegou pela pasta automática. */
+export interface ChegouNaPasta {
+  obra_id: number;
+  obra_titulo: string;
+  /** O nome do arquivo (ou da pasta). */
+  nome: string;
+  numero: number;
+  capitulo_id: number | null;
+  /** "repetido" = a obra já tinha esse número: o arquivo só foi para "Já no app". */
+  estado: "entrou" | "repetido" | "problema";
+  quando: string;
+}
+
+/** GET /api/pasta-automatica */
+export interface PastaAutomatica {
+  /** O caminho da pasta no computador. */
+  pasta: string;
+  /** Quantos entraram desde que o app abriu. */
+  entraram: number;
+  /** Do mais novo para o mais antigo. */
+  recentes: ChegouNaPasta[];
+  /** O que está na pasta e não entrou, e por quê. */
+  problemas: { obra_id: number; obra_titulo: string; nome: string; mensagem: string }[];
 }
 
 export interface CapituloResumo {

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
-import { useSincronizarFila } from "./api/consultas";
+import { useSincronizarFila, useSincronizarPasta } from "./api/consultas";
 import { AvisoApagado } from "./components/AvisoApagado";
 import { classesBotao } from "./components/Botao";
 import { EstadoComMascote } from "./components/Estados";
@@ -18,6 +18,7 @@ export default function App() {
   const { pathname } = useLocation();
   // A fila trabalha sozinha no servidor: mantém a biblioteca e as obras em dia em qualquer tela.
   useSincronizarFila();
+  useSincronizarPasta();
   // Cada tela nova começa no topo.
   useEffect(() => {
     window.scrollTo(0, 0);

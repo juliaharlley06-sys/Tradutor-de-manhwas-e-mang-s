@@ -91,8 +91,9 @@ def arrumar_pastas(db: Session) -> None:
 
 
 def pasta_da_obra(db: Session, obra: Obra) -> Path:
-    with _trava:
-        arrumar_pastas(db)
+    if not obra.pasta_nome or not (raiz() / obra.pasta_nome).is_dir():  # senão, esperaria o fim de uma importação
+        with _trava:
+            arrumar_pastas(db)
     return raiz() / obra.pasta_nome
 
 
@@ -277,9 +278,13 @@ def comecar_a_olhar() -> None:
 
 
 def _olhar_sempre() -> None:
+    ultimo = ""
     while True:
         try:
             olhar()
-        except Exception:  # noqa: BLE001  (uma pasta aberta em outro programa, por exemplo: olha de novo daqui a pouco)
-            _log.exception("Falha ao olhar a pasta automática")
+            ultimo = ""
+        except Exception as erro:  # noqa: BLE001  (o Windows não deixou mexer na pasta, por exemplo: olha de novo daqui a pouco)
+            if repr(erro) != ultimo:  # o mesmo erro a cada olhada encheria o registro
+                _log.exception("Falha ao olhar a pasta automática")
+            ultimo = repr(erro)
         time.sleep(INTERVALO)

@@ -2,6 +2,8 @@
 
 import os
 import shutil
+import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -98,6 +100,26 @@ def test_abrir_a_pasta(client, monkeypatch):
     assert client.post(f"/api/obras/{obra_id}/abrir-pasta").status_code == 204
     assert abertas == [pasta] and pasta.is_dir()
     assert client.post("/api/obras/999/abrir-pasta").status_code == 404
+
+
+def test_abrir_a_pasta_nao_espera_uma_importacao(client, monkeypatch):
+    monkeypatch.setattr(os, "startfile", lambda _pasta: None)
+    obra_id, _pasta = _obra(client)
+    importando, acabou = threading.Event(), threading.Event()
+
+    def importar():
+        with pasta_automatica._trava:
+            importando.set()
+            acabou.wait(10)
+
+    threading.Thread(target=importar).start()
+    importando.wait(10)
+    try:
+        inicio = time.monotonic()
+        assert client.post(f"/api/obras/{obra_id}/abrir-pasta").status_code == 204
+        assert time.monotonic() - inicio < 5
+    finally:
+        acabou.set()
 
 
 def test_apagar_a_obra_so_tira_a_pasta_vazia(client):

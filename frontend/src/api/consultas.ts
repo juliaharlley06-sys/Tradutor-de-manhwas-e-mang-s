@@ -1,31 +1,48 @@
 // Ganchos do TanStack Query: buscam e guardam em memória os dados da API.
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
+  abrirPastaDaObra,
   adicionarNaFila,
+  aindaNaoLi,
   apagarCapitulo,
   apagarDeVez,
+  apagarNota,
   apagarObra,
   apagarTermo,
   atualizarCapitulo,
+  atualizarObra,
+  baixarArquivo,
   buscarCapitulo,
   buscarCopias,
+  buscarDiario,
   buscarFila,
   buscarModeloLimpeza,
   buscarObra,
+  buscarOpcoes,
+  buscarParecidas,
+  buscarPastaAutomatica,
   buscarTarefa,
   buscarTradutor,
   corrigirTermo,
   criarObra,
   criarTermo,
   definirIdiomaObra,
+  desligarDoCatalogo,
   devolverApagado,
+  liAte,
+  ligarAoCatalogo,
   listarApagados,
   listarGlossario,
   listarGlossarios,
   listarObras,
   marcarAvisoLido,
+  mudarNota,
+  mudarOpcoes,
+  nomeParaProcurar,
+  novidadeVista,
   ordenarPaginas,
+  procurarNoCatalogo,
   renomearObra,
   tirarDaFila,
   trocarCapaObra,
@@ -36,10 +53,13 @@ import type {
   Copias,
   CorrecaoTermo,
   EdicaoCapitulo,
+  EdicaoNota,
   Fila,
   Idioma,
+  MudancaNaLista,
   ObraDetalhe,
   ObraResumo,
+  Opcoes,
   Termo,
   TermoNovo,
 } from "./tipos";
@@ -60,6 +80,11 @@ export const chaves = {
   copias: ["copias"] as const,
   /** O que ela apagou e ainda dá para devolver. */
   apagados: ["apagados"] as const,
+  /** O diário de leitura, um mês de cada vez ("2026-12"). */
+  diario: (mes: string) => ["diario", mes] as const,
+  /** O que o app faz sozinho e ela pode desligar. */
+  opcoes: ["opcoes"] as const,
+  pastaAutomatica: ["pasta-automatica"] as const,
 };
 
 /** O tradutor já foi baixado? */
@@ -108,6 +133,8 @@ export function useObras() {
   return useQuery({
     queryKey: chaves.obras,
     queryFn: listarObras,
+    // O app fica aberto por dias: ao voltar para ele, pode ter saído capítulo novo ou ser hora de perguntar se ela já leu.
+    refetchOnWindowFocus: true,
     refetchInterval: (consulta) => esperarCapas(consulta.state.data),
   });
 }
@@ -127,16 +154,17 @@ export function useObra(id: number, ativo = true) {
   });
 }
 
+/** A obra como o servidor acabou de devolver: muda na hora na biblioteca e na página dela. */
+function mostrarObra(cliente: QueryClient, obra: ObraResumo) {
+  cliente.setQueryData<ObraDetalhe>(chaves.obra(obra.id), (antiga) => (antiga ? { ...antiga, ...obra } : antiga));
+  cliente.setQueryData<ObraResumo[]>(chaves.obras, (obras) => obras?.map((o) => (o.id === obra.id ? obra : o)));
+}
+
 /** Depois de trocar a capa: mostra a nova na hora e atualiza a biblioteca e os glossários. */
 function useAoMudarCapa(obraId: number) {
   const cliente = useQueryClient();
   return (obra: ObraResumo) => {
-    cliente.setQueryData<ObraDetalhe>(chaves.obra(obraId), (antiga) =>
-      antiga ? { ...antiga, capa_url: obra.capa_url, capa_personalizada: obra.capa_personalizada } : antiga,
-    );
-    cliente.setQueryData<ObraResumo[]>(chaves.obras, (obras) =>
-      obras?.map((o) => (o.id === obraId ? { ...o, ...obra } : o)),
-    );
+    mostrarObra(cliente, obra);
     cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
     cliente.invalidateQueries({ queryKey: chaves.obras });
     cliente.invalidateQueries({ queryKey: chaves.glossarios });
@@ -189,18 +217,25 @@ export function useRenomearObra(id: number) {
   });
 }
 
+/** Com `manterNaLista`, só os capítulos saem, e a obra continua na lista de leitura. */
 export function useApagarObra() {
   const cliente = useQueryClient();
   return useMutation({
-    mutationFn: apagarObra,
-    onSuccess: (_resultado, id) => {
-      cliente.removeQueries({ queryKey: chaves.obra(id) });
-      cliente.removeQueries({ queryKey: chaves.glossario(id) });
-      // Some da estante na hora, sem esperar a lista recarregar.
-      cliente.setQueryData<ObraResumo[]>(chaves.obras, (obras) => obras?.filter((o) => o.id !== id));
+    mutationFn: ({ id, manterNaLista }: { id: number; manterNaLista?: boolean }) => apagarObra(id, manterNaLista),
+    onSuccess: (_resultado, { id, manterNaLista }) => {
+      if (manterNaLista) {
+        cliente.invalidateQueries({ queryKey: chaves.obra(id) });
+        cliente.invalidateQueries({ queryKey: chaves.fila });
+      } else {
+        cliente.removeQueries({ queryKey: chaves.obra(id) });
+        cliente.removeQueries({ queryKey: chaves.glossario(id) });
+        // Some da estante na hora, sem esperar a lista recarregar.
+        cliente.setQueryData<ObraResumo[]>(chaves.obras, (obras) => obras?.filter((o) => o.id !== id));
+      }
       cliente.invalidateQueries({ queryKey: chaves.obras });
       cliente.invalidateQueries({ queryKey: chaves.glossarios });
       cliente.invalidateQueries({ queryKey: chaves.apagados });
+      cliente.invalidateQueries({ queryKey: ["diario"] });
     },
   });
 }
@@ -266,6 +301,192 @@ export function useDefinirIdioma(obraId: number) {
       cliente.invalidateQueries({ queryKey: chaves.obras });
     },
   });
+}
+
+// ---------- A lista de leitura ----------
+// As mudanças recebem o id da obra na hora (e não no gancho): a lista e o Mochi falam de várias obras.
+
+/** Depois de algo que muda até onde ela leu: a obra muda na hora, e o diário é buscado de novo. */
+function useAoMudarLeitura() {
+  const cliente = useQueryClient();
+  return (obra: ObraResumo) => {
+    mostrarObra(cliente, obra);
+    cliente.invalidateQueries({ queryKey: ["diario"] });
+  };
+}
+
+/** "Li até o capítulo…" (null = ainda não comecei). Para desfazer, mande o `lido_ate` de antes. */
+export function useLiAte() {
+  const aoMudar = useAoMudarLeitura();
+  return useMutation({
+    mutationFn: ({ obraId, ate }: { obraId: number; ate: number | null }) => liAte(obraId, ate),
+    onSuccess: aoMudar,
+  });
+}
+
+/** "Já leu?" "Ainda não". */
+export function useAindaNaoLi() {
+  const aoMudar = useAoMudarLeitura();
+  return useMutation({ mutationFn: (obraId: number) => aindaNaoLi(obraId), onSuccess: aoMudar });
+}
+
+/** Ela já viu que saiu capítulo novo. */
+export function useNovidadeVista() {
+  const aoMudar = useAoMudarLeitura();
+  return useMutation({ mutationFn: (obraId: number) => novidadeVista(obraId), onSuccess: aoMudar });
+}
+
+/** Muda a situação, o link do site ou (sem o catálogo) quantos capítulos a obra tem. */
+export function useMudarLista() {
+  const aoMudar = useAoMudarLeitura();
+  return useMutation({
+    mutationFn: ({ obraId, ...dados }: { obraId: number } & MudancaNaLista) => atualizarObra(obraId, dados),
+    onSuccess: aoMudar,
+  });
+}
+
+/**
+ * Baixa o arquivo pelo navegador. O servidor anota o que ela baixou quando começa a mandar (o PDF leva uns segundos), e
+ * isso muda a lista de leitura: por isso ela é buscada de novo algumas vezes logo depois.
+ */
+export function useBaixar() {
+  const cliente = useQueryClient();
+  return useCallback(
+    (url: string) => {
+      baixarArquivo(url);
+      for (const segundos of [2, 6, 15, 30]) {
+        setTimeout(() => {
+          cliente.invalidateQueries({ queryKey: chaves.obras });
+          cliente.invalidateQueries({ queryKey: ["obra"] });
+          cliente.invalidateQueries({ queryKey: ["diario"] });
+        }, segundos * 1000);
+      }
+    },
+    [cliente],
+  );
+}
+
+// ---------- Catálogo de obras ----------
+
+/** Procura enquanto o nome tem 2 letras ou mais (espere ela parar de escrever antes de mudar o nome). */
+export function useProcurarNoCatalogo(nome: string) {
+  const limpo = nome.trim();
+  return useQuery({
+    queryKey: ["catalogo", "procurar", limpo.toLowerCase()],
+    queryFn: () => procurarNoCatalogo(limpo),
+    enabled: limpo.length >= 2,
+    staleTime: 10 * 60_000,
+    retry: false, // 503: a mensagem já diz o que fazer, e a tela tem "Tentar de novo"
+  });
+}
+
+/** O nome para já vir escrito na busca do catálogo. */
+export function useNomeParaProcurar(obraId: number, ativo = true) {
+  return useQuery({
+    queryKey: ["catalogo", "nome", obraId],
+    queryFn: () => nomeParaProcurar(obraId),
+    enabled: ativo,
+    staleTime: 0,
+  });
+}
+
+/** Liga a obra à do catálogo (`serieId`) ou, com null, desliga ("não era esta"). */
+export function useEscolherNoCatalogo() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: ({ obraId, serieId }: { obraId: number; serieId: number | null }) =>
+      serieId === null ? desligarDoCatalogo(obraId) : ligarAoCatalogo(obraId, serieId),
+    onSuccess: (obra) => {
+      mostrarObra(cliente, obra);
+      cliente.removeQueries({ queryKey: ["catalogo", "parecidas", obra.id] });
+      cliente.invalidateQueries({ queryKey: chaves.glossarios }); // a capa pode ter mudado
+    },
+  });
+}
+
+/** "Parecidas com esta". */
+export function useParecidas(obraId: number, ativo = true) {
+  return useQuery({
+    queryKey: ["catalogo", "parecidas", obraId],
+    queryFn: () => buscarParecidas(obraId),
+    enabled: ativo,
+    staleTime: 60 * 60_000,
+    retry: false,
+  });
+}
+
+// ---------- Diário de leitura ----------
+
+/** O diário de um mês ("2026-12"). */
+export function useDiario(mes: string) {
+  return useQuery({ queryKey: chaves.diario(mes), queryFn: () => buscarDiario(mes) });
+}
+
+/** Carimba uma nota ou a passa para outro dia. */
+export function useMudarNota() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...dados }: { id: number } & EdicaoNota) => mudarNota(id, dados),
+    onSettled: () => cliente.invalidateQueries({ queryKey: ["diario"] }),
+  });
+}
+
+export function useApagarNota() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: apagarNota,
+    onSettled: () => cliente.invalidateQueries({ queryKey: ["diario"] }),
+  });
+}
+
+// ---------- O que o app faz sozinho ----------
+
+export function useOpcoes() {
+  return useQuery({ queryKey: chaves.opcoes, queryFn: buscarOpcoes });
+}
+
+export function useMudarOpcoes() {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: (dados: Partial<Opcoes>) => mudarOpcoes(dados),
+    onSuccess: (opcoes) => {
+      cliente.setQueryData(chaves.opcoes, opcoes);
+      cliente.removeQueries({ queryKey: ["catalogo"] }); // as buscas que falharam porque ele estava desligado
+      cliente.invalidateQueries({ queryKey: chaves.pastaAutomatica });
+    },
+  });
+}
+
+/** Abre a pasta da obra numa janela do Windows. */
+export function useAbrirPasta() {
+  return useMutation({ mutationFn: (obraId: number) => abrirPastaDaObra(obraId) });
+}
+
+/** O que chegou pela pasta automática e o que não entrou. */
+export function usePastaAutomatica() {
+  return useQuery({
+    queryKey: chaves.pastaAutomatica,
+    queryFn: buscarPastaAutomatica,
+    staleTime: 2_000,
+    refetchInterval: 6_000,
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** Mantém as telas em dia quando um capítulo chega pela pasta automática (chame uma vez só, no App). */
+export function useSincronizarPasta() {
+  const cliente = useQueryClient();
+  const entraram = usePastaAutomatica().data?.entraram;
+  const antes = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (antes.current !== undefined && entraram !== undefined && entraram !== antes.current) {
+      cliente.invalidateQueries({ queryKey: chaves.obras });
+      cliente.invalidateQueries({ queryKey: ["obra"] });
+      cliente.invalidateQueries({ queryKey: chaves.fila });
+      cliente.invalidateQueries({ queryKey: ["capitulo"] }); // os vizinhos mudam de "anterior/próximo"
+    }
+    if (entraram !== undefined) antes.current = entraram;
+  }, [cliente, entraram]);
 }
 
 // ---------- Glossário da obra ----------

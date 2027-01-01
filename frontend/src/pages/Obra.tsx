@@ -366,7 +366,7 @@ export function Obra() {
               onClick={processarTodos}
               disabled={processarFaltam.isPending}
               title={
-                "Eles entram na fila e são processados um de cada vez, com o tradutor escolhido nas Configurações." +
+                "Eles entram na fila e são processados um de cada vez." +
                 (segundosFaltam > 0 ? ` Tudo deve levar ${duracaoAmigavel(segundosFaltam)}.` : "")
               }
             >
@@ -579,7 +579,7 @@ export function Obra() {
         ocupado={apagarObra.isPending}
         erro={apagarObra.error}
         aoConfirmar={() =>
-          apagarObra.mutate(id, {
+          apagarObra.mutate({ id }, {
             onSuccess: ({ apagado_id }) => {
               setConfirmarApagarObra(false);
               avisarApagado({ apagadoId: apagado_id, obraId: id, obraTitulo: dados.titulo });

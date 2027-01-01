@@ -9,14 +9,21 @@ import type {
   CapituloResumo,
   Copias,
   CorrecaoTermo,
+  DiarioDoMes,
   Download,
   EdicaoCapitulo,
+  EdicaoNota,
   Fila,
   FormatoExportacao,
   GlossarioDaObra,
   Idioma,
+  MudancaNaLista,
+  NotaDoDiario,
   ObraDetalhe,
+  ObraDoCatalogo,
   ObraResumo,
+  Opcoes,
+  PastaAutomatica,
   PedidoColocarTraducao,
   PedidoImportacaoUrl,
   PedidoLerTexto,
@@ -104,11 +111,12 @@ export const listarObras = () => requisitar<ObraResumo[]>("/api/obras");
 
 export const buscarObra = (id: number) => requisitar<ObraDetalhe>(`/api/obras/${id}`);
 
-export const criarObra = (titulo: string) =>
-  enviarJson<ObraResumo>("/api/obras", "POST", { titulo });
+/** Com `serie_id`, já fica ligada ao catálogo (503 = ele não respondeu, e a obra não foi criada). */
+export const criarObra = (dados: { titulo: string; serie_id?: number }) =>
+  enviarJson<ObraResumo>("/api/obras", "POST", dados);
 
-/** Altera só o que for enviado (título e/ou idioma original). */
-export const atualizarObra = (id: number, dados: { titulo?: string; idioma_original?: Idioma }) =>
+/** Altera só o que for enviado. */
+export const atualizarObra = (id: number, dados: { titulo?: string; idioma_original?: Idioma } & MudancaNaLista) =>
   enviarJson<ObraResumo>(`/api/obras/${id}`, "PATCH", dados);
 
 export const renomearObra = (id: number, titulo: string) => atualizarObra(id, { titulo });
@@ -126,9 +134,71 @@ export function trocarCapaObra(id: number, arquivo: File) {
 export const voltarCapaAutomatica = (id: number) =>
   requisitar<ObraResumo>(`/api/obras/${id}/capa`, { method: "DELETE" });
 
-/** Sai da biblioteca e fica guardada por 30 dias (ver devolverApagado). */
-export const apagarObra = (id: number) =>
-  requisitar<Apagou>(`/api/obras/${id}`, { method: "DELETE" });
+/**
+ * Sai da biblioteca e fica guardada por 30 dias (ver devolverApagado). Com `manterNaLista`, só os capítulos saem: a obra
+ * continua na lista de leitura.
+ */
+export const apagarObra = (id: number, manterNaLista = false) =>
+  requisitar<Apagou>(`/api/obras/${id}${manterNaLista ? "?manter_na_lista=true" : ""}`, { method: "DELETE" });
+
+// ---------- A lista de leitura ----------
+
+/** "Li até o capítulo…" (null = ainda não comecei). Para desfazer, mande o número de antes. */
+export const liAte = (id: number, ate: number | null) =>
+  enviarJson<ObraResumo>(`/api/obras/${id}/li`, "POST", { ate });
+
+/** "Já leu?" "Ainda não": a pergunta volta daqui a 3 dias. */
+export const aindaNaoLi = (id: number) => requisitar<ObraResumo>(`/api/obras/${id}/ainda-nao-li`, { method: "POST" });
+
+/** Ela já sabe dos capítulos que saíram. */
+export const novidadeVista = (id: number) =>
+  requisitar<ObraResumo>(`/api/obras/${id}/novidade-vista`, { method: "POST" });
+
+// ---------- Catálogo de obras ----------
+// 503 = o catálogo não respondeu ou está desligado nas Configurações (a mensagem diz qual).
+
+/** Até 6 obras com esse nome. Só o nome sai do computador. */
+export const procurarNoCatalogo = (nome: string) =>
+  requisitar<ObraDoCatalogo[]>(`/api/catalogo/procurar?${new URLSearchParams({ nome })}`);
+
+/** O melhor palpite do nome da obra em inglês (pelo link do site), para já vir escrito na busca. */
+export const nomeParaProcurar = (obraId: number) =>
+  requisitar<{ nome: string }>(`/api/obras/${obraId}/nome-para-procurar`);
+
+/** "É esta": o app passa a saber se ela terminou e quantos capítulos tem. */
+export const ligarAoCatalogo = (obraId: number, serieId: number) =>
+  enviarJson<ObraResumo>(`/api/obras/${obraId}/catalogo`, "PUT", { serie_id: serieId });
+
+/** "Não era esta." */
+export const desligarDoCatalogo = (obraId: number) =>
+  requisitar<ObraResumo>(`/api/obras/${obraId}/catalogo`, { method: "DELETE" });
+
+/** Até 3 obras que lembram esta e não estão na lista. Vazia se ela não está ligada ao catálogo. */
+export const buscarParecidas = (obraId: number) => requisitar<ObraDoCatalogo[]>(`/api/obras/${obraId}/parecidas`);
+
+// ---------- Diário de leitura ----------
+
+/** `mes`: "2026-12". */
+export const buscarDiario = (mes: string) => requisitar<DiarioDoMes>(`/api/diario?mes=${mes}`);
+
+/** Carimba, ou passa para outro dia (junta com o que já houver da mesma obra nesse dia). */
+export const mudarNota = (id: number, dados: EdicaoNota) =>
+  enviarJson<NotaDoDiario>(`/api/diario/${id}`, "PATCH", dados);
+
+/** Sai do diário; a lista de leitura não muda. */
+export const apagarNota = (id: number) => requisitar<void>(`/api/diario/${id}`, { method: "DELETE" });
+
+// ---------- O que o app faz sozinho ----------
+
+export const buscarOpcoes = () => requisitar<Opcoes>("/api/configuracoes");
+
+export const mudarOpcoes = (dados: Partial<Opcoes>) => enviarJson<Opcoes>("/api/configuracoes", "PATCH", dados);
+
+export const buscarPastaAutomatica = () => requisitar<PastaAutomatica>("/api/pasta-automatica");
+
+/** Abre a pasta da obra numa janela do Windows. */
+export const abrirPastaDaObra = (obraId: number) =>
+  requisitar<void>(`/api/obras/${obraId}/abrir-pasta`, { method: "POST" });
 
 // ---------- Capítulos ----------
 
@@ -320,7 +390,7 @@ export const colocarTraducaoNoCapitulo = (capituloId: number, pedido: PedidoColo
 
 // ---------- Exportação (CBZ ou PDF) ----------
 // São endereços para o navegador baixar direto, com a barra de download dele (os arquivos podem ter
-// vários GB: nada de fetch para a memória). Use num <a href download> ou com baixarArquivo().
+// vários GB: nada de fetch para a memória). Use com useBaixar() (consultas.ts): o que ela baixa muda a lista de leitura.
 
 /** Endereço do arquivo de um capítulo. 404 = não existe; 422 = sem páginas. */
 export const urlExportarCapitulo = (capituloId: number, formato: FormatoExportacao) =>

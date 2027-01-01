@@ -123,7 +123,7 @@ export function Biblioteca() {
         ocupado={criar.isPending}
         erro={criar.error}
         aoSalvar={(titulo) =>
-          criar.mutate(titulo, {
+          criar.mutate({ titulo }, {
             onSuccess: (obra) => {
               setCriando(false);
               navegar(`/obras/${obra.id}`);
