@@ -9,6 +9,7 @@ import logging
 import os
 import threading
 import time
+from collections import defaultdict
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -31,7 +32,7 @@ INTERVALO = 600.0  # segundos entre uma olhada e outra no que já venceu
 PARECIDAS = 3
 
 _capas: dict[int, str] = {}  # de onde baixar a capa das obras que já apareceram
-_trava_das_capas = threading.Lock()
+_travas: dict[int, threading.Lock] = defaultdict(threading.Lock)  # a mesma capa não é baixada duas vezes ao mesmo tempo
 _log = logging.getLogger(__name__)
 
 
@@ -105,7 +106,7 @@ def arquivo_da_capa(serie_id: int | None) -> Path | None:
 
 
 def capa(serie_id: int) -> Path:
-    with _trava_das_capas:
+    with _travas[serie_id]:
         if pronta := arquivo_da_capa(serie_id):
             return pronta
         if serie_id not in _capas:

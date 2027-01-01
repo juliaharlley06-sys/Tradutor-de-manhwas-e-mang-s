@@ -11,6 +11,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from functools import cache
 from urllib.parse import urlparse
 
 import httpx
@@ -18,7 +19,8 @@ from PIL import Image
 
 ENDERECO = os.environ.get("TRADUTOR_CATALOGO", "https://api.mangaupdates.com/v1")
 CABECALHOS = {"User-Agent": "leitor-pessoal/0.1", "Accept": "application/json"}
-INTERVALO = 0.6  # segundos entre um pedido e outro
+INTERVALO = 0.6  # segundos entre um pedido e outro (as capas não entram na conta: são só imagens)
+CAPAS_JUNTAS = 3
 ESPERA_MAXIMA = 5.0  # segundos que alguém espera a vez; mais do que isso, o catálogo mandou esperar
 ACHADAS = 6  # quantas aparecem numa busca
 
@@ -29,6 +31,7 @@ NAO_SAO_QUADRINHOS = {"Novel", "Doujinshi", "Artbook", "Drama CD"}
 GENEROS_ADULTOS = {"Adult", "Hentai", "Smut"}
 
 _trava = threading.Lock()
+_poucas_capas = threading.Semaphore(CAPAS_JUNTAS)
 _proximo_pedido = 0.0  # time.monotonic()
 
 
@@ -69,22 +72,27 @@ class Serie:
     indicadas: list[Achada]  # da mais parecida para a menos
 
 
-def _esperar_a_vez() -> None:
+def _esperar_a_vez(intervalo: float) -> None:
     global _proximo_pedido
     with _trava:
         falta = _proximo_pedido - time.monotonic()
         if falta > ESPERA_MAXIMA:
             raise CatalogoFora("O catálogo pediu para esperar um pouco. Tente de novo mais tarde.")
-        _proximo_pedido = max(_proximo_pedido, time.monotonic()) + INTERVALO
+        _proximo_pedido = max(_proximo_pedido, time.monotonic()) + intervalo
     time.sleep(max(0.0, falta))
 
 
-def _pedir(metodo: str, url: str, **opcoes) -> httpx.Response:
+@cache
+def _cliente(transporte: httpx.BaseTransport | None) -> httpx.Client:
+    """Um só, sempre aberto: abrir uma conexão para cada pedido levava mais tempo do que o próprio pedido."""
+    return httpx.Client(headers=CABECALHOS, timeout=20.0, follow_redirects=True, transport=transporte)
+
+
+def _pedir(metodo: str, url: str, intervalo: float | None = None, **opcoes) -> httpx.Response:
     global _proximo_pedido
-    _esperar_a_vez()
+    _esperar_a_vez(INTERVALO if intervalo is None else intervalo)
     try:
-        with httpx.Client(headers=CABECALHOS, timeout=20.0, follow_redirects=True, transport=TRANSPORTE) as cliente:
-            resposta = cliente.request(metodo, url, **opcoes)
+        resposta = _cliente(TRANSPORTE).request(metodo, url, **opcoes)
     except httpx.HTTPError as erro:
         raise CatalogoFora("Não consegui falar com o catálogo. Confira a internet e tente de novo.") from erro
     if resposta.status_code in (429, 503):
@@ -195,7 +203,8 @@ def baixar_capa(url: str) -> bytes:
     """A capa em JPEG."""
     if not f".{urlparse(url).hostname}".endswith(".mangaupdates.com") and not url.startswith(ENDERECO):
         raise CatalogoFora("Esta capa não é do catálogo.")
-    dados = _pedir("GET", url).content
+    with _poucas_capas:
+        dados = _pedir("GET", url, intervalo=0.0).content
     saida = io.BytesIO()
     try:
         with Image.open(io.BytesIO(dados)) as imagem:

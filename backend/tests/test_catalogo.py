@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 from datetime import datetime, timedelta
 
 import httpx
@@ -157,6 +158,14 @@ def test_capa_guardada_em_jpeg(client, falso):
         resposta = client.get(capa)
         assert resposta.status_code == 200 and resposta.content.startswith(b"\xff\xd8")
     assert sum(p.url.host == "cdn.mangaupdates.com" for p in falso.pedidos) == 1
+
+
+def test_as_capas_nao_esperam_uma_pela_outra(falso, monkeypatch):
+    monkeypatch.setattr(cliente_do_catalogo, "INTERVALO", 0.3)  # é só para as buscas
+    inicio = time.monotonic()
+    for n in range(6):
+        cliente_do_catalogo.baixar_capa(f"https://cdn.mangaupdates.com/image/{n}.png")
+    assert time.monotonic() - inicio < 0.9
 
 
 def test_capa_de_outro_endereco_e_recusada(falso):
