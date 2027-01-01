@@ -549,6 +549,7 @@ class NoIpadOut(BaseModel):
     espaco: int  # em bytes: quanto os capítulos podem ocupar lá
     ocupado: int
     capitulos: int  # quantos estão lá
+    subindo: int  # desses, quantos o iCloud ainda não mandou: só existem neste computador
     sem_espaco: int  # quantos esperam ela ler os que estão lá
     mandando: IndoParaOIpad | None
     mudancas: int  # muda quando um capítulo vai ou sai (a tela sabe que precisa olhar de novo)

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import select
 
+from app.core import icloud
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.main import app
@@ -31,7 +32,7 @@ def client():
 
 
 @pytest.fixture(autouse=True)
-def icloud_vazio():
+def icloud_vazio(monkeypatch):
     # Nunca o iCloud de verdade: os testes apagam o que está dentro.
     assert ICLOUD.is_relative_to(DATA_DIR) and DATA_DIR != Path.home()
     shutil.rmtree(ICLOUD, ignore_errors=True)
@@ -42,6 +43,8 @@ def icloud_vazio():
     configuracoes.escolher_opcao("no_ipad", True)
     configuracoes.escolher_ipad(formato="cbz", espaco=1_000_000_000)
     no_ipad._acordar.clear()
+    monkeypatch.setattr(icloud, "subiu", lambda _arquivo: True)
+    no_ipad.ver_o_icloud()
 
 
 def _la() -> list[str]:
@@ -218,6 +221,72 @@ def test_os_proximos_de_cada_obra_ate_encher(client):
     assert _numeros() == [2, 3, 31, 32, 33, 71] and client.get("/api/no-ipad").json()["sem_espaco"] == 0
 
 
+def _caber_so_o_que_ja_esta_la(mais: int = 0) -> None:
+    configuracoes.escolher_ipad(espaco=sum(f.stat().st_size for f in ICLOUD.rglob("*") if f.is_file()) + mais)
+
+
+def test_o_que_ela_vai_ler_antes_toma_o_lugar_dos_mais_distantes(client):
+    _obra(client, 1, 2, 3, 4, 5, titulo="A")
+    no_ipad.arrumar()
+    _caber_so_o_que_ja_esta_la(mais=50)
+    _obra(client, 71, 72, titulo="B")
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 3, 71, 72]
+    antes = {f: f.stat().st_mtime_ns for f in ICLOUD.rglob("*.cbz")}
+    no_ipad.arrumar()
+    assert {f: f.stat().st_mtime_ns for f in ICLOUD.rglob("*.cbz")} == antes  # não ficam trocando de lugar
+    assert client.get("/api/no-ipad").json()["sem_espaco"] == 2  # o 4 e o 5, que voltam quando ela abrir espaço
+
+    with SessionLocal() as db:
+        obra_id = db.scalar(select(Obra.id).where(Obra.titulo == "A"))
+    _li(client, obra_id, 2)
+    no_ipad.arrumar()
+    assert _numeros() == [3, 4, 5, 71, 72]
+
+
+def test_se_nem_tirando_os_mais_distantes_cabe_nenhum_sai(client, monkeypatch):
+    _obra(client, 1, 2, 3, titulo="A")
+    no_ipad.arrumar()
+    _caber_so_o_que_ja_esta_la()
+    _obra(client, 71, titulo="B")
+    montar = no_ipad.exportacao.montar
+    vezes = []
+
+    def enorme(*args, **opcoes):
+        vezes.append(1)
+        return montar(*args, **opcoes) * 4
+
+    monkeypatch.setattr(no_ipad.exportacao, "montar", enorme)
+    for _ in range(2):
+        no_ipad.arrumar()
+        assert _numeros() == [1, 2, 3] and client.get("/api/no-ipad").json()["sem_espaco"] == 1
+    assert len(vezes) == 1  # o app lembra quanto ele pesa: não o monta a cada olhada
+
+
+def test_os_das_obras_em_pausa_saem_primeiro(client):
+    parada = _obra(client, 1, 2, titulo="A")
+    _obra(client, 31, 32, 33, titulo="B")
+    no_ipad.arrumar()
+    client.patch(f"/api/obras/{parada}", json={"situacao": "tempo"})
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 31, 32, 33]  # enquanto há espaço, ficam
+    _caber_so_o_que_ja_esta_la(mais=50)
+    _obra(client, 71, titulo="C")
+    no_ipad.arrumar()
+    assert _numeros() == [1, 31, 32, 33, 71]
+
+
+def test_com_menos_espaco_os_mais_distantes_saem(client):
+    _obra(client, 1, 2, 3, 4)
+    no_ipad.arrumar()
+    pesa = sum(f.stat().st_size for f in ICLOUD.rglob("*.cbz"))
+    with open(ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 4.cbz", "ab") as arquivo:
+        arquivo.write(b"uma anotacao dela")  # este agora é dela: fica
+    configuracoes.escolher_ipad(espaco=pesa * 4 // 5)
+    no_ipad.arrumar()
+    assert _la() == ["A obra/Capítulo 1.cbz", "A obra/Capítulo 2.cbz", "A obra/Capítulo 4.cbz"]
+
+
 def test_disco_quase_cheio(client, monkeypatch):
     _obra(client, 1)
     monkeypatch.setattr(no_ipad, "DISCO_QUASE_CHEIO", 10**18)
@@ -375,6 +444,66 @@ def test_apagado_enquanto_ia(client, monkeypatch):
     monkeypatch.setattr(no_ipad.exportacao, "montar", apaga_e_monta)
     no_ipad.arrumar()
     assert _la() == []
+
+
+# ---------- O iCloud está mandando? ----------
+
+@pytest.fixture
+def relogio(monkeypatch):
+    """Anda só quando o teste manda."""
+    horas = {"agora": no_ipad._olhou_em}
+    monkeypatch.setattr(no_ipad, "monotonic", lambda: horas["agora"])
+
+    def passar(segundos: float) -> None:
+        for _ in range(round(segundos / no_ipad.INTERVALO)):
+            horas["agora"] += no_ipad.INTERVALO
+            no_ipad.ver_o_icloud()
+
+    passar.dormir = lambda segundos: horas.update(agora=horas["agora"] + segundos)
+    return passar
+
+
+def _problema(client) -> str | None:
+    return client.get("/api/no-ipad").json()["problema"]
+
+
+def test_quando_o_icloud_para_o_app_avisa(client, monkeypatch, relogio):
+    _obra(client, 1, 2, 3)
+    no_ipad.arrumar()
+    subiram: set[str] = set()
+    monkeypatch.setattr(icloud, "subiu", lambda arquivo: arquivo.name in subiram)
+    assert client.get("/api/no-ipad").json()["subindo"] == 3
+    relogio(no_ipad.PARADO - 60)
+    assert _problema(client) is None
+    subiram.add("Capítulo 1.cbz")  # devagar, mas anda
+    relogio(no_ipad.PARADO)
+    assert client.get("/api/no-ipad").json()["subindo"] == 2 and _problema(client) is None
+    relogio.dormir(8 * 3600)  # o computador ficou desligado: não conta
+    relogio(30)
+    assert "parou de mandar" in _problema(client)
+    subiram.update(("Capítulo 2.cbz", "Capítulo 3.cbz"))  # ela pôs a senha
+    relogio(30)
+    assert client.get("/api/no-ipad").json()["subindo"] == 0 and _problema(client) is None
+    relogio(no_ipad.PARADO * 2)
+    assert _problema(client) is None  # parado porque não falta nada
+
+
+def test_o_computador_dormindo_nao_conta_como_parado(client, monkeypatch, relogio):
+    _obra(client, 1)
+    no_ipad.arrumar()
+    monkeypatch.setattr(icloud, "subiu", lambda _arquivo: False)
+    relogio(30)
+    relogio.dormir(8 * 3600)
+    relogio(30)
+    assert _problema(client) is None
+
+
+def test_a_marca_do_icloud_num_arquivo_de_fora(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    (tmp_path / "um.cbz").write_bytes(b"um arquivo qualquer")
+    assert icloud.subiu(tmp_path / "um.cbz") is False
+    assert icloud.subiu(tmp_path) is False
+    assert icloud.subiu(tmp_path / "nao existe.cbz") is False
 
 
 # ---------- A lista de leitura ----------

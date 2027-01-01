@@ -223,6 +223,8 @@ export interface NoIpad {
   ocupado: number;
   /** Quantos estão lá. */
   capitulos: number;
+  /** Desses, quantos o iCloud ainda não mandou: só existem neste computador. */
+  subindo: number;
   /** Quantos esperam ela ler os que estão lá. */
   sem_espaco: number;
   mandando: { obra_titulo: string; numero: number } | null;

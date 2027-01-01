@@ -124,7 +124,7 @@ export function useRecados(
           botoes: [{ rotulo: "Entendi", aoClicar: () => fechar(`ipad:${ipad.problema}`) }],
         },
       ]
-    : ipad && ipad.capitulos > 0
+    : ipad && ipad.capitulos > ipad.subindo // algum já chegou
       ? [
           {
             chave: "ipad",
@@ -293,7 +293,7 @@ function doQueChegou(recentes: ChegouNaPasta[], fila: Fila | undefined, fechar: 
   });
 }
 
-/** O capítulo sendo preparado, os que esperam a vez ou o que acabou de ficar pronto (e já foi para o iPad, se foi). */
+/** O capítulo sendo preparado, os que esperam a vez ou o que acabou de ficar pronto (e vai para o iPad, se vai). */
 function recadoDaFila(
   fila: Fila | undefined,
   obras: ObraResumo[],
@@ -348,7 +348,7 @@ function recadoDaFila(
     texto: (
       <>
         O <Forte>capítulo {formatarNumero(recente.numero)}</Forte> de <Forte>{recente.obra_titulo}</Forte> ficou pronto
-        {noIpad && " e já está no seu iPad"}! <Carinha />
+        {noIpad && " e está indo para o seu iPad"}! <Carinha />
       </>
     ),
     botoes: no_ipad

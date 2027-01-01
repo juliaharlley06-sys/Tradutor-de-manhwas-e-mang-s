@@ -174,7 +174,7 @@ function CapitulosNoIpad({ opcoes }: { opcoes?: Opcoes }) {
 function OQueEstaLa({ noIpad, ligado }: { noIpad: NoIpad; ligado: boolean }) {
   const mudar = useMudarNoIpad();
   const abrir = useAbrirPastaDoIpad();
-  const { capitulos, ocupado, mandando, sem_espaco, problema } = noIpad;
+  const { capitulos, subindo, ocupado, mandando, sem_espaco, problema } = noIpad;
   // Troca na hora; se não der para guardar, volta ao que era.
   const { formato, espaco } = mudar.isPending ? { ...noIpad, ...mudar.variables } : noIpad;
   const escolher = (dados: Parameters<typeof mudar.mutate>[0]) => mudar.mutate(dados, { onError: avisarErro });
@@ -195,7 +195,13 @@ function OQueEstaLa({ noIpad, ligado }: { noIpad: NoIpad; ligado: boolean }) {
           </p>
           {ligado && mandando && (
             <p>
-              Mandando agora o capítulo {formatarNumero(mandando.numero)} de {mandando.obra_titulo}…
+              Preparando agora o capítulo {formatarNumero(mandando.numero)} de {mandando.obra_titulo}…
+            </p>
+          )}
+          {subindo > 0 && !problema && (
+            <p>
+              O iCloud ainda {subindo === capitulos ? "não mandou nenhum" : `está mandando ${subindo} deles`}: deixe o
+              computador ligado.
             </p>
           )}
           {ligado && sem_espaco > 0 && (
@@ -236,7 +242,7 @@ function OQueEstaLa({ noIpad, ligado }: { noIpad: NoIpad; ligado: boolean }) {
               aoTrocar={(novo) => escolher({ espaco: novo })}
             />
             <p className="mt-1.5 text-[0.8rem] leading-relaxed text-cacau">
-              O iCloud de graça tem 5 GB para tudo. Em 1 GB cabem uns 70 capítulos.
+              O iCloud de graça tem 5 GB para tudo. Em 1 GB cabem uns 60 capítulos.
             </p>
           </dd>
         </div>

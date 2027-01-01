@@ -2,11 +2,13 @@
 eles aparecem no app Arquivos do iPad, numa pasta para cada obra.
 
 - Vão os próximos que ela ainda não leu, na ordem da história: o próximo de cada obra, depois o segundo de cada uma, até
-  encher o espaço que ela deu. Um capítulo que não está pronto, que pode estar com as páginas fora do lugar ou que falta no
-  app segura os seguintes: ela não pode ler o 12 antes do 11.
+  encher o espaço que ela deu. Quando chega um que ela vai ler antes, os mais distantes dão o lugar. Um capítulo que não está
+  pronto, que pode estar com as páginas fora do lugar ou que falta no app segura os seguintes: ela não pode ler o 12 antes
+  do 11.
 - As páginas vão em JPEG, que pesa um quarto do que o app guarda, sem diferença que se veja.
 - O que ela marca como lido sai de lá, e o app continua com o capítulo. Ele só tira o que ele mesmo pôs.
 - O que ela apaga no iPad não volta (a não ser que ela desligue e ligue de novo).
+- Quem manda é o iCloud, e ele para sem dizer nada quando a conta pede a senha de novo ou o espaço acaba: o app percebe e avisa.
 """
 
 import hashlib
@@ -20,10 +22,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from math import inf
 from pathlib import Path
+from time import monotonic
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core import icloud
 from app.core.arquivos import por_no_lugar
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
@@ -37,6 +41,11 @@ from app.services.pasta_automatica import nome_curto, nome_livre
 NOME = "Tradutor de Manhwas"
 INTERVALO = 30.0  # segundos entre uma olhada e outra
 DEPOIS_DE_UM_ERRO = 600.0
+PARADO = 600.0  # segundos sem o iCloud mandar nada, com capítulos esperando
+ICLOUD_PARADO = (
+    "O iCloud deste computador parou de mandar. Abra o iCloud, no menu Iniciar, e veja se ele pede a sua senha ou diz que o "
+    "espaço acabou."
+)
 REGRA = 1  # sobe quando muda o jeito de montar os arquivos: os que estão lá são trocados
 
 _trava = threading.Lock()
@@ -44,14 +53,21 @@ _acordar = threading.Event()
 _apagados_voltam = False
 _mandando: dict | None = None  # {"obra_titulo", "numero"}
 _mudancas = 0  # desde que o app abriu (a tela olha este número para saber se algo mudou)
-_pesam: dict[str, int] = {}  # os que não couberam: a versão do arquivo e quanto ele pesa
+_pesam: dict[str, int] = {}  # os que ainda não foram: a versão do arquivo e quanto ele pesa
 _sem_espaco = 0  # quantos esperam ela ler os que estão lá
 _problema: str | None = None
+_subindo: set[str] = set()  # os que o iCloud ainda não mandou, na última olhada
+_parado_ha = 0.0
+_olhou_em = monotonic()
 _log = logging.getLogger(__name__)
+
+# Quem ela vai ler antes: as obras em pausa ficam por último; nas outras, o próximo de cada uma, depois o segundo…
+_Vez = tuple[bool, int, int]
 
 
 @dataclass(frozen=True)
 class _Vai:
+    vez: _Vez
     capitulo_id: int
     arquivo: str  # dentro da pasta
     versao: str
@@ -121,8 +137,9 @@ def _nomes(obras: Sequence[Obra]) -> dict[int, str]:
     return nomes
 
 
-def _conferir(db: Session, raiz: Path, formato: str) -> list[_Vai]:
-    """Tira os que ela já leu, acerta os nomes e devolve os que têm de ir, na ordem."""
+def _conferir(db: Session, raiz: Path, formato: str) -> tuple[list[_Vai], list[tuple[_Vez, int]]]:
+    """Tira os que ela já leu e acerta os nomes. Devolve os que têm de ir, na ordem, e os capítulos que já estão lá, a começar
+    pelo que ela vai ler por último."""
     global _mudancas, _apagados_voltam
     apagados_voltam, _apagados_voltam = _apagados_voltam, False
     obras = db.scalars(
@@ -130,12 +147,13 @@ def _conferir(db: Session, raiz: Path, formato: str) -> list[_Vai]:
     ).all()
     nomes = _nomes(obras)
     sem_capitulo = {la.arquivo: la for la in db.scalars(select(NoIpad).where(NoIpad.capitulo_id.is_(None)))}
-    vao: list[tuple[int, int, _Vai]] = []
+    vao: list[_Vai] = []
+    estao: list[tuple[_Vez, int]] = []
     for obra in obras:
         leitura = lista.ler(obra)
-        espera = leitura.situacao in ("tempo", "terminei")
+        espera = em_pausa = leitura.situacao in ("tempo", "terminei")
         falta = leitura.faltando[0][0] if leitura.faltando else inf
-        vez = 0
+        quantos_antes = 0
         for capitulo in obra.capitulos:
             la = capitulo.no_ipad
             arquivo = f"{nomes[capitulo.id]}.{formato}"
@@ -154,7 +172,11 @@ def _conferir(db: Session, raiz: Path, formato: str) -> list[_Vai]:
                     _mudancas += 1
             if capitulo.numero <= leitura.lido_ate:
                 continue
-            vez += 1
+            vez = (em_pausa, quantos_antes, obra.id)
+            quantos_antes += 1
+            como_o_app_pos = la is not None and _como_o_app_pos(raiz, la)
+            if como_o_app_pos:
+                estao.append((vez, capitulo.id))
             if capitulo.baixado_em is not None and (la is None or la.sumiu):
                 continue  # ela mesma o baixou, ou apagou o que o app mandou
             versao = _versao(capitulo, formato)
@@ -162,11 +184,11 @@ def _conferir(db: Session, raiz: Path, formato: str) -> list[_Vai]:
                 espera = espera or capitulo.numero > falta or not _pode_ir(capitulo)
                 vai = not espera
             else:
-                vai = la.versao != versao and _como_o_app_pos(raiz, la) and _pode_ir(capitulo)
+                vai = la.versao != versao and como_o_app_pos and _pode_ir(capitulo)
             if vai:
-                vao.append((vez, obra.id, _Vai(capitulo.id, arquivo, versao, obra.titulo, capitulo.numero)))
+                vao.append(_Vai(vez, capitulo.id, arquivo, versao, obra.titulo, capitulo.numero))
     db.commit()
-    return [vai for *_, vai in sorted(vao, key=lambda v: v[:2])]
+    return sorted(vao, key=lambda vai: vai.vez), sorted(estao, reverse=True)
 
 
 def _esquecer(db: Session, capitulo: Capitulo, la: NoIpad) -> None:
@@ -205,7 +227,8 @@ def arrumar() -> None:
     with _trava:
         try:
             with SessionLocal() as db:
-                vao = _conferir(db, raiz, escolhas["formato"])
+                vao, estao = _conferir(db, raiz, escolhas["formato"])
+            _abrir_espaco(raiz, _ocupado(raiz) - escolhas["espaco"], estao)  # ela deu menos espaço do que antes
             for versao in _pesam.keys() - {vai.versao for vai in vao}:
                 del _pesam[versao]
             _problema, _sem_espaco = None, 0
@@ -216,7 +239,7 @@ def arrumar() -> None:
                     _problema = "O disco do computador está quase cheio. Os próximos vão quando tiver espaço."
                     return
                 _mandando = {"obra_titulo": vai.obra_titulo, "numero": vai.numero}
-                if not _mandar(raiz, vai, escolhas["formato"], escolhas["espaco"]):
+                if not _mandar(raiz, vai, escolhas["formato"], escolhas["espaco"], estao):
                     _sem_espaco = len(vao) - i
                     return
         except Exception:
@@ -226,7 +249,30 @@ def arrumar() -> None:
             _mandando = None
 
 
-def _mandar(raiz: Path, vai: _Vai, formato: str, espaco: int) -> bool:
+def _abrir_espaco(raiz: Path, falta: int, estao: list[tuple[_Vez, int]], para: _Vez | None = None) -> bool:
+    """Tira os que ela vai ler por último, e só os que vêm depois de `para`. False = nem assim cabe (e nenhum sai)."""
+    global _mudancas
+    saem, olhados = [], 0
+    with SessionLocal() as db:
+        for vez, capitulo_id in estao:
+            if falta <= 0 or (para is not None and vez <= para):
+                break
+            olhados += 1
+            capitulo = db.get(Capitulo, capitulo_id)
+            if capitulo and capitulo.no_ipad:  # ela pode tê-lo tirado do app agora
+                saem.append(capitulo)
+                falta -= capitulo.no_ipad.tamanho
+        if falta > 0:
+            return False
+        del estao[:olhados]
+        for capitulo in saem:
+            _tirar(raiz, capitulo.no_ipad)
+            _esquecer(db, capitulo, capitulo.no_ipad)
+            _mudancas += 1
+    return True
+
+
+def _mandar(raiz: Path, vai: _Vai, formato: str, espaco: int, estao: list[tuple[_Vez, int]]) -> bool:
     """False = não cabe."""
     global _mudancas
     with SessionLocal() as db:
@@ -235,16 +281,20 @@ def _mandar(raiz: Path, vai: _Vai, formato: str, espaco: int) -> bool:
             _acordar.set()  # mudou enquanto os outros iam
             return True
         ja_la = capitulo.no_ipad is not None
-        livre = espaco - _ocupado(raiz) + (capitulo.no_ipad.tamanho if ja_la else 0)
-        if _pesam.get(vai.versao, 0) > livre:
-            return False
+        o_de_antes = capitulo.no_ipad.tamanho if ja_la else 0
         conteudo = exportacao.preparar(capitulo)
+
+    def cabe(peso: int) -> bool:
+        return _abrir_espaco(raiz, _ocupado(raiz) - o_de_antes + peso - espaco, estao, vai.vez)
+
+    if not cabe(_pesam.get(vai.versao, 0)):
+        return False
     destino = raiz / vai.arquivo
     dela = destino.exists() and not ja_la  # ela pôs um com o mesmo nome: o capítulo já está lá
     if not dela:
         dados = exportacao.montar(conteudo, formato, leve=True)
-        if len(dados) > livre:
-            _pesam[vai.versao] = len(dados)
+        _pesam[vai.versao] = len(dados)
+        if not cabe(len(dados)):
             return False
         temporario = DATA_DIR / "no-ipad.tmp"  # fora do iCloud, que só vê o arquivo inteiro
         temporario.write_bytes(dados)
@@ -276,10 +326,32 @@ def olhar_sempre() -> None:
         espera = INTERVALO
         try:
             arrumar()
+            ver_o_icloud()
         except Exception:  # noqa: BLE001  (o iCloud estava com o arquivo aberto, por exemplo)
             _log.exception("Falha ao pôr os capítulos na pasta do iPad")
             espera = DEPOIS_DE_UM_ERRO
         _acordar.wait(espera)
+
+
+# ---------- O iCloud está mandando? ----------
+
+def _que_nao_subiram(raiz: Path) -> set[str]:
+    with SessionLocal() as db:
+        la = db.scalars(select(NoIpad.arquivo).where(NoIpad.sumiu.is_(False))).all()
+    return {arquivo for arquivo in la if not icloud.subiu(raiz / arquivo)}
+
+
+def ver_o_icloud() -> None:
+    """Conta há quanto tempo ele está parado, com capítulos esperando."""
+    global _subindo, _parado_ha, _olhou_em
+    raiz = pasta()
+    agora, antes = monotonic(), _subindo
+    _subindo = _que_nao_subiram(raiz) if raiz else set()
+    if not _subindo or antes - _subindo:
+        _parado_ha = 0.0  # não falta nenhum, ou um acabou de subir
+    else:
+        _parado_ha += min(agora - _olhou_em, 2 * INTERVALO)  # o computador pode ter dormido nesse meio tempo
+    _olhou_em = agora
 
 
 # ---------- O que ela escolhe ----------
@@ -299,9 +371,10 @@ def estado() -> dict:
         "pasta": str(raiz) if raiz else None,
         **configuracoes.ipad(),
         "capitulos": capitulos,
+        "subindo": len(_que_nao_subiram(raiz)) if raiz else 0,
         "ocupado": _ocupado(raiz) if raiz else 0,
         "mandando": _mandando,
         "sem_espaco": _sem_espaco,
         "mudancas": _mudancas,
-        "problema": _problema,
+        "problema": _problema or (ICLOUD_PARADO if _parado_ha >= PARADO else None),
     }
