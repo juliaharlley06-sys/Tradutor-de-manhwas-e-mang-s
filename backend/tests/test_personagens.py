@@ -3,12 +3,12 @@
 import pytest
 
 from app.core.db import SessionLocal
-from app.models.tabelas import Bloco, Capitulo, Pagina, Termo
+from app.models.tabelas import Capitulo, Pagina, Termo
 from app.pipeline import ia_local
 from app.pipeline.personagens import HOMEM, MULHER, Personagens
 from tests.falsos import IAFalsa
 from tests.test_ia_local import _mais_textos, _traduzir, usar  # noqa: F401 — fixture
-from tests.test_traducao import _bloco, capitulo, sem_credencial_no_computador  # noqa: F401 — fixtures
+from tests.test_traducao import _bloco, capitulo, sem_configuracoes  # noqa: F401 — fixtures
 
 ELE = ("ASAHINA-SAN IS HERE!", "O ASAHINA-SAN ESTÁ AQUI!")
 ELA = ("Is that Asahina-san?", "É a Asahina-san?")

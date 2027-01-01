@@ -15,7 +15,7 @@ from app.services import configuracoes, fila, tempo
 def configuracao_limpa():
     Base.metadata.create_all(engine)  # quando este arquivo roda sozinho
     migrar()
-    configuracoes._gravar({"motor_traducao": "local"})
+    configuracoes._gravar({})
     tempo._guardado = None
     yield
     configuracoes._gravar({})
@@ -53,10 +53,9 @@ def test_estimativa_pelo_que_falta():
         assert tempo.pendente(novo) == pytest.approx(
             {"leitura": 4.0, "traducao": 4.0 * r["textos_por_mp"], "limpeza": 4.0, "insercao": 4.0, "novas": 4.0}
         )
-        esperado = (i["leitura"] + 4 * r["leitura"] + i[tempo._GRATUITO] + 4 * r["textos_por_mp"] * r[tempo._GRATUITO]
+        esperado = (i["leitura"] + 4 * r["leitura"] + i[tempo._TRADUCAO] + 4 * r["textos_por_mp"] * r[tempo._TRADUCAO]
                     + i["limpeza"] + 4 * r["limpeza"] + i["insercao"] + 4 * r["insercao"])
         assert tempo.segundos_estimados(novo) == round(esperado)
-        assert tempo.segundos_estimados(novo, "claude") < tempo.segundos_estimados(novo, "local")
 
         lido = _capitulo(db, lido=True)
         assert tempo.pendente(lido)["leitura"] == 0 and tempo.pendente(lido)["traducao"] == 6  # textos de verdade
@@ -92,14 +91,14 @@ def test_medidas_viram_media_e_mudam_a_estimativa(monkeypatch):
         feito.append(1)
         relogio[0] += tempo.INICIO["insercao"] + 8.0
 
-    tempo.medir("insercao", "local", lambda: {"insercao": 4.0}, etapa)
+    tempo.medir("insercao", 4.0, etapa)
     monkeypatch.undo()
     peso = 0.3 * 4.0 / comum
     esperado = tempo.REFERENCIA["insercao"] * (1 - peso) + 2.0 * peso
     assert feito == [1] and configuracoes.tempos_medidos()["insercao"] == pytest.approx(esperado, abs=1e-3)
 
     # sem trabalho, nada é medido
-    tempo.medir("leitura", "local", lambda: {"leitura": 0.0}, lambda: None)
+    tempo.medir("leitura", 0.0, lambda: None)
     assert "leitura" not in configuracoes.tempos_medidos()
 
 

@@ -192,7 +192,7 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
             cliente.invalidateQueries({ queryKey: chaves.fila });
           } catch (e) {
             if (e instanceof ErroApi && e.status === 422) {
-              // Falta a chave do Claude ou o idioma: avisa uma vez e continua só importando.
+              // Falta o idioma: avisa uma vez e continua só importando.
               setAvisoFila(mensagemDeErro(e));
               enfileirar = false;
             } else {
@@ -412,7 +412,6 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
                 erroIdioma={erroIdioma}
                 rotulo="Começar a processar em fila depois de importar"
                 dica="Cada capítulo entra na fila assim que chega, e eu processo um de cada vez: leio o texto, traduzo, limpo as páginas e coloco a tradução. Você não precisa fazer nada."
-                textoSemChave="Falta colar a chave do Claude nas Configurações (ou escolher lá o tradutor grátis). Sem isso, a fila não começa."
               />
             )}
           </>
@@ -488,11 +487,7 @@ function AvisoFila({ mensagem }: { mensagem: string }) {
         <span className="font-medium">Os capítulos não estão entrando na fila:</span> {mensagem}
       </p>
       <p className="mt-1 text-[0.8rem] text-cacau">
-        Eu continuo importando. Depois, é só processar cada um na página da obra, ou arrumar nas{" "}
-        <Link to="/configuracoes" className="font-medium text-rosa-escuro underline underline-offset-2">
-          Configurações
-        </Link>
-        .
+        Eu continuo importando. Depois, é só processar cada um na página da obra.
       </p>
     </div>
   );

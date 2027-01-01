@@ -181,7 +181,7 @@ from app.services.manutencao import REGRA_PORTUGUES, rever_traducoes_antigas
         ("T-TE VAI CHAMAR.", "T-TE VAI CHAMAR."),
         ("Então, te lembra?", "Então, te lembra?"),
         ("Vou ao banheiro.", "Vou ao banheiro."),
-        # Versão 6 (obras em inglês traduzidas pelo gratuito em dez/2026)
+        # Versão 6 (obras em inglês traduzidas pelo app em dez/2026)
         ("BEM-VINDO A CASA, QUERIDO.", "BEM-VINDO DE VOLTA, QUERIDO."),
         ("Tem cuidado com ele.", "Tome cuidado com ele."),
         ("Tem calma.", "Tenha calma."),
@@ -502,7 +502,7 @@ def test_glossario_automatico_e_revisto_uma_vez():
     from app.services.manutencao import rever_glossario_automatico
 
     lidos = ["ARE YOU ALRIGHT, LUCE?", "LUCE IS HERE.", "THAT IS SO ADOR- ABLE.", "HOW ADOR- ABLE!", "THE GRIM REAPER CAME."]
-    obra_id, *_ = _obra_com_textos("Termos", [(t, "x", "claude") for t in lidos], [
+    obra_id, *_ = _obra_com_textos("Termos", [(t, "x", None) for t in lidos], [
         ("Inhale", "inalador", "auto"),  # traduzido pelo tradutor antigo
         ("Ador", "Ador", "auto"),  # pedaço de palavra, não é nome
         ("Grim Reaper", "Ceifador", "auto"),  # combina com o termo dela
@@ -527,18 +527,17 @@ def test_glossario_automatico_e_revisto_uma_vez():
     configuracoes._gravar({})
 
 
-def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho(monkeypatch):
+def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho():
     from app.pipeline import ia_local
     from app.services import tempo
     from app.services.manutencao import capitulos_a_refazer
 
-    monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
     configuracoes._gravar({})
     tempo._guardado = None
     com = lambda titulo, *textos: _obra_com_textos(titulo, list(textos))[1]  # noqa: E731
     antigo = com("Antigo", ("I'M HERE.", "ESTOU AQUI.", "local"), ("BYE.", "TCHAU.", None))
     outro = com("Versão anterior", ("I'M HERE.", "ESTOU AQUI.", "ia"))
-    com("Em dia", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA), ("BYE.", "TCHAUZINHO.", "ela"), ("HI.", "OI.", "claude"),
+    com("Em dia", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA), ("BYE.", "TCHAUZINHO.", "ela"),
         ("VISIT OUR WEBSITE: X.ORG", "VISITE NOSSO SITE", "local"))  # créditos não são traduzidos
     com("Sem tradução", ("I'M HERE.", None, None))  # ainda não foi processado: ela é quem manda
     mal_lido = com("Leitura antiga", ("I'M HERE.", "ESTOU AQUI.", ia_local.MARCA))
@@ -559,15 +558,9 @@ def test_o_que_o_tradutor_antigo_fez_e_refeito_sozinho(monkeypatch):
 
     with SessionLocal() as db:
         capitulo = db.get(Capitulo, antigo)
-        assert tempo.pendente(capitulo, motor="local")["traducao"] == 2
-        assert tempo.pendente(capitulo, motor="local")["insercao"] > 0  # a página vai ser escrita de novo
-        assert tempo.pendente(capitulo, motor="claude")["traducao"] == 0
-        assert tempo.segundos_estimados(capitulo, "local") > 0
-
-    # Com o Claude escolhido (pago), nada é refeito sozinho.
-    configuracoes.salvar_motor("claude")
-    tempo._guardado = None
-    assert capitulos_a_refazer() == []
+        assert tempo.pendente(capitulo)["traducao"] == 2
+        assert tempo.pendente(capitulo)["insercao"] > 0  # a página vai ser escrita de novo
+        assert tempo.segundos_estimados(capitulo) > 0
     configuracoes._gravar({})
     tempo._guardado = None
 
@@ -654,7 +647,7 @@ def test_detector_de_portugal():
         assert restos_de_portugal(brasileiro) == [], brasileiro
 
 
-# Português do Brasil bom, no estilo de diálogo de manhwa: as regras (no modo do Claude) não podem
+# Português do Brasil bom, no estilo de diálogo de manhwa: as regras não podem
 # mudar nada e o detector não pode marcar nada. Se uma regra nova quebrar uma destas, ela está errada.
 FRASES_DO_BRASIL = [
     # "consigo" de conseguir

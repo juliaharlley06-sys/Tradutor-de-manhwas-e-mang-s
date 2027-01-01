@@ -87,7 +87,7 @@ def processamento_falso(monkeypatch):
     liberar = threading.Event()
     liberar.set()
 
-    def processar(tarefa_id, capitulo_id, idioma, motor):
+    def processar(tarefa_id, capitulo_id, idioma):
         liberar.wait(5)
         feitos.append(capitulo_id)
         if capitulo_id in falhar:
@@ -95,7 +95,6 @@ def processamento_falso(monkeypatch):
         tarefas.atualizar(tarefa_id, estado="concluida", etapa="Pronto! O capítulo foi processado.")
 
     monkeypatch.setattr("app.services.processamento.processar_capitulo", processar)
-    monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
     monkeypatch.setattr(fila, "ESPERA_DEPOIS_DE_FALHAR", 0.0)
     configuracoes._gravar({})
     yield feitos, falhar, liberar
@@ -226,14 +225,9 @@ def test_fila_continua_quando_o_app_abre_de_novo(processamento_falso):
     assert feitos == ids
 
 
-def test_fila_recusa_sem_idioma_ou_sem_chave(processamento_falso):
+def test_fila_recusa_sem_idioma(processamento_falso):
     with TestClient(app) as client:
         _, sem_idioma = _obra_com_capitulos(client, [1], idioma=None)
         resposta = client.post("/api/fila", json={"capitulo_ids": sem_idioma})
         assert resposta.status_code == 422 and "idioma" in resposta.json()["detail"]
         assert client.post("/api/fila", json={"capitulo_ids": [999999]}).status_code == 404
-
-        _, ids = _obra_com_capitulos(client, [2])
-        configuracoes.salvar_motor("claude")
-        resposta = client.post("/api/fila", json={"capitulo_ids": ids})
-        assert resposta.status_code == 422 and "chave" in resposta.json()["detail"]

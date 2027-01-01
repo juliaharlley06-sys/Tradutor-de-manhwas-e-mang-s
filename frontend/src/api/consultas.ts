@@ -9,35 +9,30 @@ import {
   apagarTermo,
   atualizarCapitulo,
   buscarCapitulo,
-  buscarConfiguracaoIA,
   buscarCopias,
   buscarFila,
   buscarModeloLimpeza,
   buscarObra,
   buscarTarefa,
+  buscarTradutor,
   corrigirTermo,
   criarObra,
   criarTermo,
   definirIdiomaObra,
   devolverApagado,
-  escolherMotor,
   listarApagados,
   listarGlossario,
   listarGlossarios,
   listarObras,
   marcarAvisoLido,
   ordenarPaginas,
-  removerChaveIA,
   renomearObra,
-  salvarChaveIA,
-  testarConexaoIA,
   tirarDaFila,
   trocarCapaObra,
   voltarCapaAutomatica,
 } from "./cliente";
 import type {
   Apagado,
-  ConfiguracaoIA,
   Copias,
   CorrecaoTermo,
   EdicaoCapitulo,
@@ -53,10 +48,10 @@ export const chaves = {
   obras: ["obras"] as const,
   obra: (id: number) => ["obra", id] as const,
   capitulo: (id: number) => ["capitulo", id] as const,
-  configuracaoIA: ["configuracao-ia"] as const,
   glossario: (obraId: number) => ["glossario", obraId] as const,
   /** Os glossários de todas as obras (página "Glossários"). */
   glossarios: ["glossarios"] as const,
+  tradutor: ["tradutor"] as const,
   modeloLimpeza: ["modelo-limpeza"] as const,
   /** A fila de processamento (capítulos um depois do outro). */
   fila: ["fila"] as const,
@@ -66,6 +61,11 @@ export const chaves = {
   /** O que ela apagou e ainda dá para devolver. */
   apagados: ["apagados"] as const,
 };
+
+/** O tradutor já foi baixado? */
+export function useTradutor() {
+  return useQuery({ queryKey: chaves.tradutor, queryFn: buscarTradutor });
+}
 
 /** O modelo de limpeza já foi baixado? */
 export function useModeloLimpeza() {
@@ -268,31 +268,6 @@ export function useDefinirIdioma(obraId: number) {
   });
 }
 
-// ---------- Configuração do acesso ao Claude ----------
-
-export function useConfiguracaoIA() {
-  return useQuery({ queryKey: chaves.configuracaoIA, queryFn: buscarConfiguracaoIA });
-}
-
-/** Salvar e remover a chave devolvem a situação nova: ela vai direto para a memória. */
-function useMudarConfiguracaoIA<T>(mudar: (dados: T) => Promise<ConfiguracaoIA>) {
-  const cliente = useQueryClient();
-  return useMutation({
-    mutationFn: mudar,
-    onSuccess: (configuracao) => cliente.setQueryData(chaves.configuracaoIA, configuracao),
-  });
-}
-
-export const useSalvarChaveIA = () => useMudarConfiguracaoIA(salvarChaveIA);
-
-export const useRemoverChaveIA = () => useMudarConfiguracaoIA((_: void) => removerChaveIA());
-
-export const useEscolherMotor = () => useMudarConfiguracaoIA(escolherMotor);
-
-export function useTestarConexaoIA() {
-  return useMutation({ mutationFn: testarConexaoIA });
-}
-
 // ---------- Glossário da obra ----------
 
 export function useGlossario(obraId: number) {
@@ -416,7 +391,7 @@ export function useFila() {
   });
 }
 
-/** Põe capítulos na fila (422 = falta o idioma da obra ou a chave do Claude: a mensagem explica). */
+/** Põe capítulos na fila (422 = falta o idioma da obra). */
 export function useAdicionarNaFila() {
   const cliente = useQueryClient();
   return useMutation({
@@ -486,8 +461,8 @@ export function useSincronizarFila() {
     cliente.invalidateQueries({ queryKey: chaves.obras });
     cliente.invalidateQueries({ queryKey: chaves.glossario(recente.obra_id) });
     cliente.invalidateQueries({ queryKey: chaves.glossarios });
-    // O tradutor gratuito e o modelo de limpeza podem ter sido baixados agora.
-    cliente.invalidateQueries({ queryKey: chaves.configuracaoIA });
+    // O tradutor e o modelo de limpeza podem ter sido baixados agora.
+    cliente.invalidateQueries({ queryKey: chaves.tradutor });
     cliente.invalidateQueries({ queryKey: chaves.modeloLimpeza });
   }, [cliente, fila.data, marcaRecente, recente]);
 }

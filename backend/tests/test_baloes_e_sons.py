@@ -1,4 +1,4 @@
-"""Erros achados num mangá japonês em inglês ("O vizinho da unidade 203…", traduzido pelo gratuito):
+"""Erros achados num mangá japonês em inglês ("O vizinho da unidade 203…", traduzido pelo app):
 
 - balões encostados que viravam um texto só, com as linhas misturadas;
 - japonês desenhado (título da capa, placas) traduzido, apagado e escrito com quadradinhos;

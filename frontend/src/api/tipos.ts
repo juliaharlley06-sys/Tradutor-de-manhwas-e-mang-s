@@ -113,8 +113,6 @@ export interface PedidoLerTexto {
 export interface PedidoProcessar {
   /** Só quando a obra ainda não tem idioma (ele passa a ser o da obra). */
   idioma?: Idioma;
-  /** Tradutor desta vez; vazio = o padrão das Configurações. */
-  motor?: Motor;
 }
 
 /** Pedido para limpar um capítulo (POST /api/capitulos/{id}/limpar). */
@@ -129,10 +127,10 @@ export interface PedidoColocarTraducao {
   refazer: boolean;
 }
 
-/** Situação do modelo de limpeza (GET /api/limpeza/modelo). */
-export interface ModeloLimpeza {
+/** O que o app baixa na primeira vez: o tradutor (GET /api/traducao/modelo) e a limpeza (GET /api/limpeza/modelo). */
+export interface Download {
   baixado: boolean;
-  /** Tamanho do download, ex.: "200 MB". */
+  /** Ex.: "200 MB". */
   tamanho: string;
 }
 
@@ -169,54 +167,21 @@ export interface ArquivoParaEnviar {
   caminho: string;
 }
 
-// ---------- Tradução com IA ----------
-
-/**
- * Quem traduz: "claude" (pago, melhor qualidade, precisa da chave) ou
- * "local" (tradutor gratuito que roda no computador, sem internet depois do primeiro download).
- */
-export type Motor = "claude" | "local";
-
-/** De onde vem o acesso ao Claude: chave salva no app ou credencial do computador. */
-export type OrigemChave = "app" | "computador";
-
-/** Situação do acesso ao Claude (GET /api/configuracoes/ia). Nunca traz a chave inteira. */
-export interface ConfiguracaoIA {
-  configurada: boolean;
-  origem: OrigemChave | null;
-  /** Os 4 últimos caracteres da chave salva no app, para conferir. */
-  final_da_chave: string | null;
-  /** Modelo usado nas traduções, ex.: "claude-opus-5-5". */
-  modelo: string;
-  /** Tradutor padrão. Sem escolha salva: o Claude se houver chave, senão o do computador. */
-  motor: Motor;
-  /** O tradutor gratuito já foi baixado? */
-  local_baixado: boolean;
-  /** Tamanho do download do tradutor gratuito, ex.: "3,6 GB". */
-  tamanho_local: string;
-}
-
-/** Resultado de "Testar conexão" (não gasta créditos). */
-export interface ResultadoTesteIA {
-  ok: boolean;
-  mensagem: string;
-}
+// ---------- Tradução ----------
 
 /** Pedido para traduzir um capítulo (POST /api/capitulos/{id}/traduzir). */
 export interface PedidoTraduzir {
   /** true = traduz de novo o que já foi traduzido automaticamente. */
   refazer?: boolean;
-  /** Tradutor desta vez; vazio = o padrão das Configurações. */
-  motor?: Motor;
 }
 
 // ---------- Glossário da obra ----------
 
 /**
  * De onde veio o termo: "usuaria" = escrito ou editado à mão (o app nunca troca);
- * "ia" = sugerido pelo Claude ao traduzir; "auto" = aprendido sozinho pelo tradutor gratuito.
+ * "auto" = aprendido sozinho pelo tradutor.
  */
-export type OrigemTermo = "usuaria" | "ia" | "auto";
+export type OrigemTermo = "usuaria" | "auto";
 
 export interface Termo {
   id: number;
@@ -234,7 +199,7 @@ export interface GlossarioDaObra {
   obra: ObraResumo;
   /** Em ordem alfabética. */
   termos: Termo[];
-  /** Quantos termos o app aprendeu sozinho (origem "ia" ou "auto"). */
+  /** Quantos termos o app aprendeu sozinho. */
   aprendidos_sozinho: number;
 }
 

@@ -1,4 +1,4 @@
-"""Tradutor gratuito: uma I.A. de tradução que roda no computador, na placa de vídeo.
+"""O tradutor: uma I.A. de tradução que roda no computador, na placa de vídeo.
 
 Usa o Hy-MT3 7B (Tencent, novembro/2026, licença Apache 2.0) no llama.cpp (llama-server, versão Vulkan: 31 MB,
 serve para NVIDIA e AMD). Ele traduz falas seguidas de uma vez, lê as anteriores do capítulo e segue instruções
@@ -193,7 +193,7 @@ def _baixar_de_uma_vez(url: str, destino: Path, sha256: str, ao_avisar: Callable
                     if porcento != avisado:
                         avisado = porcento
                         ao_avisar(
-                            f"Baixando o tradutor gratuito (só na primeira vez, cerca de {TAMANHO_DOWNLOAD})… "
+                            f"Baixando o tradutor (só na primeira vez, cerca de {TAMANHO_DOWNLOAD})… "
                             f"{porcento}%"
                         )
     if _sha256(parte) != sha256:
@@ -323,7 +323,7 @@ class TradutorIA:
         if esta_baixado():
             return
         if sys.platform != "win32" or os.environ.get("TRADUTOR_SEM_IA_LOCAL"):  # os testes não baixam nada
-            raise ErroImportacao("O tradutor gratuito só funciona no Windows.")
+            raise ErroImportacao("O tradutor só funciona no Windows.")
         try:
             if not MOTOR.exists():
                 pacote = PASTA / "motor.zip"
@@ -335,7 +335,7 @@ class TradutorIA:
                 _baixar_arquivo(MODELO_URL, MODELO, MODELO_SHA256, ao_avisar)
         except Exception as erro:  # noqa: BLE001
             raise ErroImportacao(
-                "Não consegui baixar o tradutor gratuito. Confira a internet e tente de novo "
+                "Não consegui baixar o tradutor. Confira a internet e tente de novo "
                 "(o download continua de onde parou)."
             ) from erro
 
@@ -352,7 +352,7 @@ class TradutorIA:
         while not self._ligar(placa, camadas):
             self.descarregar()
             if not camadas:
-                raise ErroImportacao("Não consegui ligar o tradutor gratuito neste computador.")
+                raise ErroImportacao("Não consegui ligar o tradutor neste computador.")
             camadas = _na_placa(camadas - MENOS_CAMADAS)
         self._camadas = camadas
 
@@ -384,7 +384,7 @@ class TradutorIA:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             except OSError:
-                registro.exception("O tradutor gratuito não abriu")
+                registro.exception("O tradutor não abriu")
                 return False
         self._job = _prender_ao_app(self._processo)
         # trust_env=False: um proxy do sistema não pode ficar no meio de uma conversa local.
@@ -521,11 +521,11 @@ class TradutorIA:
                 resposta = erro.response if isinstance(erro, httpx.HTTPStatusError) else None
                 explicacao = resposta.text[:300] if resposta is not None else repr(erro)
                 if resposta is not None and resposta.status_code < 500:  # recusou esta fala; o programa continua bem
-                    registro.warning("O tradutor gratuito recusou uma fala: %s", explicacao)
+                    registro.warning("O tradutor recusou uma fala: %s", explicacao)
                     return recusada
                 if religadas == RELIGADAS:
-                    raise ErroImportacao("O tradutor gratuito parou de responder.") from erro
-                registro.warning("O tradutor gratuito parou (%s camadas na placa); ligando de novo: %s", self._camadas, explicacao)
+                    raise ErroImportacao("O tradutor parou de responder.") from erro
+                registro.warning("O tradutor parou (%s camadas na placa); ligando de novo: %s", self._camadas, explicacao)
                 self._religar()
         raise AssertionError  # o laço sempre devolve ou levanta
 

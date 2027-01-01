@@ -12,13 +12,12 @@ from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Bloco, Termo
 from app.pipeline import conferencia, ia_local
-from app.pipeline import traducao as motor
 from app.pipeline.correcao_ocr import corrigir_texto_lido
 from app.pipeline.importacao import ErroImportacao
 from app.services import configuracoes, tempo
-from app.services.traducao import _GlossarioDaIA
+from app.services.traducao import TermoGlossario, _GlossarioDaIA
 from tests.falsos import IAFalsa
-from tests.test_traducao import _bloco, _esperar, capitulo, sem_credencial_no_computador  # noqa: F401 — fixtures
+from tests.test_traducao import _bloco, _esperar, capitulo, sem_configuracoes  # noqa: F401 — fixtures
 
 
 @pytest.fixture
@@ -33,7 +32,7 @@ def usar(monkeypatch, capitulo):  # noqa: F811
 def _traduzir(cap):
     with TestClient(app) as client:
         tarefa = _esperar(client, client.post(
-            f"/api/capitulos/{cap['capitulo_id']}/traduzir", json={"motor": "local"}).json()["tarefa_id"])
+            f"/api/capitulos/{cap['capitulo_id']}/traduzir", json={}).json()["tarefa_id"])
     assert tarefa["estado"] == "concluida", tarefa
     with SessionLocal() as db:
         return tarefa, {b: (db.get(Bloco, b).traducao, db.get(Bloco, b).motor_traducao) for b in cap["blocos"]}
@@ -57,7 +56,7 @@ def test_traduz_com_as_falas_anteriores_como_contexto(capitulo, usar):
     [bairro, som] = _mais_textos(capitulo, "THE NEIGHBOR- HOOD IS QUIET TODAY.", "CLICK")
     ola, _vazio, fome, tchau = capitulo["blocos"][:4]
     tarefa, blocos = _traduzir(capitulo)
-    assert "Traduzi 4 textos com o tradutor gratuito" in tarefa["etapa"]
+    assert "Traduzi 4 textos." in tarefa["etapa"]
     assert blocos[ola] == ("OLÁ, MINA!", ia_local.MARCA)  # voltou para caixa alta
     assert blocos[fome][0].upper() == "ESTOU COM FOME."
     assert blocos[bairro] == ("O BAIRRO ESTÁ QUIETO HOJE.", ia_local.MARCA)  # a palavra cortada foi juntada
@@ -145,8 +144,8 @@ def test_se_a_ia_nao_rodar_a_mensagem_e_clara_e_o_que_ja_fez_fica(capitulo, usar
     ola, _vazio, fome, _tchau = capitulo["blocos"]
     with TestClient(app) as client:
         tarefa = _esperar(client, client.post(
-            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={"motor": "local"}).json()["tarefa_id"])
-    assert tarefa["estado"] == "erro" and "tradutor gratuito" in tarefa["erro"]
+            f"/api/capitulos/{capitulo['capitulo_id']}/traduzir", json={}).json()["tarefa_id"])
+    assert tarefa["estado"] == "erro" and "tradutor" in tarefa["erro"]
     with SessionLocal() as db:
         assert db.get(Bloco, ola).traducao == ("OLÁ, MINA!" if "falha_em" in problema else None)
         assert db.get(Bloco, fome).traducao is None
@@ -205,7 +204,7 @@ def test_stalker_traduzido_volta(capitulo, usar):
 
 
 def test_maiuscula_que_so_servia_para_a_ia():
-    glossario = _GlossarioDaIA([motor.TermoGlossario("Mina", "Mina", "")])
+    glossario = _GlossarioDaIA([TermoGlossario("Mina", "Mina")])
     assert glossario.arrumar("YOU BECAME A STALKER, MINA.", "Você virou um Stalker, Mina.") == "Você virou um stalker, Mina."
     assert glossario.arrumar("Now, Miss Stalker", "Agora, Srta. Stalker") == "Agora, Srta. Stalker"  # nome
     assert glossario.arrumar("This stalker is clumsy", "Esse Stalker é desastrado") == "Esse stalker é desastrado"
@@ -226,8 +225,8 @@ def test_o_corretor_de_leitura_nao_quebra_nomes_do_glossario(capitulo, usar):
 def test_tempo_estimado_do_tradutor(monkeypatch):
     configuracoes._gravar({"tempos": {"traducao_local": 9.0, "traducao_ia": 9.0}})  # medidas de tradutores antigos
     tempo._guardado = None
-    chave = tempo._chave("traducao", "local")
-    assert tempo.taxas()[chave] == tempo.REFERENCIA[chave] and tempo._chave("traducao", "claude") == "traducao_claude"
+    chave = tempo._chave("traducao")
+    assert tempo.taxas()[chave] == tempo.REFERENCIA[chave]
     relogio = [0.0]
     monkeypatch.setattr(tempo.time, "monotonic", lambda: relogio[0])
 
@@ -237,7 +236,7 @@ def test_tempo_estimado_do_tradutor(monkeypatch):
     media = tempo.REFERENCIA[chave] * 0.7 + 0.5 * 0.3
     for baixado, medida in ((False, None), (True, media)):  # a vez em que baixa o modelo não conta como velocidade
         monkeypatch.setattr(ia_local, "esta_baixado", lambda b=baixado: b)
-        tempo.medir("traducao", "local", lambda: {"traducao": 100}, traduzir)
+        tempo.medir("traducao", 100, traduzir)
         assert configuracoes.tempos_medidos().get(chave) == (medida and pytest.approx(medida))
     monkeypatch.undo()
     configuracoes._gravar({})

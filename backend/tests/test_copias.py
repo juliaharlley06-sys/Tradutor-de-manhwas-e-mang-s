@@ -17,6 +17,7 @@ from app.core.config import DATA_DIR, DB_PATH, OBRAS_DIR
 from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina, Termo
+from app.pipeline import ia_local
 from app.services import apagados, configuracoes, copias, tarefas
 from tests.test_biblioteca import _png
 
@@ -65,7 +66,7 @@ def _capitulo(client, obra_id: int, numero: float, cores=((10, 20, 30), (40, 50,
             pagina.ocr_feito_em = pagina.limpeza_feita_em = pagina.insercao_feita_em = datetime.now()
             pagina.regra_leitura = pagina.regra_limpeza = 99  # feitas com as regras de hoje
             db.add(Bloco(pagina_id=pagina.id, ordem=1, x=1, y=2, largura=3, altura=4, texto_original="HELLO",
-                         confianca=0.99, traducao=f"OLÁ {numero:g}", motor_traducao="claude"))
+                         confianca=0.99, traducao=f"OLÁ {numero:g}", motor_traducao=ia_local.MARCA))
         db.commit()
     return capitulo_id
 
@@ -118,17 +119,11 @@ def test_uma_copia_por_dia_guardando_as_ultimas(client, monkeypatch):
     assert nomes == [f"2026-12-{d}.db" for d in range(23, 30)]
 
 
-def test_a_copia_tem_tudo_menos_a_chave(client):
+def test_a_copia_tem_tudo(client):
     obra_id = _obra(client)
     _capitulo(client, obra_id, 1)
-    configuracoes.salvar_chave("sk-ant-segredo-de-teste-000")
-    try:
-        copias.fazer("recente")
-    finally:
-        configuracoes.remover_chave()
-    dados = copias.arquivo_da_copia("recente").read_bytes()
-    assert "OLÁ 1".encode() in dados
-    assert b"segredo-de-teste" not in dados
+    copias.fazer("recente")
+    assert "OLÁ 1".encode() in copias.arquivo_da_copia("recente").read_bytes()
     lista = client.get("/api/copias").json()
     assert [(c["nome"], c["obras"], c["capitulos"]) for c in lista["copias"]] == [("recente", 1, 1)]
     assert lista["recuperada"] is None

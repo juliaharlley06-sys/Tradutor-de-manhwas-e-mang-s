@@ -1,9 +1,8 @@
 // Caixinha "Já processar depois de importar" (ou "processar em fila"), com a pergunta do idioma
-// quando a obra ainda não tem um e uma linha dizendo quem vai traduzir.
+// quando a obra ainda não tem um e uma linha com o que será baixado na primeira vez.
 import { useId } from "react";
-import { useConfiguracaoIA, useModeloLimpeza } from "../api/consultas";
+import { useModeloLimpeza, useTradutor } from "../api/consultas";
 import type { Idioma } from "../api/tipos";
-import { nomeDoMotor } from "./EscolhaMotor";
 import { EscolhaIdioma } from "./Idioma";
 
 export function OpcaoProcessar({
@@ -15,7 +14,6 @@ export function OpcaoProcessar({
   erroIdioma,
   rotulo = "Já processar depois de importar",
   dica = "Em seguida, eu leio o texto, traduzo, limpo as páginas e coloco a tradução. Você só acompanha.",
-  textoSemChave = "Falta colar a chave do Claude: no fim, eu mostro o que fazer.",
 }: {
   marcado: boolean;
   aoMarcar: (marcado: boolean) => void;
@@ -25,8 +23,6 @@ export function OpcaoProcessar({
   erroIdioma: string | null;
   rotulo?: string;
   dica?: string;
-  /** Recado quando o tradutor padrão é o Claude e falta a chave. */
-  textoSemChave?: string;
 }) {
   const idDica = useId();
   return (
@@ -59,31 +55,22 @@ export function OpcaoProcessar({
           )}
         </div>
       )}
-      {marcado && <ResumoProcessar textoSemChave={textoSemChave} />}
+      {marcado && <DownloadsDaPrimeiraVez />}
     </div>
   );
 }
 
-/** Uma linha: quem vai traduzir (o padrão) e o que será baixado na primeira vez. */
-function ResumoProcessar({ textoSemChave }: { textoSemChave: string }) {
-  const configuracao = useConfiguracaoIA();
-  const modelo = useModeloLimpeza();
-  const config = configuracao.data;
-  if (!config) return null;
-  const downloads = [
-    config.motor === "local" && !config.local_baixado ? config.tamanho_local : null,
-    modelo.data && !modelo.data.baixado ? modelo.data.tamanho : null,
-  ].filter((t): t is string => t != null);
-  const semChave = config.motor === "claude" && !config.configurada;
+function DownloadsDaPrimeiraVez() {
+  const tradutor = useTradutor();
+  const limpeza = useModeloLimpeza();
+  const faltam = [tradutor.data, limpeza.data].flatMap((d) => (d && !d.baixado ? [d.tamanho] : []));
+  if (faltam.length === 0) return null;
   return (
     <p className="mt-2.5 text-[0.75rem] leading-relaxed text-cacau sm:pl-7.5">
       <span aria-hidden="true" className="text-rosa-escuro">
         ⋆{" "}
       </span>
-      Tradução com o {nomeDoMotor(config.motor)}
-      {config.motor === "local" ? " (grátis)" : ""}.
-      {semChave && ` ${textoSemChave}`}
-      {downloads.length > 0 && ` Na primeira vez, baixo ${downloads.join(" + ")} (uma vez só).`}
+      Na primeira vez, baixo {faltam.join(" + ")} (uma vez só).
     </p>
   );
 }

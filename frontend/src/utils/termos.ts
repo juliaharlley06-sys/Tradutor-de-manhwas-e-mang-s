@@ -17,8 +17,8 @@ export function termoNovo(termo: Termo, agora = Date.now()): boolean {
   return momento !== null && agora - momento < JANELA_NOVO_MS;
 }
 
-/** O app aprendeu sozinho (o tradutor gratuito, "auto") ou o Claude sugeriu ("ia")? */
-export const aprendidoSozinho = (termo: Termo) => termo.origem === "auto" || termo.origem === "ia";
+/** O app aprendeu sozinho? */
+export const aprendidoSozinho = (termo: Termo) => termo.origem === "auto";
 
 /** Os mais recentes primeiro (os sem data ficam no fim, em ordem alfabética). */
 export function maisRecentes(termos: Termo[]): Termo[] {

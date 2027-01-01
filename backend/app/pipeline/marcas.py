@@ -1,7 +1,7 @@
 """Marcas d'água, endereços de site e créditos de grupos de tradução ("VISIT OUR WEBSITE: X.ORG").
 
 Esses textos só poluem a página: no automático, eles são **apagados da imagem** na limpeza e
-**não vão para a tradução** (economiza tempo e, no Claude, dinheiro). Na colocação da tradução não
+**não vão para a tradução** (economiza tempo). Na colocação da tradução não
 se escreve nada no lugar deles. A usuária pode mudar isso texto a texto na revisão ("manter no
 desenho").
 

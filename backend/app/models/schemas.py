@@ -192,46 +192,17 @@ class TermoOut(BaseModel):
     original: str
     traducao: str
     observacao: str
-    # "ia" (sugerido pelo Claude), "auto" (aprendido sozinho pelo tradutor gratuito) ou "usuaria".
+    # "auto" (aprendido sozinho pelo tradutor) ou "usuaria".
     origem: str
     criado_em: datetime | None  # quando entrou no glossário
-
-
-# "claude" = Claude, pela internet (melhor qualidade, pago); "local" = tradutor gratuito no computador.
-Motor = Literal["claude", "local"]
 
 
 class Traduzir(BaseModel):
     # True = traduz de novo textos já traduzidos pela IA (os corrigidos à mão são mantidos).
     refazer: bool = False
-    # Tradutor desta vez; vazio = o escolhido nas Configurações.
-    motor: Motor | None = None
     # Só estes textos (ex.: depois de ensinar um termo no glossário); traduz de novo mesmo os já
     # traduzidos, menos os corrigidos à mão.
     blocos: list[int] | None = Field(default=None, max_length=5000)
-
-
-class ConfiguracaoIA(BaseModel):
-    configurada: bool  # há alguma forma de acesso disponível
-    origem: str | None  # "app" (chave salva no app), "computador" (variável/login do computador) ou None
-    final_da_chave: str | None  # últimos caracteres da chave salva, para conferência
-    modelo: str
-    motor: Motor  # tradutor usado por padrão
-    local_baixado: bool  # o tradutor gratuito já foi baixado?
-    tamanho_local: str  # tamanho do download do tradutor gratuito, ex.: "1,4 GB"
-
-
-class EscolherMotor(BaseModel):
-    motor: Motor
-
-
-class SalvarChave(BaseModel):
-    chave: str = Field(min_length=20, max_length=300)
-
-
-class ResultadoTeste(BaseModel):
-    ok: bool
-    mensagem: str
 
 
 class Limpar(BaseModel):
@@ -246,7 +217,6 @@ class ColocarTraducao(BaseModel):
 
 class Processar(BaseModel):
     idioma: Idioma | None = None  # vazio = o idioma da obra
-    motor: Motor | None = None  # vazio = o tradutor escolhido nas Configurações
 
 
 class GlossarioDaObra(BaseModel):
@@ -254,7 +224,7 @@ class GlossarioDaObra(BaseModel):
 
     obra: ObraResumo
     termos: list[TermoOut]
-    aprendidos_sozinho: int  # termos com origem "ia" ou "auto" (não escritos à mão)
+    aprendidos_sozinho: int  # termos com origem "auto" (não escritos à mão)
 
 
 # ---------- Vários capítulos de uma vez + fila de processamento ----------

@@ -1,17 +1,15 @@
-// Traduções com IA em andamento, guardadas fora das telas (igual às leituras de texto).
+// Traduções em andamento, guardadas fora das telas (igual às leituras de texto).
 // Assim a tradução continua sendo acompanhada mesmo se a usuária fechar o diálogo
 // ou trocar de tela, e as listas se atualizam sozinhas a cada parte traduzida.
 import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { acompanharTarefa, ErroApi, mensagemDeErro, traduzirCapitulo } from "./cliente";
 import { chaves } from "./consultas";
-import type { Motor, Tarefa } from "./tipos";
+import type { Tarefa } from "./tipos";
 
 export interface Traducao {
   capituloId: number;
   obraId: number;
-  /** Tradutor usado (null = o padrão, quando não se sabe qual é). */
-  motor: Motor | null;
   /** null logo no começo, antes da primeira resposta do servidor. */
   tarefa: Tarefa | null;
   /** Erro ao acompanhar (ex.: o app foi desligado no meio). */
@@ -64,41 +62,23 @@ export function esquecerTraducao(capituloId: number) {
   if (traducao && traducaoTerminou(traducao)) definir(capituloId, null);
 }
 
-/** true quando o pedido foi recusado por falta da chave do Claude (422, só com o motor "claude"). */
-export function faltaChave(erro: unknown): boolean {
-  return erro instanceof ErroApi && erro.status === 422 && /chave/i.test(erro.message);
-}
-
 /**
  * Pede ao servidor para traduzir o capítulo e acompanha a tarefa até o fim.
- * Se o pedido for recusado (422 sem chave, 409 já traduzindo), o erro volta para quem chamou.
+ * Se o pedido for recusado (409 já traduzindo), o erro volta para quem chamou.
  */
 export async function iniciarTraducao(
   cliente: QueryClient,
-  {
-    capituloId,
-    obraId,
-    refazer = false,
-    motor = null,
-  }: {
-    capituloId: number;
-    obraId: number;
-    refazer?: boolean;
-    motor?: Motor | null;
-  },
+  { capituloId, obraId, refazer = false }: { capituloId: number; obraId: number; refazer?: boolean },
 ): Promise<void> {
   const atual = traducoes[capituloId];
   if (atual && !traducaoTerminou(atual)) return; // já está traduzindo
 
   // Marca na hora (evita pedir duas vezes se o botão for clicado de novo).
-  definir(capituloId, { capituloId, obraId, motor, tarefa: null, erro: null });
+  definir(capituloId, { capituloId, obraId, tarefa: null, erro: null });
 
   let tarefaId: string;
   try {
-    ({ tarefa_id: tarefaId } = await traduzirCapitulo(capituloId, {
-      refazer,
-      ...(motor ? { motor } : {}),
-    }));
+    ({ tarefa_id: tarefaId } = await traduzirCapitulo(capituloId, { refazer }));
   } catch (erro) {
     definir(capituloId, null);
     throw erro;
@@ -107,7 +87,7 @@ export async function iniciarTraducao(
   const atualizarListas = () => {
     cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
     cliente.invalidateQueries({ queryKey: chaves.capitulo(capituloId) });
-    // A tradução aprende termos novos para o glossário (o Claude sugere; o gratuito aprende sozinho).
+    // A tradução aprende nomes novos para o glossário.
     cliente.invalidateQueries({ queryKey: chaves.glossario(obraId) });
     cliente.invalidateQueries({ queryKey: chaves.glossarios });
   };
@@ -117,7 +97,7 @@ export async function iniciarTraducao(
     await acompanharTarefa(tarefaId, {
       intervaloMs: 1200,
       aoAtualizar: (tarefa) => {
-        definir(capituloId, { capituloId, obraId, motor, tarefa, erro: null });
+        definir(capituloId, { capituloId, obraId, tarefa, erro: null });
         // A cada parte pronta, a lista mostra "X de Y textos traduzidos".
         if (feitoAntes !== null && tarefa.feito !== feitoAntes) atualizarListas();
         feitoAntes = tarefa.feito;
@@ -129,9 +109,9 @@ export async function iniciarTraducao(
         ? "A tradução foi interrompida (talvez o app tenha sido fechado). Tente de novo."
         : mensagemDeErro(erro);
     const anterior = traducoes[capituloId];
-    definir(capituloId, { capituloId, obraId, motor, tarefa: anterior?.tarefa ?? null, erro: mensagem });
+    definir(capituloId, { capituloId, obraId, tarefa: anterior?.tarefa ?? null, erro: mensagem });
   }
   atualizarListas();
-  // O tradutor gratuito pode ter sido baixado agora.
-  if (motor !== "claude") cliente.invalidateQueries({ queryKey: chaves.configuracaoIA });
+  // O tradutor pode ter sido baixado agora.
+  cliente.invalidateQueries({ queryKey: chaves.tradutor });
 }

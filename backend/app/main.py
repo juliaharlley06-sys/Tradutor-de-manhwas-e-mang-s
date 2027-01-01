@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from app.api import biblioteca, exportacao, fila, insercao, limpeza, processamento, seguranca, textos, traducao
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
-from app.services import capas, copias, tarefas
+from app.services import capas, configuracoes, copias, tarefas
 from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
 
 
@@ -15,6 +15,7 @@ async def lifespan(_app: FastAPI):
     recuperou = copias.conferir_ao_abrir()  # antes de mexer em qualquer coisa
     Base.metadata.create_all(engine)
     migrar()
+    configuracoes.apagar_chave_do_claude()
     if recuperou:
         copias.acertar_imagens()
     rever_paginas_limpas_com_regra_antiga()

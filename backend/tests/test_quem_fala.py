@@ -19,7 +19,7 @@ from app.pipeline.quem_fala import (
 from app.services import configuracoes, manutencao, traducao
 from tests.falsos import IAFalsa
 from tests.test_ia_local import _mais_textos, _traduzir, usar  # noqa: F401 — fixture
-from tests.test_traducao import capitulo, sem_credencial_no_computador  # noqa: F401 — fixtures
+from tests.test_traducao import capitulo, sem_configuracoes  # noqa: F401 — fixtures
 
 
 @pytest.mark.parametrize(("ingles", "traducao", "palavras"), [

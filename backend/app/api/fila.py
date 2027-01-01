@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.traducao import SEM_CHAVE, acesso_claude, motor_padrao
 from app.core.db import get_db
 from app.models import schemas
 from app.models.tabelas import Capitulo, Obra
@@ -33,9 +32,6 @@ def ver_fila():
 @router.post("/fila", response_model=schemas.AdicionadosNaFila, status_code=status.HTTP_202_ACCEPTED)
 def adicionar_na_fila(dados: schemas.AdicionarNaFila, db: Session = Depends(get_db)):
     """Põe capítulos na fila do "Processar capítulo" (um de cada vez, na ordem em que entraram)."""
-    configurada = acesso_claude()[0]
-    if motor_padrao(configurada) == "claude" and not configurada:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SEM_CHAVE)
     for capitulo_id in dados.capitulo_ids:
         capitulo = db.get(Capitulo, capitulo_id)
         if capitulo is None:

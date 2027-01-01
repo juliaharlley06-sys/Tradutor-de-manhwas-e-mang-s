@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.comum import iniciar_tarefa_do_capitulo
-from app.api.traducao import SEM_CHAVE, acesso_claude, motor_padrao
 from app.core.db import get_db
 from app.models import schemas
 from app.models.tabelas import Capitulo
@@ -22,8 +21,7 @@ def processar(capitulo_id: int, dados: schemas.Processar, db: Session = Depends(
     """Lê o texto, traduz, limpa e coloca a tradução nas páginas, numa tarefa só. Acompanhe por
     GET /api/tarefas/{id} (campos passo, total_passos e nome_passo). Cada etapa pula o que já está feito.
 
-    `idioma` vazio usa o da obra (se vier, passa a ser o da obra). `motor` vazio usa o tradutor
-    escolhido nas Configurações.
+    `idioma` vazio usa o da obra (se vier, passa a ser o da obra).
     """
     capitulo = db.get(Capitulo, capitulo_id)
     if capitulo is None:
@@ -36,11 +34,5 @@ def processar(capitulo_id: int, dados: schemas.Processar, db: Session = Depends(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "Escolha o idioma original da obra antes de processar."
         )
-    configurada = acesso_claude()[0]
-    motor = dados.motor or motor_padrao(configurada)
-    if motor == "claude" and not configurada:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SEM_CHAVE)
     idioma = obra.idioma_original
-    return iniciar_tarefa_do_capitulo(
-        lambda tid: processar_na_frente(tid, capitulo_id, idioma, motor), capitulo_id
-    )
+    return iniciar_tarefa_do_capitulo(lambda tid: processar_na_frente(tid, capitulo_id, idioma), capitulo_id)

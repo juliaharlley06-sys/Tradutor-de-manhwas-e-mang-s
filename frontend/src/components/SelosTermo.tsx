@@ -7,11 +7,6 @@ const ORIGENS: Partial<Record<OrigemTermo, { rotulo: string; dica: string; class
     dica: "O app aprendeu este termo sozinho ao traduzir.",
     classes: "bg-menta",
   },
-  ia: {
-    rotulo: "sugerido pelo Claude",
-    dica: "O Claude sugeriu este termo ao traduzir.",
-    classes: "bg-lavanda",
-  },
   // "usuaria": sem selo (é o normal; o app nunca troca o que ela escreveu).
 };
 

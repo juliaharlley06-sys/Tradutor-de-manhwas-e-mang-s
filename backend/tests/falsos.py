@@ -19,11 +19,11 @@ class IAFalsa:
         self.trava = threading.Lock()
 
     def baixar(self, ao_avisar):
-        ao_avisar("Baixando o tradutor gratuito…")
+        ao_avisar("Baixando o tradutor…")
 
     def carregar(self):
         if self.nao_liga:
-            raise ErroImportacao("Não consegui ligar o tradutor gratuito neste computador.")
+            raise ErroImportacao("Não consegui ligar o tradutor neste computador.")
         self.ligada = True
 
     def descarregar(self):
@@ -32,7 +32,7 @@ class IAFalsa:
     def traduzir(self, texto, antes=(), tentativa=0):
         assert self.ligada
         if texto == self.falha_em:
-            raise ErroImportacao("O tradutor gratuito parou de responder.")
+            raise ErroImportacao("O tradutor parou de responder.")
         self.pedidos.append((texto, list(antes), tentativa))
         opcoes = self.respostas.get(texto, [f"Fala número {len(self.pedidos)}."])
         return opcoes[min(tentativa, len(opcoes) - 1)]

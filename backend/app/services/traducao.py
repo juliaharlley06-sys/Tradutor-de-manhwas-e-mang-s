@@ -1,9 +1,5 @@
-"""Tradução de capítulos inteiros, como tarefa em segundo plano.
-
-Dois tradutores:
-- "claude": Claude pela internet (pago, sugere termos para o glossário);
-- "local": gratuito, no computador (pipeline/ia_local.py). Traduz falas seguidas de uma vez, com as
-  anteriores como contexto.
+"""Tradução de capítulos inteiros, como tarefa em segundo plano, com a I.A. do computador (pipeline/ia_local.py): traduz
+falas seguidas de uma vez, com as anteriores como contexto.
 
 Toda tradução passa pela conferência (pipeline/conferencia.py): a que sai com problema ("ficou em inglês",
 "pulou um pedaço") é refeita na hora, e o que sobrar fica anotado no texto.
@@ -21,7 +17,6 @@ from app.core.db import SessionLocal
 from app.core.texto import plural
 from app.models.tabelas import Bloco, Capitulo, Pagina, Termo
 from app.pipeline import conferencia, falas_curtas, glossario_auto, ia_local, jeitos_prontos, portugues, preparo, quem_fala
-from app.pipeline import traducao as motor
 from app.pipeline.correcao_ocr import corrigir_texto_lido
 from app.pipeline.dicionario import palavras, sem_acentos
 from app.pipeline.importacao import ErroImportacao
@@ -34,12 +29,19 @@ from app.services.leitura import marcar_insercao_desatualizada
 
 
 @dataclass
+class TermoGlossario:
+    original: str
+    traducao: str
+    observacao: str = ""
+
+
+@dataclass
 class _Capitulo:
     obra_id: int
     titulo: str
     idioma: str
-    glossario: list[motor.TermoGlossario]
-    pendentes: list[motor.TextoParaTraduzir]
+    glossario: list[TermoGlossario]
+    pendentes: set[int]  # os textos para traduzir agora
     total_textos: int
     paginas_lidas: int
     # Textos lidos com segurança, que vão para a página (base para achar nomes e termos da obra).
@@ -49,11 +51,11 @@ class _Capitulo:
 
 
 def _conhecer_personagens(personagens: Personagens, obra_id: int, capitulo_id: int) -> None:
-    """O que se sabe dos personagens antes de traduzir: o original da obra inteira e o que os tradutores de hoje já
-    fizeram nos outros capítulos."""
+    """O que se sabe dos personagens antes de traduzir: o original da obra inteira e o que o tradutor de hoje já
+    fez nos outros capítulos."""
     with SessionLocal() as db:
         da_obra = select(Bloco.texto_original, Bloco.traducao).join(Pagina).join(Capitulo).where(Capitulo.obra_id == obra_id)
-        de_hoje = Bloco.motor_traducao.in_(("claude", ia_local.MARCA)) | Bloco.traducao_editada.is_(True)
+        de_hoje = (Bloco.motor_traducao == ia_local.MARCA) | Bloco.traducao_editada.is_(True)
         personagens.ler(original for original, _ in db.execute(da_obra))
         personagens.anotar(
             (original, traducao)
@@ -62,7 +64,7 @@ def _conhecer_personagens(personagens: Personagens, obra_id: int, capitulo_id: i
     personagens.decidir()
 
 
-def _carregar(capitulo_id: int, refazer: bool, qual_motor: str, so_blocos: list[int] | None = None) -> _Capitulo:
+def _carregar(capitulo_id: int, refazer: bool, so_blocos: list[int] | None = None) -> _Capitulo:
     with SessionLocal() as db:
         capitulo = db.scalar(
             select(Capitulo)
@@ -76,7 +78,7 @@ def _carregar(capitulo_id: int, refazer: bool, qual_motor: str, so_blocos: list[
         sites = sites_do_capitulo(capitulo)
         # Marcas d'água, endereços de site e créditos não são traduzidos: são apagados da imagem.
         todos = [
-            (pagina.ordem, bloco)
+            bloco
             for pagina in capitulo.paginas
             for bloco in pagina.blocos
             if precisa_traduzir(bloco.texto_original, sites)
@@ -85,22 +87,22 @@ def _carregar(capitulo_id: int, refazer: bool, qual_motor: str, so_blocos: list[
             obra_id=obra.id,
             titulo=obra.titulo,
             idioma=obra.idioma_original or "",
-            glossario=[motor.TermoGlossario(t.original, t.traducao, t.observacao) for t in obra.termos],
-            pendentes=[
-                motor.TextoParaTraduzir(id=bloco.id, pagina=ordem, texto=sem_marca(bloco.texto_original, sites).strip())
-                for ordem, bloco in todos
+            glossario=[TermoGlossario(t.original, t.traducao, t.observacao) for t in obra.termos],
+            pendentes={
+                bloco.id
+                for bloco in todos
                 if not bloco.traducao_editada
-                and (bloco.id in escolhidos if so_blocos is not None else (refazer or falta_traduzir(bloco, qual_motor)))
-            ],
+                and (bloco.id in escolhidos if so_blocos is not None else (refazer or falta_traduzir(bloco)))
+            },
             total_textos=len(todos),
             paginas_lidas=sum(1 for p in capitulo.paginas if p.ocr_feito_em is not None),
             textos_confiaveis=[
                 sem_marca(bloco.texto_original, sites)
-                for _, bloco in todos
+                for bloco in todos
                 if sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado, sites)
                 and not preparo.deve_manter(bloco.texto_original)
             ],
-            falas=[(bloco.id, sem_marca(bloco.texto_original, sites).strip(), bloco.traducao) for _, bloco in todos],
+            falas=[(bloco.id, sem_marca(bloco.texto_original, sites).strip(), bloco.traducao) for bloco in todos],
         )
 
 
@@ -110,21 +112,11 @@ def _corrigir(texto: str, idioma: str, trocas: list[preparo.TermoTroca]) -> str:
     return corrigir_texto_lido(falas_curtas.tirar_gagueira(texto), idioma, manter)
 
 
-def _palavras_do_glossario(glossario: list[motor.TermoGlossario]) -> set[str]:
-    """Palavras que a usuária escolheu para a tradução (não contam como "ficou em inglês")."""
-    return {sem_acentos(p).lower() for termo in glossario for p in palavras(termo.traducao)}
-
-
-def _salvar_traducoes(
-    capitulo_id: int, traducoes: dict[int, str], alertas: dict[int, list[dict]] | None = None,
-    motor: str = ia_local.MARCA,
-) -> int:
+def _salvar_traducoes(capitulo_id: int, traducoes: dict[int, str], alertas: dict[int, list[dict]]) -> None:
     """Grava as traduções e os alertas (pulando as corrigidas à mão no meio do caminho).
 
-    Tradução que mudou volta a precisar de conferência. Devolve quantas gravou.
+    Tradução que mudou volta a precisar de conferência.
     """
-    alertas = alertas or {}
-    gravadas = 0
     with SessionLocal() as db:
         if db.get(Capitulo, capitulo_id) is None:
             raise ErroImportacao("O capítulo foi apagado durante a tradução.")
@@ -136,22 +128,14 @@ def _salvar_traducoes(
                 marcar_insercao_desatualizada(bloco.pagina)
                 bloco.conferido = False
             bloco.traducao = traducao
-            bloco.motor_traducao = motor
+            bloco.motor_traducao = ia_local.MARCA
             bloco.alertas_json = json.dumps(alertas.get(bloco.id, []), ensure_ascii=False)
-            gravadas += 1
         db.commit()
-    return gravadas
 
 
-def traduzir_capitulo(
-    tarefa_id: str,
-    capitulo_id: int,
-    refazer: bool,
-    qual_motor: str = "claude",
-    so_blocos: list[int] | None = None,
-) -> None:
+def traduzir_capitulo(tarefa_id: str, capitulo_id: int, refazer: bool, so_blocos: list[int] | None = None) -> None:
     """Traduz o capítulo; com `so_blocos`, só esses textos (mesmo os já traduzidos)."""
-    dados = _carregar(capitulo_id, refazer, qual_motor, so_blocos)
+    dados = _carregar(capitulo_id, refazer, so_blocos)
 
     if dados.total_textos == 0:
         if dados.paginas_lidas == 0:
@@ -169,11 +153,7 @@ def traduzir_capitulo(
         )
         return
 
-    if qual_motor == "local":
-        etapa, traduzidos = _traduzir_local(tarefa_id, capitulo_id, dados)
-    else:
-        etapa, traduzidos = _traduzir_com_claude(tarefa_id, capitulo_id, dados)
-
+    etapa, traduzidos = _traduzir(tarefa_id, capitulo_id, dados)
     faltaram = len(dados.pendentes) - traduzidos
     aviso = None
     if faltaram:
@@ -192,120 +172,8 @@ def traduzir_capitulo(
     )
 
 
-# ---------- Claude ----------
-
-def _traduzir_com_claude(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> tuple[str, int]:
-    glossario = list(dados.glossario)
-    pendentes = dados.pendentes
-    partes = motor.dividir_em_partes(pendentes, motor.TAMANHO_PARTE)
-    uso_total = motor.Uso()
-    traduzidos = 0
-    termos_novos = 0
-    contexto_anterior: list[tuple[str, str]] = []
-
-    for numero, parte in enumerate(partes, start=1):
-        tarefas.atualizar(
-            tarefa_id,
-            etapa=(
-                f"Traduzindo com o Claude… (parte {numero} de {len(partes)})"
-                if len(partes) > 1
-                else "Traduzindo com o Claude…"
-            ),
-            feito=traduzidos,
-            total=len(pendentes),
-        )
-        # O glossário é montado de novo a cada parte, já com os termos sugeridos nas anteriores.
-        contexto_da_obra = motor.montar_contexto_da_obra(dados.titulo, dados.idioma, glossario)
-        resposta, uso = motor.chamar_modelo(contexto_da_obra, motor.montar_pedido(parte, contexto_anterior))
-        uso_total.somar(uso)
-        resultado = motor.interpretar_resposta(resposta, {t.id for t in parte}, glossario)
-
-        glossario.extend(resultado.novos_termos)
-        resultado.traducoes = _no_portugues_do_brasil(
-            tarefa_id, parte, resultado.traducoes, contexto_da_obra, glossario, uso_total
-        )
-        do_glossario = _palavras_do_glossario(glossario)
-        originais = {t.id: t.texto for t in parte}
-        alertas = {
-            i: conferencia.alertas_para_json(
-                conferencia.alertas(originais[i], traducao, dados.idioma, glossario=do_glossario)
-            )
-            for i, traducao in resultado.traducoes.items()
-            if i in originais
-        }
-        traduzidos += _salvar_traducoes(capitulo_id, resultado.traducoes, alertas, motor="claude")
-        termos_novos += len(_salvar_termos(dados.obra_id, resultado.novos_termos))
-
-        contexto_anterior = [
-            (t.texto, resultado.traducoes[t.id]) for t in parte if t.id in resultado.traducoes
-        ][-motor.CONTEXTO_ANTERIOR :]
-
-    etapa = f"Pronto! Traduzi {plural(traduzidos, 'texto', 'textos')}"
-    if termos_novos:
-        etapa += f" e adicionei {plural(termos_novos, 'termo', 'termos')} ao glossário"
-    etapa += f". Custo estimado: US$ {uso_total.custo_dolares:.2f}."
-    return etapa, traduzidos
-
-
-def _abrasileirar_do_claude(traducao: str, termos: list[str]) -> str:
-    """Regras do Brasil no texto do Claude (só as que não estragam um sentido do Brasil). Se uma troca
-    mexer num termo do glossário, fica o texto do Claude."""
-    nova = portugues.abrasileirar(traducao)
-    if any(termo in traducao and termo not in nova for termo in termos):
-        return traducao
-    return nova
-
-
-def _no_portugues_do_brasil(
-    tarefa_id: str,
-    parte: list[motor.TextoParaTraduzir],
-    traducoes: dict[int, str],
-    contexto_da_obra: str,
-    glossario: list[motor.TermoGlossario],
-    uso_total: motor.Uso,
-) -> dict[int, str]:
-    """Rede de segurança para o português do Brasil nas traduções do Claude:
-
-    1. cada tradução passa pelas regras do Brasil (as mesmas do tradutor gratuito);
-    2. o que o detector ainda marcar volta uma vez ao Claude, num pedido curto que diz o que soou de
-       Portugal; a resposta fica se o detector não a marcar (senão fica a versão do passo 1).
-
-    Marcas d'água e textos sem letras ficam como vieram. Se o pedido extra falhar, ficam as versões
-    do passo 1 (a tradução já está feita; não vale perder a parte por isso). O custo do pedido extra
-    entra em `uso_total`.
-    """
-    originais = {t.id: t.texto for t in parte}
-    termos = [t.traducao for t in glossario if t.traducao.strip()]
-    novas = dict(traducoes)
-    marcadas: list[motor.TextoParaRevisar] = []
-    for i, traducao in traducoes.items():
-        if i not in originais or preparo.deve_manter(originais[i]):
-            continue
-        novas[i] = _abrasileirar_do_claude(traducao, termos)
-        sinais = portugues.restos_de_portugal(novas[i])
-        if sinais:
-            marcadas.append(motor.TextoParaRevisar(i, originais[i], novas[i], sinais))
-    if not marcadas:
-        return novas
-
-    tarefas.atualizar(tarefa_id, etapa="Conferindo o português do Brasil…")
-    try:
-        resposta, uso = motor.chamar_modelo(contexto_da_obra, motor.montar_pedido_de_revisao(marcadas))
-    except ErroImportacao:
-        return novas
-    uso_total.somar(uso)
-    revisadas = motor.interpretar_resposta(resposta, {t.id for t in marcadas}, glossario).traducoes
-    for i, traducao in revisadas.items():
-        revisada = _abrasileirar_do_claude(traducao, termos)
-        if not portugues.restos_de_portugal(revisada):
-            novas[i] = revisada
-    return novas
-
-
-def _salvar_termos(
-    obra_id: int, novos: list[motor.TermoGlossario], origem: str = "ia"
-) -> list[motor.TermoGlossario]:
-    """Guarda os termos que ainda não estão no glossário da obra. Devolve os que entraram."""
+def _salvar_termos(obra_id: int, novos: list[TermoGlossario]) -> list[TermoGlossario]:
+    """Guarda os termos aprendidos que ainda não estão no glossário da obra. Devolve os que entraram."""
     if not novos:
         return []
     salvos = []
@@ -320,7 +188,7 @@ def _salvar_termos(
                     original=termo.original,
                     traducao=termo.traducao,
                     observacao=termo.observacao,
-                    origem=origem,
+                    origem="auto",
                 )
             )
             existentes.add(termo.original.lower())
@@ -329,19 +197,16 @@ def _salvar_termos(
     return salvos
 
 
-# ---------- Tradutor gratuito do computador ----------
-
-def _traduzir_local(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> tuple[str, int]:
+def _traduzir(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> tuple[str, int]:
     """Traduz com a I.A. do computador. Nas obras em inglês, os nomes que se repetem no capítulo entram
     antes no glossário ("Carlo", "Luce"): assim ficam iguais em todos os capítulos."""
     if dados.idioma not in ia_local.IDIOMAS:
         raise ErroImportacao("Escolha o idioma original da obra antes de traduzir.")
-    aprendidos: list[motor.TermoGlossario] = []
+    aprendidos: list[TermoGlossario] = []
     if dados.idioma == "en":
         ja_tem = {t.original.lower() for t in dados.glossario}
         nomes = [glossario_auto.forma_de_exibir(n) for n in glossario_auto.nomes_provaveis(dados.textos_confiaveis, ja_tem)]
-        novos = [motor.TermoGlossario(n, n, "Nome: fica igual.") for n in nomes]
-        aprendidos = _salvar_termos(dados.obra_id, novos, origem="auto")
+        aprendidos = _salvar_termos(dados.obra_id, [TermoGlossario(n, n, "Nome: fica igual.") for n in nomes])
         dados.glossario = dados.glossario + aprendidos
 
     ia = ia_local.tradutor_ia
@@ -354,7 +219,7 @@ def _traduzir_local(tarefa_id: str, capitulo_id: int, dados: _Capitulo) -> tuple
         ia.descarregar()
         ia.trava.release()
 
-    etapa = f"Pronto! Traduzi {plural(traduzidos, 'texto', 'textos')} com o tradutor gratuito do computador. Custo: grátis."
+    etapa = f"Pronto! Traduzi {plural(traduzidos, 'texto', 'textos')}."
     if aprendidos:
         exemplos = ", ".join(t.original for t in aprendidos[:4]) + ("…" if len(aprendidos) > 4 else "")
         etapa += f" Aprendi {plural(len(aprendidos), 'nome novo', 'nomes novos')} para o glossário da obra ({exemplos})."
@@ -373,7 +238,7 @@ class _GlossarioDaIA:
     (nomes, "stalker") vai com maiúscula, e ela o trata como nome em vez de traduzir (9 de 9 falas; com
     minúscula, 1 de 9)."""
 
-    def __init__(self, termos: list[motor.TermoGlossario]) -> None:
+    def __init__(self, termos: list[TermoGlossario]) -> None:
         pares = [(t.original, t.traducao) for t in termos]
         self.personagens = Personagens((t.traducao, t.observacao) for t in termos if t.original.lower() == t.traducao.lower())
         ja_tem = {original.lower() for original, _ in pares}
@@ -428,7 +293,7 @@ def _traduzir_com_ia(tarefa_id: str, capitulo_id: int, dados: _Capitulo, ia: ia_
     """Traduz os textos pendentes na ordem de leitura, em grupos de falas seguidas, com os grupos anteriores
     como contexto. Grava de pouco em pouco: se algo parar no meio, o que já foi feito fica. Devolve quantos
     traduziu."""
-    pendentes = {t.id for t in dados.pendentes}
+    pendentes = dados.pendentes
     glossario = _GlossarioDaIA(dados.glossario)
     gravadas: set[int] = set()
     prontas: dict[int, _Resposta] = {}  # traduzidas e ainda não gravadas
@@ -441,7 +306,7 @@ def _traduzir_com_ia(tarefa_id: str, capitulo_id: int, dados: _Capitulo, ia: ia_
         prontas.clear()
 
     ia.baixar(lambda mensagem: tarefas.atualizar(tarefa_id, etapa=mensagem))
-    tarefas.atualizar(tarefa_id, etapa="Preparando o tradutor gratuito…")
+    tarefas.atualizar(tarefa_id, etapa="Preparando o tradutor…")
     ia.carregar()
     falas = [_preparar_fala(i, texto, glossario, dados.idioma) for i, texto, _ in dados.falas]
     _conhecer_personagens(glossario.personagens, dados.obra_id, capitulo_id)

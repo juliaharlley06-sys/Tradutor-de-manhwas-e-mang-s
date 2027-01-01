@@ -55,12 +55,10 @@ def precisa_traduzir(texto: str, sites: frozenset[str]) -> bool:
     )
 
 
-def falta_traduzir(bloco: Bloco, motor: str) -> bool:
-    """Sem tradução, ou traduzido por um tradutor gratuito que o app já trocou por um melhor (`motor` =
-    quem vai traduzir agora: o Claude, que é pago, não refaz). Nunca o que a usuária corrigiu à mão."""
-    if bloco.traducao_editada:
-        return False
-    return not bloco.traducao or (motor != "claude" and bloco.motor_traducao not in ("claude", ia_local.MARCA))
+def falta_traduzir(bloco: Bloco) -> bool:
+    """Sem tradução, ou traduzido por um tradutor que o app já trocou por um melhor. Nunca o que a usuária corrigiu à
+    mão."""
+    return not bloco.traducao_editada and (not bloco.traducao or bloco.motor_traducao != ia_local.MARCA)
 
 
 def usuaria_mexeu(pagina: Pagina) -> bool:
@@ -69,12 +67,8 @@ def usuaria_mexeu(pagina: Pagina) -> bool:
 
 def falta_ler(pagina: Pagina) -> bool:
     """Ainda não lida, ou lida antes de a leitura melhorar (`ocr.REGRA_LEITURA`).
-    Lida de novo, a página perde as traduções: nunca a que a usuária mexeu, nem a que o Claude (pago) traduziu."""
-    if pagina.ocr_feito_em is None:
-        return True
-    if not leitura_antiga(pagina):
-        return False
-    return not usuaria_mexeu(pagina) and all(b.motor_traducao != "claude" for b in pagina.blocos)
+    Lida de novo, a página perde as traduções: nunca a que a usuária mexeu."""
+    return pagina.ocr_feito_em is None or (leitura_antiga(pagina) and not usuaria_mexeu(pagina))
 
 
 def leitura_antiga(pagina: Pagina) -> bool:

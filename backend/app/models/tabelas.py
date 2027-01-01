@@ -43,8 +43,8 @@ class Termo(Base):
     original: Mapped[str] = mapped_column(String(200))
     traducao: Mapped[str] = mapped_column(String(200))
     observacao: Mapped[str] = mapped_column(String(500), default="")
-    # "ia" = sugerido pelo Claude; "auto" = aprendido sozinho pelo tradutor gratuito;
-    # "usuaria" = criado ou editado à mão (a tradução automática nunca troca esses).
+    # "auto" = aprendido sozinho pelo tradutor; "usuaria" = criado ou editado à mão (a tradução automática nunca
+    # troca esses).
     origem: Mapped[str] = mapped_column(String(10), default="usuaria")
     # Quando entrou no glossário (None em termos de versões antigas do app).
     criado_em: Mapped[datetime | None] = mapped_column(
@@ -151,8 +151,8 @@ class Bloco(Base):
     alertas_json: Mapped[str] = mapped_column(Text, default="[]")
     # True quando a usuária olhou os alertas e disse que a tradução está certa.
     conferido: Mapped[bool] = mapped_column(Boolean, default=False)
-    # Quem traduziu: "claude" ou "local" (None = antes de guardar isso; na prática, o gratuito). As
-    # regras do Brasil revistas ao abrir o app usam o modo certo para cada um.
+    # Quem traduziu: o tradutor de hoje (`ia_local.MARCA`) ou um mais antigo, que o app já trocou (None = antes de
+    # guardar isso).
     motor_traducao: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     pagina: Mapped[Pagina] = relationship(back_populates="blocos")

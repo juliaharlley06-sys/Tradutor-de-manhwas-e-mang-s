@@ -1,5 +1,5 @@
 """Cópias de segurança da biblioteca, feitas sozinhas em data/copias/: obras, capítulos, ordem das páginas, textos,
-traduções e glossários (o banco inteiro; a chave do Claude, que fica nas configurações, não entra).
+traduções e glossários (o banco inteiro).
 
 - `2026-12-29.db`: uma por dia, na primeira vez que o app abre, antes de qualquer ajuste. Ficam as `GUARDAR` últimas.
 - `recente.db`: refeita a cada `INTERVALO`, se algo mudou.

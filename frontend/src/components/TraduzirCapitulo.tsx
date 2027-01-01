@@ -1,30 +1,26 @@
-// Diálogo "Traduzir": mostra quem vai traduzir (o Claude ou o tradutor gratuito do computador),
-// deixa trocar só desta vez, avisa do download do tradutor gratuito na primeira vez
-// e acompanha o andamento. Segue o mesmo jeito do "Ler texto".
+// Diálogo "Traduzir": avisa do download do tradutor na primeira vez e acompanha o andamento.
+// Segue o mesmo jeito do "Ler texto".
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { capituloOcupado, mensagemDeErro } from "../api/cliente";
-import { useConfiguracaoIA } from "../api/consultas";
+import { useTradutor } from "../api/consultas";
 import {
   erroDaTraducao,
   esquecerTraducao,
-  faltaChave,
   iniciarTraducao,
   traducaoEmAndamento,
   traducaoTerminou,
   useTraducao,
   type Traducao,
 } from "../api/traducoes";
-import type { ConfiguracaoIA, Motor } from "../api/tipos";
 import { formatarNumero } from "../utils/formatar";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao, classesBotao } from "./Botao";
 import { CapituloOcupado } from "./CapituloOcupado";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
-import { EscolhaMotor, nomeDoMotor } from "./EscolhaMotor";
 import { Carregando } from "./Estados";
-import { IconeBaixar, IconeEngrenagem, IconeLivro, IconeRecomecar, IconeTraduzir, IconeVisto } from "./Icones";
+import { IconeBaixar, IconeLivro, IconeRecomecar, IconeTraduzir, IconeVisto } from "./Icones";
 import { Mascote } from "./Mascote";
 
 export interface PedidoTraducao {
@@ -55,43 +51,25 @@ function JanelaTraduzir({
 }: PropsTraduzir & { pedido: PedidoTraducao }) {
   const { capituloId, numero, refazer } = pedido;
   const cliente = useQueryClient();
-  const configuracao = useConfiguracaoIA();
+  const tradutor = useTradutor();
   const traducao = useTraducao(capituloId);
 
   // Se o capítulo já está sendo traduzido, a janela só mostra o andamento.
   const [jaTraduzindo] = useState(() => traducaoEmAndamento(traducao));
   const [fase, setFase] = useState<Fase>(jaTraduzindo ? "acompanhar" : "preparar");
-  // Escolha só desta vez; sem ela, vale o padrão das Configurações.
-  const [motorEscolhido, setMotorEscolhido] = useState<Motor | null>(null);
-  const [erroInicio, setErroInicio] = useState<{ mensagem: string; semChave: boolean; ocupado: boolean } | null>(
-    null,
-  );
+  const [erroInicio, setErroInicio] = useState<{ mensagem: string; ocupado: boolean } | null>(null);
   // A tradução guardada só vale para esta janela depois que ela começou (ou se já estava em andamento).
   const [acompanhando, setAcompanhando] = useState(jaTraduzindo);
 
-  const config = configuracao.data;
-  const motor: Motor | null = motorEscolhido ?? config?.motor ?? null;
-
-  function comecar(motorAgora: Motor | null, refazerAgora: boolean) {
+  function comecar(refazerAgora: boolean) {
     setErroInicio(null);
     setFase("acompanhar");
     setAcompanhando(true);
     esquecerTraducao(capituloId); // tira da memória uma tradução antiga que já terminou
-    iniciarTraducao(cliente, { capituloId, obraId, refazer: refazerAgora, motor: motorAgora }).catch((erro) => {
+    iniciarTraducao(cliente, { capituloId, obraId, refazer: refazerAgora }).catch((erro) => {
       setAcompanhando(false);
-      setErroInicio({ mensagem: mensagemDeErro(erro), semChave: faltaChave(erro), ocupado: capituloOcupado(erro) });
+      setErroInicio({ mensagem: mensagemDeErro(erro), ocupado: capituloOcupado(erro) });
     });
-  }
-
-  /** Sem chave do Claude: troca para o gratuito (avisando do download, se ainda não baixou). */
-  function usarGratuito() {
-    setMotorEscolhido("local");
-    if (config?.local_baixado) {
-      comecar("local", refazer);
-    } else {
-      setErroInicio(null);
-      setFase("preparar");
-    }
   }
 
   function fechar() {
@@ -104,33 +82,26 @@ function JanelaTraduzir({
   const terminou = atual != null && traducaoTerminou(atual);
   const erroTraducao = atual && terminou ? erroDaTraducao(atual) : null;
   const sucesso = terminou && !erroTraducao;
-  const motorUsado = atual?.motor ?? motor;
   const capituloTexto = `Capítulo ${formatarNumero(numero)}`;
 
   return (
     <Dialogo aberto aoFechar={fechar} titulo={refazer ? "Traduzir de novo" : "Traduzir"} descricao={capituloTexto}>
       {fase === "preparar" &&
-        (configuracao.isPending ? (
-          <Carregando texto="Vendo os tradutores…" />
+        (tradutor.isPending ? (
+          <Carregando texto="Preparando…" />
         ) : (
           <Preparar
             refazer={refazer}
             capituloTexto={capituloTexto}
-            config={config ?? null}
-            erroConfig={configuracao.isError ? mensagemDeErro(configuracao.error) : null}
-            motor={motor}
-            aoEscolher={setMotorEscolhido}
+            vaiBaixar={tradutor.data && !tradutor.data.baixado ? tradutor.data.tamanho : null}
             aoCancelar={fechar}
-            // Sem escolha desta vez, não manda o motor: o servidor usa o padrão.
-            aoComecar={() => comecar(motorEscolhido, refazer)}
+            aoComecar={() => comecar(refazer)}
           />
         ))}
 
       {fase === "acompanhar" &&
         (erroInicio?.ocupado ? (
           <CapituloOcupado aoFechar={fechar} />
-        ) : erroInicio?.semChave ? (
-          <SemChave mensagem={erroInicio.mensagem} aoUsarGratuito={usarGratuito} />
         ) : erroInicio || erroTraducao ? (
           <>
             <div className="flex flex-col items-center pt-2 text-center">
@@ -143,7 +114,7 @@ function JanelaTraduzir({
                 Fechar
               </Botao>
               {/* Tentar de novo traduz só o que faltou (o que já foi traduzido fica). */}
-              <Botao variante="primario" onClick={() => comecar(atual?.motor ?? motorEscolhido, false)}>
+              <Botao variante="primario" onClick={() => comecar(false)}>
                 Tentar de novo
               </Botao>
             </RodapeDialogo>
@@ -153,7 +124,7 @@ function JanelaTraduzir({
             <Concluido traducao={atual} />
             <RodapeDialogo>
               {atual.tarefa?.aviso && (
-                <Botao variante="secundario" onClick={() => comecar(atual.motor, false)}>
+                <Botao variante="secundario" onClick={() => comecar(false)}>
                   Traduzir o que faltou
                 </Botao>
               )}
@@ -173,7 +144,7 @@ function JanelaTraduzir({
           </>
         ) : (
           <>
-            <Andamento traducao={atual} motor={motorUsado} />
+            <Andamento traducao={atual} />
             <RodapeDialogo>
               <Botao variante="secundario" onClick={fechar}>
                 Fechar
@@ -185,30 +156,21 @@ function JanelaTraduzir({
   );
 }
 
-/** Antes de começar: quem traduz, o que custa e o aviso do download na primeira vez. */
+/** Antes de começar: o que vai acontecer e o aviso do download na primeira vez. */
 function Preparar({
   refazer,
   capituloTexto,
-  config,
-  erroConfig,
-  motor,
-  aoEscolher,
+  vaiBaixar,
   aoCancelar,
   aoComecar,
 }: {
   refazer: boolean;
   capituloTexto: string;
-  config: ConfiguracaoIA | null;
-  erroConfig: string | null;
-  motor: Motor | null;
-  aoEscolher: (motor: Motor) => void;
+  /** O tamanho do download, se o tradutor ainda não foi baixado. */
+  vaiBaixar: string | null;
   aoCancelar: () => void;
   aoComecar: () => void;
 }) {
-  const vaiBaixar = motor === "local" && config != null && !config.local_baixado;
-  const claudeSemChave = motor === "claude" && config != null && !config.configurada;
-  const soDestaVez = config != null && motor != null && motor !== config.motor;
-
   return (
     <>
       {refazer && (
@@ -217,68 +179,25 @@ function Preparar({
         </p>
       )}
 
-      {config && motor ? (
-        <EscolhaMotor
-          nome={`motor-${capituloTexto}`}
-          rotulo="Quem vai traduzir"
-          valor={motor}
-          aoEscolher={aoEscolher}
-          configuracao={config}
-          compacto
-        />
-      ) : (
-        erroConfig && (
-          <AvisoErro>Não consegui ver os tradutores ({erroConfig}). Se continuar, uso o tradutor padrão.</AvisoErro>
-        )
-      )}
-
-      {soDestaVez && (
-        <p className="mt-2 text-[0.75rem] text-cacau">
-          Só para esta tradução. O padrão continua o {nomeDoMotor(config.motor)} (dá para mudar nas{" "}
-          <Link to="/configuracoes" className="font-medium text-rosa-escuro underline underline-offset-2">
-            Configurações
-          </Link>
-          ).
-        </p>
-      )}
-
-      {/* Recado sobre o tradutor escolhido */}
       {vaiBaixar ? (
-        <div className="mt-4 rounded-2xl border border-estrela bg-baunilha/80 px-4 py-3 text-sm leading-relaxed text-espresso">
+        <div className="rounded-2xl border border-estrela bg-baunilha/80 px-4 py-3 text-sm leading-relaxed text-espresso">
           <p className="font-medium">
             <span aria-hidden="true" className="text-rosa-escuro">
               ⋆{" "}
             </span>
-            Primeiro, um download de {config.tamanho_local}
+            Primeiro, um download de {vaiBaixar}
           </p>
           <p className="mt-1 text-cacau">
-            Na primeira vez, o tradutor do computador precisa ser baixado. É uma vez só: pode levar alguns minutos,
-            dependendo da internet. Depois ele funciona até sem internet, e de graça.
+            Na primeira vez, o tradutor precisa ser baixado. É uma vez só: pode levar alguns minutos, dependendo da
+            internet. Depois ele funciona até sem internet, e de graça.
           </p>
         </div>
-      ) : claudeSemChave ? (
-        <p className="mt-4 rounded-2xl bg-baunilha px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
-          <span aria-hidden="true">⋆ </span>
-          Para usar o Claude, falta colar a chave de acesso nas{" "}
-          <Link to="/configuracoes" className="font-medium text-rosa-escuro underline underline-offset-2">
-            Configurações
-          </Link>
-          . Ou escolha o tradutor do computador, que é grátis.
-        </p>
-      ) : motor === "claude" ? (
-        <p className="mt-4 rounded-2xl bg-baunilha px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
-          <span aria-hidden="true">⋆ </span>
-          {refazer
-            ? "O Claude cobra de novo por esta tradução (costuma ser centavos por capítulo)."
-            : "O Claude é pago: costuma custar centavos por capítulo. O custo estimado aparece no fim."}
-        </p>
-      ) : motor === "local" ? (
-        <p className="mt-4 rounded-2xl bg-menta/50 px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
+      ) : (
+        <p className="rounded-2xl bg-menta/50 px-4 py-2.5 text-[0.8rem] leading-relaxed text-cacau">
           <span aria-hidden="true">♡ </span>
-          Grátis. Ele lê as falas em volta para entender a cena, aprende os nomes da obra e confere cada tradução
-          sozinho.
+          Eu leio as falas em volta para entender a cena, aprendo os nomes da obra e confiro cada tradução sozinho.
         </p>
-      ) : null}
+      )}
 
       <RodapeDialogo>
         <Botao variante="secundario" onClick={aoCancelar}>
@@ -299,39 +218,12 @@ function Preparar({
   );
 }
 
-/** Falta a chave do Claude: dois caminhos, colar a chave ou usar o tradutor gratuito. */
-export function SemChave({ mensagem, aoUsarGratuito }: { mensagem: string; aoUsarGratuito: () => void }) {
-  return (
-    <>
-      <div className="flex flex-col items-center pt-2 text-center">
-        <Mascote humor="pensando" tamanho={80} />
-        <p className="mt-3 font-medium text-espresso">Falta a chave do Claude</p>
-        <p className="mt-1.5 text-[0.95rem] leading-relaxed text-cacau">{mensagem}</p>
-        <p className="mt-2 text-[0.8rem] leading-relaxed text-cacau">
-          A chave é colada uma vez só e fica guardada neste computador. O tradutor do computador é grátis e não precisa
-          de chave.
-        </p>
-      </div>
-      <RodapeDialogo>
-        <Link to="/configuracoes" className={classesBotao("secundario")}>
-          <IconeEngrenagem tamanho={18} />
-          Abrir Configurações
-        </Link>
-        <Botao variante="primario" onClick={aoUsarGratuito} data-autofocus>
-          <IconeTraduzir tamanho={18} />
-          Usar o tradutor gratuito
-        </Botao>
-      </RodapeDialogo>
-    </>
-  );
-}
-
-function Andamento({ traducao, motor }: { traducao: Traducao | null; motor: Motor | null }) {
+function Andamento({ traducao }: { traducao: Traducao | null }) {
   const tarefa = traducao?.tarefa;
   const etapa = tarefa?.etapa || "Começando…";
   const fracao = tarefa?.total ? tarefa.feito / tarefa.total : null;
   const baixando = /baixando/i.test(etapa);
-  // A etapa do tradutor do computador já diz "texto X de N".
+  // A etapa da tradução já diz "texto X de N".
   const mostrarContagem = tarefa?.total && !/texto \d+ de/i.test(etapa);
 
   return (
@@ -356,12 +248,7 @@ function Andamento({ traducao, motor }: { traducao: Traducao | null; motor: Moto
         </p>
       ) : (
         <p className="mt-3 text-[0.8rem] leading-relaxed text-cacau">
-          {motor === "local"
-            ? "O tradutor do computador traduz balão por balão, usando os nomes do glossário."
-            : motor === "claude"
-              ? "O Claude traduz o capítulo em partes, mantendo os nomes do glossário."
-              : "Os nomes do glossário são mantidos."}{" "}
-          Pode fechar esta janela: a tradução continua sozinha e a lista se atualiza quando terminar.
+          Os nomes do glossário são mantidos. Pode fechar esta janela: a tradução continua sozinha e a lista se atualiza quando terminar.
         </p>
       )}
     </div>
@@ -381,7 +268,6 @@ function Concluido({ traducao }: { traducao: Traducao }) {
           ( ˶ᵔ ᵕ ᵔ˶ )
         </span>
       </p>
-      {/* A mensagem do servidor já traz o custo (Claude) ou "grátis" (computador). */}
       {etapa && <p className="mt-1 text-[0.95rem] leading-relaxed text-cacau">{etapa}</p>}
       {aviso && (
         <p className="mt-3 rounded-2xl bg-baunilha px-4 py-2.5 text-[0.85rem] leading-relaxed text-espresso">

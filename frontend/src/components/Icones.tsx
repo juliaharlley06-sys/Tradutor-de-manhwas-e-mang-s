@@ -189,23 +189,7 @@ export const IconeEngrenagem = (p: PropsIcone) => (
   </Icone>
 );
 
-/** Olho aberto: mostrar a chave. */
-export const IconeOlho = (p: PropsIcone) => (
-  <Icone {...p}>
-    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
-    <circle cx="12" cy="12" r="3" />
-  </Icone>
-);
-
-/** Olho riscado: esconder a chave. */
-export const IconeOlhoFechado = (p: PropsIcone) => (
-  <Icone {...p}>
-    <path d="M10.6 5.6A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.7 3.4M6.6 6.6C4 8.3 2.5 12 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.9-1.4" />
-    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" />
-  </Icone>
-);
-
-/** Escudo com um visto: a cópia de segurança. */
+/** Escudo: cópia de segurança. */
 export const IconeEscudo = (p: PropsIcone) => (
   <Icone {...p}>
     <path d="M12 3.2 5 5.8v5.4c0 4.5 2.9 7.9 7 9.6 4.1-1.7 7-5.1 7-9.6V5.8l-7-2.6Z" />

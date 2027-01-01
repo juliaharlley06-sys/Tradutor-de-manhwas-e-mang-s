@@ -7,16 +7,14 @@ import type {
   CapituloDetalhe,
   CapituloDoLote,
   CapituloResumo,
-  ConfiguracaoIA,
   Copias,
   CorrecaoTermo,
+  Download,
   EdicaoCapitulo,
   Fila,
   FormatoExportacao,
   GlossarioDaObra,
   Idioma,
-  ModeloLimpeza,
-  Motor,
   ObraDetalhe,
   ObraResumo,
   PedidoColocarTraducao,
@@ -25,7 +23,6 @@ import type {
   PedidoLimpar,
   PedidoProcessar,
   PedidoTraduzir,
-  ResultadoTesteIA,
   Tarefa,
   TarefaCriada,
   Termo,
@@ -231,7 +228,7 @@ export const buscarFila = () => requisitar<Fila>("/api/fila");
 
 /**
  * Põe capítulos na fila do "Processar capítulo" (um de cada vez, na ordem em que entraram).
- * 422 = a obra não tem idioma ou falta a chave do Claude (a mensagem explica).
+ * 422 = a obra não tem idioma.
  */
 export const adicionarNaFila = (capituloIds: number[]) =>
   enviarJson<AdicionadosNaFila>("/api/fila", "POST", { capitulo_ids: capituloIds });
@@ -290,29 +287,14 @@ export async function acompanharTarefa(
 export const lerTextoDoCapitulo = (capituloId: number, pedido: PedidoLerTexto) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/ler-texto`, "POST", pedido);
 
-// ---------- Tradução com IA ----------
+// ---------- Tradução ----------
 
-/** Diz se há acesso ao Claude. Nunca devolve a chave inteira (só os 4 últimos caracteres). */
-export const buscarConfiguracaoIA = () => requisitar<ConfiguracaoIA>("/api/configuracoes/ia");
-
-/** Guarda a chave de acesso do Claude neste computador. */
-export const salvarChaveIA = (chave: string) =>
-  enviarJson<ConfiguracaoIA>("/api/configuracoes/ia", "PUT", { chave });
-
-export const removerChaveIA = () =>
-  requisitar<ConfiguracaoIA>("/api/configuracoes/ia", { method: "DELETE" });
-
-/** Escolhe o tradutor padrão: o Claude (pago) ou o gratuito do computador. */
-export const escolherMotor = (motor: Motor) =>
-  enviarJson<ConfiguracaoIA>("/api/configuracoes/ia/motor", "PUT", { motor });
-
-/** Confere se o Claude aceita a chave (não gasta créditos). */
-export const testarConexaoIA = () =>
-  requisitar<ResultadoTesteIA>("/api/configuracoes/ia/testar", { method: "POST" });
+/** Se o tradutor já foi baixado (na primeira vez são alguns GB). */
+export const buscarTradutor = () => requisitar<Download>("/api/traducao/modelo");
 
 /**
  * Começa a traduzir o capítulo. Responde na hora com o id da tarefa (acompanhe com acompanharTarefa).
- * 422 = falta a chave do Claude (só com o motor "claude"); 409 = o capítulo já está sendo traduzido.
+ * 409 = o capítulo já está sendo traduzido.
  */
 export const traduzirCapitulo = (capituloId: number, pedido: PedidoTraduzir) =>
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/traduzir`, "POST", pedido);
@@ -328,7 +310,7 @@ export const processarCapitulo = (capituloId: number, pedido: PedidoProcessar) =
   enviarJson<TarefaCriada>(`/api/capitulos/${capituloId}/processar`, "POST", pedido);
 
 /** Se o modelo de limpeza já foi baixado (na primeira vez são cerca de 200 MB). */
-export const buscarModeloLimpeza = () => requisitar<ModeloLimpeza>("/api/limpeza/modelo");
+export const buscarModeloLimpeza = () => requisitar<Download>("/api/limpeza/modelo");
 
 // ---------- Colocar a tradução (escrever o texto traduzido nos balões) ----------
 

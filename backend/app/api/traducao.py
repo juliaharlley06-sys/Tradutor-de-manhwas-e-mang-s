@@ -1,4 +1,4 @@
-"""Rotas da tradução com IA: chave de acesso do Claude, tradução de capítulos e glossário por obra."""
+"""Rotas da tradução: tradução de capítulos e glossário por obra."""
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
@@ -9,90 +9,9 @@ from app.core.db import get_db
 from app.models import schemas
 from app.models.tabelas import Capitulo, Obra, Termo
 from app.pipeline import ia_local
-from app.pipeline import traducao as motor
-from app.pipeline.importacao import ErroImportacao
-from app.services import configuracoes
 from app.services.traducao import traduzir_capitulo
 
 router = APIRouter(prefix="/api")
-
-SEM_CHAVE = (
-    "Coloque a chave de acesso do Claude nas Configurações antes de traduzir, "
-    "ou escolha o tradutor gratuito do computador."
-)
-
-
-# ---------- Configuração do acesso ao Claude ----------
-
-def acesso_claude() -> tuple[bool, str | None, str | None]:
-    """(configurado, origem, final da chave)."""
-    chave = configuracoes.chave_salva()
-    if chave:
-        return True, "app", chave[-4:]
-    if configuracoes.credencial_do_computador():
-        return True, "computador", None
-    return False, None, None
-
-
-def motor_padrao(claude_configurado: bool) -> str:
-    """O escolhido pela usuária; sem escolha, o Claude se houver chave, senão o gratuito."""
-    return configuracoes.motor_salvo() or ("claude" if claude_configurado else "local")
-
-
-def _configuracao() -> schemas.ConfiguracaoIA:
-    configurada, origem, final = acesso_claude()
-    return schemas.ConfiguracaoIA(
-        configurada=configurada,
-        origem=origem,
-        final_da_chave=final,
-        modelo=motor.MODELO,
-        motor=motor_padrao(configurada),
-        local_baixado=ia_local.esta_baixado(),
-        tamanho_local=ia_local.TAMANHO_DOWNLOAD,
-    )
-
-
-@router.get("/configuracoes/ia", response_model=schemas.ConfiguracaoIA)
-def ver_configuracao():
-    """Diz se há acesso ao Claude configurado. Nunca devolve a chave, só os 4 últimos caracteres."""
-    return _configuracao()
-
-
-@router.put("/configuracoes/ia", response_model=schemas.ConfiguracaoIA)
-def salvar_chave(dados: schemas.SalvarChave):
-    chave = dados.chave.strip()
-    if not chave.startswith("sk-ant-"):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "Isso não parece uma chave do Claude. A chave começa com sk-ant-.",
-        )
-    configuracoes.salvar_chave(chave)
-    return _configuracao()
-
-
-@router.delete("/configuracoes/ia", response_model=schemas.ConfiguracaoIA)
-def remover_chave():
-    configuracoes.remover_chave()
-    return _configuracao()
-
-
-@router.put("/configuracoes/ia/motor", response_model=schemas.ConfiguracaoIA)
-def escolher_motor(dados: schemas.EscolherMotor):
-    """Escolhe o tradutor usado por padrão: "claude" (pago) ou "local" (gratuito, no computador)."""
-    configuracoes.salvar_motor(dados.motor)
-    return _configuracao()
-
-
-@router.post("/configuracoes/ia/testar", response_model=schemas.ResultadoTeste)
-def testar_chave():
-    """Confere se o Claude aceita a credencial, sem gastar créditos."""
-    if not _configuracao().configurada:
-        return schemas.ResultadoTeste(ok=False, mensagem=SEM_CHAVE)
-    try:
-        return schemas.ResultadoTeste(ok=True, mensagem=motor.testar_conexao())
-    except ErroImportacao as erro:
-        return schemas.ResultadoTeste(ok=False, mensagem=str(erro))
-
 
 # ---------- Tradução ----------
 
@@ -104,18 +23,17 @@ def testar_chave():
 def traduzir(capitulo_id: int, dados: schemas.Traduzir, db: Session = Depends(get_db)):
     """Começa a traduzir o capítulo. Acompanhe por GET /api/tarefas/{tarefa_id}.
 
-    Usa o tradutor pedido em `motor` ou, sem ele, o escolhido nas Configurações.
     Textos com tradução corrigida à mão nunca são sobrescritos.
     """
     if db.get(Capitulo, capitulo_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Capítulo não encontrado.")
-    configurada = acesso_claude()[0]
-    qual_motor = dados.motor or motor_padrao(configurada)
-    if qual_motor == "claude" and not configurada:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SEM_CHAVE)
-    return iniciar_etapa(
-        lambda tid: traduzir_capitulo(tid, capitulo_id, dados.refazer, qual_motor, dados.blocos), capitulo_id
-    )
+    return iniciar_etapa(lambda tid: traduzir_capitulo(tid, capitulo_id, dados.refazer, dados.blocos), capitulo_id)
+
+
+@router.get("/traducao/modelo")
+def estado_do_modelo() -> dict:
+    """Se o tradutor já foi baixado (e o tamanho do download, se não)."""
+    return {"baixado": ia_local.esta_baixado(), "tamanho": ia_local.TAMANHO_DOWNLOAD}
 
 
 # ---------- Glossário ----------
@@ -164,7 +82,7 @@ def listar_glossarios(db: Session = Depends(get_db)):
         schemas.GlossarioDaObra(
             obra=obra_resumo(obra),
             termos=[_termo_out(t) for t in sorted(obra.termos, key=lambda t: t.original.lower())],
-            aprendidos_sozinho=sum(1 for t in obra.termos if t.origem in ("ia", "auto")),
+            aprendidos_sozinho=sum(1 for t in obra.termos if t.origem == "auto"),
         )
         for obra in sorted(obras, key=lambda o: o.titulo.lower())
     ]

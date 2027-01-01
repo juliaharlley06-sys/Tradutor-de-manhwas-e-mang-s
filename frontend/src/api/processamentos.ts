@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { acompanharTarefa, ErroApi, mensagemDeErro, processarCapitulo } from "./cliente";
 import { chaves } from "./consultas";
-import type { Idioma, Motor, PedidoProcessar, Tarefa } from "./tipos";
+import type { Idioma, Tarefa } from "./tipos";
 
 /** Os quatro passos, na ordem em que o servidor faz. (Exportar fica num botão separado.) */
 export const PASSOS_PROCESSAR = ["Ler o texto", "Traduzir", "Limpar as páginas", "Colocar a tradução"] as const;
@@ -13,8 +13,6 @@ export const PASSOS_PROCESSAR = ["Ler o texto", "Traduzir", "Limpar as páginas"
 export interface Processamento {
   capituloId: number;
   obraId: number;
-  /** Tradutor desta vez (null = o padrão das Configurações). */
-  motor: Motor | null;
   /** null logo no começo, antes da primeira resposta do servidor. */
   tarefa: Tarefa | null;
   /** Erro ao acompanhar (ex.: o app foi desligado no meio). */
@@ -78,30 +76,21 @@ export function esquecerProcessamento(capituloId: number) {
 
 /**
  * Pede ao servidor para processar o capítulo e acompanha a tarefa até o fim.
- * Se o pedido for recusado (422 sem idioma ou sem chave, 409 capítulo ocupado), o erro volta para quem chamou.
+ * Se o pedido for recusado (422 sem idioma, 409 capítulo ocupado), o erro volta para quem chamou.
  */
 export async function iniciarProcessamento(
   cliente: QueryClient,
-  {
-    capituloId,
-    obraId,
-    idioma = null,
-    motor = null,
-  }: { capituloId: number; obraId: number; idioma?: Idioma | null; motor?: Motor | null },
+  { capituloId, obraId, idioma = null }: { capituloId: number; obraId: number; idioma?: Idioma | null },
 ): Promise<void> {
   const atual = processamentos[capituloId];
   if (atual && !processamentoTerminou(atual)) return; // já está processando
 
   // Marca na hora (evita pedir duas vezes se o botão for clicado de novo).
-  definir(capituloId, { capituloId, obraId, motor, tarefa: null, erro: null });
-
-  const pedido: PedidoProcessar = {};
-  if (idioma) pedido.idioma = idioma;
-  if (motor) pedido.motor = motor;
+  definir(capituloId, { capituloId, obraId, tarefa: null, erro: null });
 
   let tarefaId: string;
   try {
-    ({ tarefa_id: tarefaId } = await processarCapitulo(capituloId, pedido));
+    ({ tarefa_id: tarefaId } = await processarCapitulo(capituloId, idioma ? { idioma } : {}));
   } catch (erro) {
     definir(capituloId, null);
     throw erro;
@@ -110,7 +99,7 @@ export async function iniciarProcessamento(
   const atualizarListas = () => {
     cliente.invalidateQueries({ queryKey: chaves.obra(obraId) });
     cliente.invalidateQueries({ queryKey: chaves.capitulo(capituloId) });
-    // A tradução aprende termos novos para o glossário (o Claude sugere; o gratuito aprende sozinho).
+    // A tradução aprende nomes novos para o glossário.
     cliente.invalidateQueries({ queryKey: chaves.glossario(obraId) });
     cliente.invalidateQueries({ queryKey: chaves.glossarios });
   };
@@ -125,7 +114,7 @@ export async function iniciarProcessamento(
     await acompanharTarefa(tarefaId, {
       intervaloMs: 1000,
       aoAtualizar: (tarefa) => {
-        definir(capituloId, { capituloId, obraId, motor, tarefa, erro: null });
+        definir(capituloId, { capituloId, obraId, tarefa, erro: null });
         // A cada página/parte pronta (ou passo novo), a lista mostra o andamento.
         const agora = `${tarefa.passo ?? 0}:${tarefa.feito}`;
         if (antes !== null && agora !== antes) atualizarListas();
@@ -138,11 +127,11 @@ export async function iniciarProcessamento(
         ? "O processamento foi interrompido (talvez o app tenha sido fechado). Tente de novo: continua de onde parou."
         : mensagemDeErro(erro);
     const anterior = processamentos[capituloId];
-    definir(capituloId, { capituloId, obraId, motor, tarefa: anterior?.tarefa ?? null, erro: mensagem });
+    definir(capituloId, { capituloId, obraId, tarefa: anterior?.tarefa ?? null, erro: mensagem });
   }
   atualizarListas();
   cliente.invalidateQueries({ queryKey: chaves.obras });
-  // O tradutor gratuito e o modelo de limpeza podem ter sido baixados agora.
-  cliente.invalidateQueries({ queryKey: chaves.configuracaoIA });
+  // O tradutor e o modelo de limpeza podem ter sido baixados agora.
+  cliente.invalidateQueries({ queryKey: chaves.tradutor });
   cliente.invalidateQueries({ queryKey: chaves.modeloLimpeza });
 }

@@ -3,7 +3,7 @@ em cada um), sem a usuária precisar esperar um terminar para mandar o próximo.
 
 Um de cada vez de propósito: os modelos (leitura, tradutor, limpeza) ocupam muita memória e a
 máquina tem 8 GB. A ordem fica no banco (`Capitulo.fila_ordem`), então a fila continua quando o
-app abre de novo (`retomar`). Cada capítulo usa o idioma da obra e o tradutor das Configurações.
+app abre de novo (`retomar`). Cada capítulo usa o idioma da obra.
 
 Capítulo que falha volta sozinho para o fim da fila (`TENTATIVAS`). O que o próprio app manda refazer
 (um tradutor melhor chegou) entra "sem pressa": espera tudo o que a usuária pediu.
@@ -187,22 +187,14 @@ def _registrar(descricao: dict, estado: str, mensagem: str, tarefa_id: str | Non
 
 def _processar_um(capitulo_id: int) -> float:
     """Processa o capítulo e o tira da fila. Devolve quantos segundos esperar antes do próximo."""
-    from app.api.traducao import SEM_CHAVE, acesso_claude, motor_padrao
     from app.services.processamento import processar_capitulo
 
     with SessionLocal() as db:
         capitulo = db.get(Capitulo, capitulo_id)
         descricao = _descricao(capitulo)
         idioma = capitulo.obra.idioma_original
-    configurada = acesso_claude()[0]
-    motor = motor_padrao(configurada)
-    problema = None
     if not idioma:
-        problema = "Escolha o idioma original da obra antes de processar."
-    elif motor == "claude" and not configurada:
-        problema = SEM_CHAVE
-    if problema:
-        _registrar(descricao, "erro", problema, None)
+        _registrar(descricao, "erro", "Escolha o idioma original da obra antes de processar.", None)
         _sair_da_fila(capitulo_id)
         return 0.0
 
@@ -214,7 +206,7 @@ def _processar_um(capitulo_id: int) -> float:
         if _atual is not None:
             _atual["tarefa_id"] = tarefa_id
     try:
-        tarefas.executar(tarefa_id, lambda tid: processar_capitulo(tid, capitulo_id, idioma, motor), capitulo_id)
+        tarefas.executar(tarefa_id, lambda tid: processar_capitulo(tid, capitulo_id, idioma), capitulo_id)
     except Exception:  # noqa: BLE001  (já virou mensagem na tarefa)
         pass
     resultado = tarefas.obter(tarefa_id) or {}

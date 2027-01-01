@@ -25,7 +25,7 @@ from app.services.leitura import marcar_limpeza_desatualizada
 # "me vai beijar" → "vai me beijar", "estar a segurá-la", "não toques", "saíste", "leste o jornal"…;
 # o detector agora marca "a + infinitivo" no lugar do gerúndio ("os sentimentos a desaparecer") e
 # verbo com "tu" que nenhuma troca pegou ("Treinas sempre…?"), que são traduzidos de novo.
-# 6 = obras em inglês traduzidas pelo gratuito (dez/2026): "bem-vindo a casa", "tem cuidado", "boa a fazer",
+# 6 = obras em inglês traduzidas pelo app (dez/2026): "bem-vindo a casa", "tem cuidado", "boa a fazer",
 # "deitar fora", "para aqui", "à espreita", "apanhar" = pegar, "controlo", acento de Portugal ("gémeo"),
 # futuro/subjuntivo com "tu" ("serás", "possas", "se o engolires"), "te ver a sofrer" → "sofrendo",
 # "não me consigo mexer", "isso é mau", "tipo" = cara, "ir ter com", "tenho fome" → "estou com fome"…;
@@ -140,7 +140,7 @@ def rever_textos_lidos() -> list[int]:
     - a fala que ficava no desenho por causa de uma linha mal lida é apagada: a página é limpa de novo;
     - texto de outra escrita (japonês numa obra em inglês) perde a tradução, e a página é limpa de
       novo para ele voltar ao desenho;
-    - nas traduções do gratuito: fala curta ou som com tradução pronta (`falas_curtas`) recebe a
+    - fala curta ou som com tradução pronta (`falas_curtas`) recebe a
       tradução da lista, e os parênteses que o tradutor inventou saem (e, nas páginas que vão ser
       escritas de novo, o ponto final que ele pôs onde o original não tinha);
     - os textos das páginas de mangá ganham a ordem de leitura de hoje.
@@ -184,7 +184,7 @@ def rever_textos_lidos() -> list[int]:
                             marcar_limpeza_desatualizada(pagina)
                             refazer.add(capitulo.id)
                         continue
-                    if bloco.traducao and bloco.motor_traducao != "claude":
+                    if bloco.traducao:
                         nova = _traducao_consertada(bloco.texto_original, bloco.traducao, idioma, trocas)
                         if nova != bloco.traducao:
                             bloco.traducao = nova
@@ -227,7 +227,7 @@ def rever_textos_lidos() -> list[int]:
                 if pagina.insercao_desatualizada:
                     # A página vai ser escrita de novo de qualquer jeito: sai o ponto final inventado.
                     for bloco in db.scalars(select(Bloco).where(Bloco.pagina_id == pagina.id)).all():
-                        if bloco.traducao and not bloco.traducao_editada and bloco.motor_traducao != "claude":
+                        if bloco.traducao and not bloco.traducao_editada:
                             bloco.traducao = sem_ponto_inventado(bloco.texto_original, bloco.traducao)
         db.commit()
     configuracoes.marcar_versao_feita("textos", REGRA_TEXTOS)
@@ -235,7 +235,7 @@ def rever_textos_lidos() -> list[int]:
 
 
 def _traducao_consertada(original: str, traducao: str, idioma: str, trocas: list) -> str:
-    """A tradução do gratuito com os consertos de hoje que não precisam do tradutor: a lista pronta
+    """A tradução com os consertos de hoje que não precisam do tradutor: a lista pronta
     de falas curtas e sons (se o glossário não mexe no texto, como na hora de traduzir) e sem os
     parênteses inventados."""
     from app.pipeline import falas_curtas, preparo
@@ -336,20 +336,17 @@ def rever_glossario_automatico() -> None:
 
 def capitulos_a_refazer() -> list[int]:
     """Capítulos já traduzidos que o app de hoje faz melhor: lidos antes de a leitura melhorar
-    (`capitulos.falta_ler`), ou com textos que um tradutor gratuito já trocado por um melhor (`ia_local.MARCA`)
-    traduziu. São refeitos sozinhos (de graça: com o Claude escolhido, nenhum é), menos o que a usuária corrigiu
-    à mão. As páginas de hoje continuam aparecendo até as novas ficarem prontas. Das obras mais novas para as
-    mais antigas."""
+    (`capitulos.falta_ler`), ou com textos que um tradutor já trocado por um melhor (`ia_local.MARCA`) traduziu.
+    São refeitos sozinhos, menos o que a usuária corrigiu à mão. As páginas de hoje continuam aparecendo até as
+    novas ficarem prontas. Das obras mais novas para as mais antigas."""
     from app.models.tabelas import Bloco
     from app.pipeline import ia_local
     from app.pipeline.ocr import REGRA_LEITURA
-    from app.services import tempo
     from app.services.capitulos import falta_ler, falta_traduzir, leitura_antiga, paginas_da_historia, precisa_traduzir
 
-    motor = tempo.motor_atual()
     refazer = []
     with SessionLocal() as db:
-        de_outro = Bloco.motor_traducao.is_(None) | Bloco.motor_traducao.not_in(("claude", ia_local.MARCA))
+        de_outro = Bloco.motor_traducao.is_(None) | (Bloco.motor_traducao != ia_local.MARCA)
         antiga = Pagina.regra_leitura < REGRA_LEITURA
         candidatos = select(Pagina.capitulo_id).join(Bloco).where(Bloco.traducao.is_not(None), de_outro | antiga)
         for capitulo in db.scalars(
@@ -363,9 +360,8 @@ def capitulos_a_refazer() -> list[int]:
                 if pagina.ocr_feito_em is not None and not leitura_antiga(pagina):
                     pagina.regra_leitura = REGRA_LEITURA
             if any(
-                (motor != "claude" and falta_ler(p)) or any(
-                    b.traducao and falta_traduzir(b, motor) and precisa_traduzir(b.texto_original, sites) for b in p.blocos
-                )
+                falta_ler(p)
+                or any(b.traducao and falta_traduzir(b) and precisa_traduzir(b.texto_original, sites) for b in p.blocos)
                 for p in paginas_da_historia(capitulo)
             ):
                 refazer.append(capitulo.id)

@@ -67,7 +67,6 @@ def falsos(monkeypatch):
     monkeypatch.setattr("app.services.leitura.leitor", leitor)
     monkeypatch.setattr(ia_local, "tradutor_ia", _tradutor())
     monkeypatch.setattr(motor_limpeza, "reconstrutor", ReconstrutorFalso())
-    monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
     configuracoes._gravar({})
     yield leitor
     configuracoes._gravar({})
@@ -97,11 +96,8 @@ def test_processar_faz_tudo_numa_tarefa_so(falsos):
         # Sem idioma: pede o idioma.
         resposta = client.post(f"/api/capitulos/{cap['id']}/processar", json={})
         assert resposta.status_code == 422 and "idioma" in resposta.json()["detail"]
-        # Claude pedido sem chave: avisa antes de começar.
-        resposta = client.post(f"/api/capitulos/{cap['id']}/processar", json={"idioma": "en", "motor": "claude"})
-        assert resposta.status_code == 422 and "chave" in resposta.json()["detail"]
 
-        tarefa_id = client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"]
+        tarefa_id = client.post(f"/api/capitulos/{cap['id']}/processar", json={"idioma": "en"}).json()["tarefa_id"]
         passos_vistos = set()
         for _ in range(300):
             tarefa = client.get(f"/api/tarefas/{tarefa_id}").json()
@@ -115,7 +111,7 @@ def test_processar_faz_tudo_numa_tarefa_so(falsos):
         assert tarefa["etapa"] == "Pronto! O capítulo foi processado."
         assert tarefa["resultados"] == [
             "Encontrei 2 textos em 2 páginas.",
-            "Traduzi 2 textos com o tradutor gratuito do computador. Custo: grátis.",
+            "Traduzi 2 textos.",
             "Apaguei 2 textos em 2 páginas. O original continua guardado.",
             "Coloquei a tradução de 2 textos em 2 páginas.",
         ]
@@ -192,7 +188,6 @@ def test_erro_no_meio_para_e_continua_depois(falsos, monkeypatch):
         monkeypatch.setattr("app.services.leitura.leitor", falsos)
         monkeypatch.setattr(ia_local, "tradutor_ia", _tradutor())
         monkeypatch.setattr(motor_limpeza, "reconstrutor", ReconstrutorFalso())
-        monkeypatch.setattr(configuracoes, "credencial_do_computador", lambda: False)
         tarefa = _esperar(client, client.post(f"/api/capitulos/{cap['id']}/processar", json={}).json()["tarefa_id"])
         assert tarefa["estado"] == "concluida"
         assert falsos.paginas_lidas == 2  # não leu de novo
@@ -209,7 +204,7 @@ def test_colocar_traducao_sozinha_e_quando_fica_desatualizada(falsos):
         assert "Leia o texto" in rodar(colocar)["erro"]
         rodar(f"/api/capitulos/{cap['id']}/ler-texto")
         assert "Traduza o capítulo" in rodar(colocar)["erro"]
-        rodar(f"/api/capitulos/{cap['id']}/traduzir", {"motor": "local"})
+        rodar(f"/api/capitulos/{cap['id']}/traduzir")
         assert "Limpe as páginas" in rodar(colocar)["erro"]
         rodar(f"/api/capitulos/{cap['id']}/limpar")
         tarefa = rodar(colocar)
@@ -272,9 +267,9 @@ def test_uma_etapa_por_vez_e_o_que_ela_pede_passa_na_frente(monkeypatch):
                          ("colocar_traducao", "colocar")):
         monkeypatch.setattr(processamento, funcao, etapa(nome))
 
-    da_fila = tarefas.iniciar(lambda tid: processamento.processar_capitulo(tid, 901, "en", "local"))
+    da_fila = tarefas.iniciar(lambda tid: processamento.processar_capitulo(tid, 901, "en"))
     assert lendo.wait(10)
-    dela = tarefas.iniciar(lambda tid: processamento.processar_na_frente(tid, 902, "en", "local"))
+    dela = tarefas.iniciar(lambda tid: processamento.processar_na_frente(tid, 902, "en"))
     limite = time.time() + 10
     while "Esperando a vez" not in tarefas.obter(dela)["etapa"] and time.time() < limite:
         time.sleep(0.01)
@@ -324,7 +319,7 @@ def test_ajustes_ao_abrir_nao_rodam_junto_com_um_capitulo_nem_param_no_primeiro_
 
     threading.Thread(target=manutencao.ajustes_em_segundo_plano, daemon=True).start()
     assert ajustando.wait(10)
-    dela = tarefas.iniciar(lambda tid: processamento.processar_na_frente(tid, 903, "en", "local"))
+    dela = tarefas.iniciar(lambda tid: processamento.processar_na_frente(tid, 903, "en"))
     limite = time.time() + 10
     while "Esperando a vez" not in tarefas.obter(dela)["etapa"] and time.time() < limite:
         time.sleep(0.01)

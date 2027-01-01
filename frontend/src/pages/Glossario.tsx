@@ -28,10 +28,9 @@ const EXEMPLOS: Record<Idioma | "nenhum", { original: string; traducao: string }
 };
 
 /**
- * Glossário da obra: nomes e termos que ficam iguais em todos os capítulos (os dois tradutores usam).
- * Ele se preenche sozinho ao traduzir: o tradutor gratuito aprende os nomes ("aprendido sozinho")
- * e o Claude sugere termos ("sugerido pelo Claude"). A usuária só mexe se quiser; o que ela escreve
- * ou edita vira "usuaria" e o app nunca troca.
+ * Glossário da obra: nomes e termos que ficam iguais em todos os capítulos.
+ * Ele se preenche sozinho ao traduzir: o tradutor aprende os nomes ("aprendido sozinho"). A usuária só mexe
+ * se quiser; o que ela escreve ou edita vira "usuaria" e o app nunca troca.
  */
 export function Glossario() {
   const id = Number(useParams().id);

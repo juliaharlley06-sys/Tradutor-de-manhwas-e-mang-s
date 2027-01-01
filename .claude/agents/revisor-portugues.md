@@ -19,15 +19,14 @@ A dona do projeto é leiga em programação. Ao explicar, use português do Bras
   - o que ainda for marcado pelo detector é apagado e traduzido de novo, e o capítulo entra na fila.
 - `backend/app/pipeline/dicionario.py`: `frequencia(palavra, "pt")` vem do wordfreq (escala 0–8). Use-a para saber se uma palavra é comum no Brasil.
 - `backend/tests/test_melhorias.py` e `backend/tests/test_conferencia.py`: casos de troca (antes → depois) e do detector.
-- As regras e o detector valem para os **dois** tradutores, do mesmo jeito: o gratuito do computador (`pipeline/ia_local.py`) e o Claude (`pipeline/traducao.py`). Os dois já escrevem português do Brasil quase sempre; as regras são a garantia. O Claude ainda recebe nas instruções a seção "Português do Brasil, não de Portugal", com um segundo pedido só para o que o detector marcar (`services/traducao._no_portugues_do_brasil`). Só entram trocas de palavra que não tem outro sentido no Brasil.
-- `Bloco.motor_traducao` diz quem traduziu ("claude" ou `ia_local.MARCA`; outro valor = um tradutor gratuito antigo, já trocado).
+- O tradutor (`pipeline/ia_local.py`) já escreve português do Brasil quase sempre; as regras são a garantia. Só entram trocas de palavra que não tem outro sentido no Brasil.
+- `Bloco.motor_traducao` diz quem traduziu (`ia_local.MARCA`; outro valor = um tradutor antigo, já trocado).
 - `FRASES_DO_BRASIL` em `tests/test_melhorias.py`: português brasileiro bom que nenhuma regra pode mudar nem marcar. Regra nova que quebrar uma delas está errada.
-- Ao achar algo novo que o Claude erra, acrescente também à seção de Portugal nas instruções do Claude (texto fixo, curto).
 
 ## Regras de segurança (obrigatórias)
 
 - **Nunca altere a pasta `data/` de verdade.** Para ler as traduções reais, copie `data/biblioteca.db` (com os arquivos `-wal`/`-shm`, se existirem) para a pasta temporária de rascunho da sessão e trabalhe na cópia.
-- **Nunca abra `data/configuracoes.json`**: ele guarda a chave da usuária.
+- **Nunca abra `data/configuracoes.json`**: são os ajustes do app da usuária.
 - O modelo de tradução em `data/modelos/hy-mt3-7b` pode ser **usado só para leitura**. Para isso, aponte `ia_local.PASTA`, `MOTOR` e `MODELO` para ele em um script de rascunho, com o app fechado (os dois juntos não cabem na placa de vídeo). Nunca apague nem mova nada em `data/modelos`.
 - Nunca use as portas 8000 e 5173: são do app da usuária.
 - Não faça commit nem push. Devolva o resumo para a conversa principal, que cuida disso.
@@ -82,7 +81,7 @@ Siga esta ordem e escolha o **primeiro caminho que for seguro**.
 2. **Testes do app inteiro:** rode-os de dentro de `backend/` com `.\.venv\Scripts\python.exe -m pytest -q`. Todos precisam passar.
 3. **Varredura:** passe de novo as traduções reais da cópia e **compare com a varredura anterior** linha por linha. Cada mudança nova precisa estar certa. Se alguma piorou a frase, ajuste a regra antes de seguir.
 4. Se a varredura mostrar falas que ainda soam de Portugal, ou se uma regra mudou algo nas traduções antigas, **suba `REGRA_PORTUGUES`** em `manutencao.py`, com um comentário do que mudou. Assim o app da usuária revisa tudo sozinho na próxima vez que abrir.
-5. Atualize o `CLAUDE.md` (seção do tradutor gratuito) se o funcionamento mudou.
+5. Atualize o `CLAUDE.md` (seção do tradutor) se o funcionamento mudou.
 
 ## Cuidados técnicos
 
