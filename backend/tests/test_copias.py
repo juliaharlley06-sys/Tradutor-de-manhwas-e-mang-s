@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.config import DATA_DIR, DB_PATH, OBRAS_DIR
 from app.core.db import SessionLocal
@@ -30,7 +30,8 @@ def client():
 
 @pytest.fixture(autouse=True)
 def limpo(monkeypatch):
-    """Cada teste começa sem cópias, sem apagados e com a biblioteca vazia."""
+    """Cada teste começa sem cópias, sem apagados e com a biblioteca vazia, e não deixa nada na fila: o que ficasse
+    nela seria processado de verdade no meio dos testes dos outros arquivos."""
     import shutil
 
     from app.services import fila
@@ -43,6 +44,10 @@ def limpo(monkeypatch):
     for pasta in (copias.PASTA, apagados.PASTA, OBRAS_DIR):
         shutil.rmtree(pasta, ignore_errors=True)
     configuracoes.avisar_que_recuperou(None)
+    yield
+    with SessionLocal() as db:
+        db.execute(update(Capitulo).values(fila_ordem=None))
+        db.commit()
 
 
 def _obra(client, titulo="A obra") -> int:

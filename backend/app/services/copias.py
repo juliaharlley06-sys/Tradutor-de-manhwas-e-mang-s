@@ -1,5 +1,5 @@
 """Cópias de segurança da biblioteca, feitas sozinhas em data/copias/: obras, capítulos, ordem das páginas, textos,
-traduções e glossários (o banco inteiro).
+traduções, glossários, a lista de leitura e o diário (o banco inteiro).
 
 - `2026-12-29.db`: uma por dia, na primeira vez que o app abre, antes de qualquer ajuste. Ficam as `GUARDAR` últimas.
 - `recente.db`: refeita a cada `INTERVALO`, se algo mudou.
@@ -269,6 +269,11 @@ def trazer(conexao: sqlite3.Connection, capitulos: Iterable[int], trocar: bool =
     copiar("capitulos", em("id", capitulos), capa_pagina_id=f"capa_pagina_id + {pagina}")
     copiar("paginas", em("capitulo_id", capitulos), id=f"id + {pagina}")
     copiar("blocos", das_paginas, id=f"id + {bloco}", pagina_id=f"pagina_id + {pagina}")
+    # O diário dos dias que estão na cópia (as de antes de ele existir não o têm, nem o que foi apagado).
+    if trocar and conexao.execute("SELECT 1 FROM copia.sqlite_master WHERE name = 'diario'").fetchone():
+        nota = conexao.execute("SELECT coalesce(max(id), 0) FROM main.diario").fetchone()[0]
+        conexao.execute("DELETE FROM main.diario WHERE (dia, obra_id) IN (SELECT dia, obra_id FROM copia.diario)")
+        copiar("diario", "1", id=f"id + {nota}")
 
 
 def acertar_imagens(capitulos: Iterable[int] | None = None) -> list[int]:

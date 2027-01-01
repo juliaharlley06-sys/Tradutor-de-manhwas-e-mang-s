@@ -1,0 +1,285 @@
+"""A pasta automática: em Documentos\\Tradutor de Manhwas, cada obra da lista tem a sua. O capítulo que ela salva ali entra
+sozinho na biblioteca e na fila, e o arquivo vai para "Já no app", dentro da mesma pasta (nada dela é apagado).
+
+Serve CBZ, ZIP, PDF ou uma pasta com as imagens de um capítulo. Imagens soltas na pasta da obra não entram: não dá para
+saber de que capítulo são.
+"""
+
+import logging
+import os
+import shutil
+import threading
+import time
+import winreg
+from collections import Counter, deque
+from collections.abc import Iterator
+from contextlib import ExitStack
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.db import SessionLocal
+from app.models.tabelas import Obra
+from app.pipeline import sites
+from app.pipeline.importacao import (
+    EXTENSOES_ARQUIVO,
+    EXTENSOES_IMAGEM,
+    ErroImportacao,
+    extrair_paginas,
+    ordem_natural,
+)
+from app.pipeline.lote import planejar
+from app.services import configuracoes, fila, tarefas
+from app.services.capitulos import NumeroRepetido, salvar_capitulo
+from app.services.exportacao import nome_de_arquivo
+
+JA_NO_APP = "Já no app"
+INTERVALO = 4.0  # segundos entre uma olhada e outra
+QUIETO = 8.0  # segundos sem mudar para um arquivo ser dado como inteiro
+QUIETA = 60.0  # para uma pasta de imagens, que chegam uma a uma
+TAMANHO_DO_NOME = 60  # o Windows só aceita caminhos de 260 letras
+
+_mudou_em: dict[Path, tuple[tuple, float]] = {}  # cada capítulo que está nas pastas: como é e desde quando
+_problemas: dict[Path, tuple[tuple, int, str | None]] = {}  # os que não entraram: como são, a obra e por quê
+_recentes: deque[dict] = deque(maxlen=30)  # o que chegou, do mais novo para o mais antigo
+_entraram = 0  # desde que o app abriu (a tela olha este número para saber se algo mudou)
+_trava = threading.RLock()
+_log = logging.getLogger(__name__)
+
+
+# ---------- As pastas ----------
+
+def raiz() -> Path:
+    if dados := os.environ.get("TRADUTOR_DATA_DIR"):  # testes: longe dos Documentos dela
+        return Path(dados) / "pasta-automatica"
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+    ) as chave:
+        documentos = winreg.QueryValueEx(chave, "Personal")[0]
+    return Path(os.path.expandvars(documentos)) / "Tradutor de Manhwas"
+
+
+def _nome_livre(titulo: str, usados: set[str]) -> str:
+    nome = nome_de_arquivo(titulo)
+    if len(nome) > TAMANHO_DO_NOME:
+        nome = nome[:TAMANHO_DO_NOME].rsplit(" ", 1)[0].rstrip(" .,;-")
+    livre, vez = nome, 2
+    while livre.lower() in usados:
+        livre, vez = f"{nome} ({vez})", vez + 1
+    return livre
+
+
+def arrumar_pastas(db: Session) -> None:
+    """Cada obra com a sua pasta, com o nome da obra (se ela muda o nome da obra, a pasta muda junto)."""
+    usados: set[str] = set()
+    for obra in db.scalars(select(Obra).order_by(Obra.id)):
+        nome = _nome_livre(obra.titulo, usados)
+        usados.add(nome.lower())
+        pasta = raiz() / nome
+        antiga = raiz() / obra.pasta_nome if obra.pasta_nome else pasta
+        if antiga != pasta and antiga.is_dir() and not pasta.exists():
+            try:
+                antiga.rename(pasta)
+            except OSError:  # aberta em outro programa: tenta de novo na próxima olhada
+                usados.add(antiga.name.lower())
+                continue
+        pasta.mkdir(parents=True, exist_ok=True)
+        obra.pasta_nome = nome
+    db.commit()
+
+
+def pasta_da_obra(db: Session, obra: Obra) -> Path:
+    with _trava:
+        arrumar_pastas(db)
+    return raiz() / obra.pasta_nome
+
+
+def tirar_pasta_vazia(obra: Obra) -> None:
+    """A obra foi apagada: a pasta dela sai também, se não tem nada dentro."""
+    if obra.pasta_nome:
+        try:
+            (raiz() / obra.pasta_nome).rmdir()
+        except OSError:
+            pass
+
+
+# ---------- O que chegou ----------
+
+def _imagens(pasta: Path) -> list[Path]:
+    return [f for f in pasta.iterdir() if f.is_file() and f.suffix.lower() in EXTENSOES_IMAGEM]
+
+
+def _capitulos_em(pasta: Path, nivel: int = 0) -> Iterator[Path]:
+    """Cada item é um capítulo: um arquivo, ou uma pasta com imagens. Uma pasta sem imagens pode ter vários dentro."""
+    for item in sorted(pasta.iterdir(), key=lambda i: ordem_natural(i.name)):
+        if item.name == JA_NO_APP or item.name.startswith("."):
+            continue
+        if item.is_dir():
+            if _imagens(item):
+                yield item
+            elif nivel < 2:
+                yield from _capitulos_em(item, nivel + 1)
+        elif item.suffix.lower() in EXTENSOES_ARQUIVO | {".pdf"}:
+            yield item
+
+
+def _como_esta(item: Path) -> tuple:
+    arquivos = sorted(f for f in item.rglob("*") if f.is_file()) if item.is_dir() else [item]
+    return tuple((f.name, (estado := f.stat()).st_size, estado.st_mtime_ns) for f in arquivos)
+
+
+def _ainda_chega(item: Path, agora: float) -> bool:
+    """O arquivo ainda está sendo copiado ou baixado. Ao copiar, o Windows já cria o arquivo com o tamanho final: por isso
+    também é preciso que nenhum programa esteja com ele aberto."""
+    esta = _como_esta(item)
+    antes, desde = _mudou_em.get(item, (None, agora))
+    if esta != antes:
+        _mudou_em[item] = (esta, agora)
+        return True
+    if agora - desde < (QUIETA if item.is_dir() else QUIETO):
+        return True
+    try:
+        item.rename(item)
+    except OSError:
+        return True
+    return False
+
+
+def olhar(agora: float | None = None) -> None:
+    """Uma olhada em todas as pastas. Um capítulo só entra quando nada mais está chegando na pasta da obra: assim os
+    números saem na ordem mesmo nos arquivos que não os têm no nome."""
+    if not configuracoes.opcao("pasta_automatica"):
+        return
+    agora = time.monotonic() if agora is None else agora
+    with _trava:
+        with SessionLocal() as db:
+            arrumar_pastas(db)
+            obras = [
+                (obra.id, raiz() / obra.pasta_nome, {c.numero for c in obra.capitulos})
+                for obra in db.scalars(select(Obra).options(selectinload(Obra.capitulos)))
+                if obra.pasta_nome
+            ]
+        encontrados: set[Path] = set()
+        for obra_id, pasta, numeros in obras:
+            itens = list(_capitulos_em(pasta))
+            encontrados.update(itens)
+            novos = [i for i in itens if i not in _problemas or _problemas[i][0] != _como_esta(i)]
+            if any([_ainda_chega(item, agora) for item in novos]):
+                continue
+            por_nome: dict[str, list[Path]] = {}
+            for item in novos:
+                por_nome.setdefault(item.name, []).append(item)
+            for capitulo in planejar([item.name for item in novos], numeros):
+                _receber(obra_id, pasta, por_nome[capitulo.nome].pop(0), capitulo.numero, capitulo.repetido)
+        for sumiu in (_mudou_em.keys() | _problemas.keys()) - encontrados:
+            _mudou_em.pop(sumiu, None)
+            _problemas.pop(sumiu, None)
+
+
+def _receber(obra_id: int, pasta: Path, item: Path, numero: float, repetido: bool) -> None:
+    global _entraram
+    capitulo_id = mensagem = None
+    _problemas.pop(item, None)
+    if not repetido:
+        try:
+            capitulo_id = _importar(obra_id, item, numero)
+        except NumeroRepetido:
+            repetido = True
+        except ErroImportacao as erro:
+            mensagem = str(erro)
+        except Exception:  # noqa: BLE001  (o disco encheu, por exemplo: não pode ficar tentando sem parar)
+            _log.exception("Não consegui importar %s", item.name)
+            mensagem = "Não consegui abrir este arquivo. Ele pode estar incompleto, ou o disco pode estar cheio."
+    _recentes.appendleft(
+        {
+            "obra_id": obra_id,
+            "nome": item.name,
+            "numero": numero,
+            "capitulo_id": capitulo_id,
+            "estado": "problema" if mensagem else "repetido" if repetido else "entrou",
+            "quando": datetime.now(),
+        }
+    )
+    if mensagem is None:
+        _entraram += capitulo_id is not None
+        if _guardar_original(pasta, item):
+            return
+    _problemas[item] = (_como_esta(item), obra_id, mensagem)  # não tenta de novo enquanto o arquivo for o mesmo
+
+
+def _importar(obra_id: int, item: Path, numero: float) -> int:
+    with tarefas.trabalhando():
+        arquivos = [f for f in item.rglob("*") if f.is_file()] if item.is_dir() else [item]
+        with ExitStack() as abertos:
+            paginas = extrair_paginas(
+                [(str(f.relative_to(item.parent)), abertos.enter_context(f.open("rb"))) for f in arquivos]
+            )
+        with SessionLocal() as db:
+            obra = db.get(Obra, obra_id)
+            if obra is None:
+                raise ErroImportacao("A obra desta pasta não está mais no app.")
+            obra.idioma_original = obra.idioma_original or idioma_de_costume(db)
+            if not obra.site_url and (veio_de := sites.de_onde_veio(item)):
+                obra.site_url = sites.pagina_da_obra(veio_de)
+            capitulo_id = salvar_capitulo(db, obra_id, numero, None, paginas)
+    fila.adicionar([capitulo_id])
+    return capitulo_id
+
+
+def idioma_de_costume(db: Session) -> str:
+    """O idioma da maioria das obras, para uma que ainda não tem."""
+    idiomas = Counter(db.scalars(select(Obra.idioma_original).where(Obra.idioma_original.is_not(None))))
+    return idiomas.most_common(1)[0][0] if idiomas else "en"
+
+
+def _guardar_original(pasta: Path, item: Path) -> bool:
+    destino, vez = pasta / JA_NO_APP / item.name, 2
+    while destino.exists():
+        destino, vez = pasta / JA_NO_APP / f"{item.stem} ({vez}){item.suffix}", vez + 1
+    try:
+        destino.parent.mkdir(exist_ok=True)
+        shutil.move(item, destino)
+    except OSError:
+        _log.warning("Não consegui guardar %s em %s", item.name, JA_NO_APP)
+        return False
+    for acima in item.parents:  # a pasta em que ele veio, se ficou vazia
+        if acima == pasta:
+            break
+        try:
+            acima.rmdir()
+        except OSError:
+            break
+    return True
+
+
+# ---------- Para a tela ----------
+
+def estado() -> dict:
+    with SessionLocal() as db:
+        titulos = dict(db.execute(select(Obra.id, Obra.titulo)).all())
+    return {
+        "pasta": str(raiz()),
+        "entraram": _entraram,
+        "recentes": [{**r, "obra_titulo": titulos[r["obra_id"]]} for r in list(_recentes) if r["obra_id"] in titulos],
+        "problemas": [
+            {"obra_id": obra_id, "obra_titulo": titulos[obra_id], "nome": item.name, "mensagem": mensagem}
+            for item, (_esta, obra_id, mensagem) in list(_problemas.items())
+            if mensagem and obra_id in titulos
+        ],
+    }
+
+
+def comecar_a_olhar() -> None:
+    if not os.environ.get("TRADUTOR_SEM_AJUSTES"):  # nos testes
+        threading.Thread(target=_olhar_sempre, daemon=True).start()
+
+
+def _olhar_sempre() -> None:
+    while True:
+        try:
+            olhar()
+        except Exception:  # noqa: BLE001  (uma pasta aberta em outro programa, por exemplo: olha de novo daqui a pouco)
+            _log.exception("Falha ao olhar a pasta automática")
+        time.sleep(INTERVALO)

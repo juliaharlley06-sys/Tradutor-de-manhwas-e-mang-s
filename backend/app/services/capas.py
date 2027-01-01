@@ -4,14 +4,16 @@ import logging
 import os
 import threading
 from collections import Counter
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
-from app.models.tabelas import Capitulo, Pagina
+from app.models.tabelas import Capitulo, Obra, Pagina
 from app.pipeline.capas import escolher_capa, gravar_capa
+from app.services import catalogo
 from app.services.capitulos import paginas_da_historia, pasta_capitulo
 
 # Sobe quando o jeito de escolher a capa melhora: as capas antigas são feitas de novo ao abrir o app.
@@ -68,6 +70,13 @@ def gerar_capa(capitulo_id: int) -> bool:
             capitulo.capa_pagina_id = pagina_id
         db.commit()
     return escolha is not None
+
+
+def arquivo_da_obra(obra: Obra) -> Path | None:
+    """A capa que ela vê na obra: a que escolheu, a do primeiro capítulo ou a do catálogo."""
+    guardadas = [obra.capa_arquivo, *(c.capa_arquivo for c in obra.capitulos[:1])]
+    caminhos = [*(DATA_DIR / c for c in guardadas if c), catalogo.arquivo_da_capa(obra.catalogo_id)]
+    return next((c for c in caminhos if c is not None and c.is_file()), None)
 
 
 def capitulos_sem_capa() -> list[int]:

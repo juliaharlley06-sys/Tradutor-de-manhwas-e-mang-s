@@ -3,10 +3,23 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import biblioteca, exportacao, fila, insercao, limpeza, processamento, seguranca, textos, traducao
+from app.api import (
+    biblioteca,
+    configuracoes as rotas_das_configuracoes,
+    diario,
+    exportacao,
+    fila,
+    insercao,
+    limpeza,
+    lista,
+    processamento,
+    seguranca,
+    textos,
+    traducao,
+)
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
-from app.services import capas, configuracoes, copias, tarefas
+from app.services import capas, catalogo, configuracoes, copias, pasta_automatica, tarefas
 from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
 
 
@@ -23,6 +36,8 @@ async def lifespan(_app: FastAPI):
     threading.Thread(target=ajustes_em_segundo_plano, daemon=True).start()
     capas.gerar_as_que_faltam()  # capas automáticas dos capítulos (numa thread)
     copias.comecar_a_vigiar()
+    pasta_automatica.comecar_a_olhar()
+    catalogo.comecar_a_conferir()
     yield
 
 
@@ -36,6 +51,9 @@ app.include_router(processamento.router)
 app.include_router(fila.router)
 app.include_router(exportacao.router)
 app.include_router(seguranca.router)
+app.include_router(lista.router)
+app.include_router(diario.router)
+app.include_router(rotas_das_configuracoes.router)
 
 
 @app.get("/api/health")

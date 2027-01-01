@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from typing import Literal
 
@@ -11,6 +11,7 @@ Idioma = Literal["ja", "ko", "zh", "en"]
 class ObraCriar(BaseModel):
     titulo: str = Field(min_length=1, max_length=300)
     idioma_original: Idioma | None = None
+    serie_id: int | None = None  # a obra no catálogo, se ela a escolheu lá
 
 
 class ObraAtualizar(BaseModel):
@@ -18,6 +19,12 @@ class ObraAtualizar(BaseModel):
 
     titulo: str | None = Field(default=None, min_length=1, max_length=300)
     idioma_original: Idioma | None = None
+    # A parte da lista que ela escolheu; null = o app decide.
+    situacao: Literal["quero_ler", "terminei", "tempo"] | None = None
+    site_url: str | None = Field(default=None, max_length=1000)  # vazio ou null tira o link
+    # Para a obra que o catálogo não tem.
+    completa: bool | None = None
+    ultimo_lancado: float | None = Field(default=None, ge=0, le=100000)
 
 
 class CapituloAtualizar(BaseModel):
@@ -25,6 +32,70 @@ class CapituloAtualizar(BaseModel):
 
     numero: float | None = Field(default=None, ge=0, le=100000)
     titulo: str | None = Field(default=None, max_length=300)
+
+
+# ---------- A lista de leitura ----------
+
+class Faixa(BaseModel):
+    """Do capítulo `de` ao capítulo `ate`."""
+
+    de: float
+    ate: float
+
+
+class CapitulosDaLista(Faixa):
+    quantos: int
+    ids: list[int]
+
+
+class CatalogoOut(BaseModel):
+    """A obra no catálogo (MangaUpdates)."""
+
+    titulo: str
+    url: str
+    estado: Literal["completa", "em_andamento", "em_pausa", "cancelada"] | None
+    oficiais: list[str]  # quem a publica em inglês
+
+
+class LeituraOut(BaseModel):
+    """Uma obra na lista de leitura (ver services/lista.py)."""
+
+    situacao: Literal["lendo", "em_dia", "quero_ler", "terminei", "tempo"]
+    situacao_escolhida: bool  # ela escolheu; False = o app decidiu
+    lido_ate: float | None  # None = ainda não começou
+    lido_ate_confirmado: bool  # False = palpite: o capítulo antes do primeiro que ela trouxe para o app
+    com_ela: CapitulosDaLista | None  # já baixados, ainda não lidos
+    para_baixar: CapitulosDaLista | None  # prontos, ainda não baixados
+    em_preparo: int  # no app, ainda sem a tradução pronta
+    ultimo_no_app: float | None
+    faltando: list[Faixa]  # buracos no meio
+    completa: bool | None  # None = não dá para saber
+    ultimo_lancado: float | None  # None = não dá para saber
+    faltam_no_site: int | None  # os que já saíram, depois do último que o app tem
+    faltam_ler: int  # todos os que já saíram e ela não leu
+    novidade: Faixa | None  # saíram e ela ainda não sabe
+    perguntar: bool  # "Você baixou do 27 ao 33. Já leu?"
+    site_url: str | None
+    site_nome: str | None
+    catalogo: CatalogoOut | None
+
+
+class LidoAte(BaseModel):
+    ate: float | None = Field(ge=0, le=100000)  # null = ainda não começou
+
+
+class EscolherNoCatalogo(BaseModel):
+    serie_id: int
+
+
+class ObraDoCatalogo(BaseModel):
+    serie_id: int
+    titulo: str
+    url: str  # a página dela no catálogo
+    tipo: str  # Manga, Manhwa, Manhua…
+    ano: str
+    adulta: bool
+    capa_url: str | None
 
 
 class ObraResumo(BaseModel):
@@ -37,6 +108,7 @@ class ObraResumo(BaseModel):
     total_capitulos: int
     capa_url: str | None  # a capa escolhida; senão a automática do primeiro capítulo
     capa_personalizada: bool = False  # True = a usuária escolheu a capa (dá para voltar à automática)
+    leitura: LeituraOut
 
 
 class CapituloResumo(BaseModel):
@@ -317,3 +389,81 @@ class ApagadoOut(BaseModel):
 
 class Devolveu(BaseModel):
     obra_id: int
+
+
+# ---------- Diário ----------
+
+Carimbo = Literal["amei", "chorei", "ri", "quero_mais", "que_raiva"]
+
+
+class NotaDoDiario(BaseModel):
+    """Uma obra num dia."""
+
+    id: int
+    dia: date
+    obra_id: int | None  # None = a obra não está mais na biblioteca
+    obra_titulo: str
+    capa_url: str | None
+    lidos: list[float]  # números dos capítulos
+    baixados: list[float]  # baixados nesse dia, menos os que ela leu no mesmo dia
+    carimbos: list[Carimbo]
+    terminou: bool
+
+
+class ResumoDoMes(BaseModel):
+    capitulos: int  # lidos
+    dias: int  # com leitura
+    obras: int
+    terminadas: int
+    preferida: str | None  # a obra com mais capítulos lidos no mês
+
+
+class DiarioDoMes(BaseModel):
+    notas: list[NotaDoDiario]  # em ordem de dia
+    resumo: ResumoDoMes
+    primeiro_dia: date | None  # a nota mais antiga do diário inteiro
+
+
+class NotaAtualizar(BaseModel):
+    """Só os campos enviados são alterados."""
+
+    carimbos: list[Carimbo] | None = None
+    dia: date | None = None
+
+
+# ---------- O que o app faz sozinho ----------
+
+class ChegouNaPasta(BaseModel):
+    obra_id: int
+    obra_titulo: str
+    nome: str  # do arquivo (ou da pasta)
+    numero: float
+    capitulo_id: int | None
+    estado: Literal["entrou", "repetido", "problema"]
+    quando: datetime
+
+
+class ProblemaNaPasta(BaseModel):
+    obra_id: int
+    obra_titulo: str
+    nome: str
+    mensagem: str
+
+
+class PastaAutomatica(BaseModel):
+    pasta: str
+    entraram: int  # quantos capítulos desde que o app abriu (quando muda, a biblioteca mudou)
+    recentes: list[ChegouNaPasta]  # do mais novo para o mais antigo
+    problemas: list[ProblemaNaPasta]  # o que está na pasta e não entrou
+
+
+class Opcoes(BaseModel):
+    """O que ela pode desligar."""
+
+    catalogo: bool  # procurar as obras na internet
+    pasta_automatica: bool
+
+
+class OpcoesAtualizar(BaseModel):
+    catalogo: bool | None = None
+    pasta_automatica: bool | None = None

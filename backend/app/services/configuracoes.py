@@ -38,6 +38,18 @@ def apagar_chave_do_claude() -> None:
             _gravar({nome: valor for nome, valor in dados.items() if nome not in ("chave_claude", "motor_traducao")})
 
 
+def opcao(nome: str) -> bool:
+    """O que o app faz sozinho e ela pode desligar: "catalogo" (procurar as obras na internet) e "pasta_automatica"."""
+    return bool(_ler().get("opcoes", {}).get(nome, True))
+
+
+def escolher_opcao(nome: str, ligada: bool) -> None:
+    with _trava:
+        dados = _ler()
+        dados.setdefault("opcoes", {})[nome] = ligada
+        _gravar(dados)
+
+
 def versao_feita(nome: str) -> int:
     """Versão de um ajuste automático já aplicado aos dados (0 = nunca)."""
     return int(_ler().get("versoes", {}).get(nome, 0))

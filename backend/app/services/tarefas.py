@@ -9,7 +9,8 @@ concluída: a mensagem final da etapa é guardada para o resumo do fim.
 
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 
 from app.pipeline.importacao import ErroImportacao
@@ -41,7 +42,7 @@ class Tarefa:
 _tarefas: dict[str, Tarefa] = {}
 _trava = threading.Lock()
 _capitulos_ocupados: set[int] = set()
-_rodando = 0  # tarefas rodando agora (em `executar`)
+_rodando = 0  # trabalhos rodando agora (ver `trabalhando`)
 
 
 def obter(tarefa_id: str) -> dict | None:
@@ -70,6 +71,19 @@ def em_andamento() -> int:
         return _rodando
 
 
+@contextmanager
+def trabalhando() -> Iterator[None]:
+    """O app está ocupado: quem for fechar é avisado."""
+    global _rodando
+    with _trava:
+        _rodando += 1
+    try:
+        yield
+    finally:
+        with _trava:
+            _rodando -= 1
+
+
 def capitulo_ocupado(capitulo_id: int) -> bool:
     with _trava:
         return capitulo_id in _capitulos_ocupados
@@ -91,11 +105,9 @@ def criar(capitulo_id: int | None = None) -> str:
 def executar(tarefa_id: str, trabalho: Callable[[str], None], capitulo_id: int | None = None) -> None:
     """Roda `trabalho(tarefa_id)` aqui mesmo. Erros do tipo ErroImportacao viram mensagem amigável;
     outros viram uma mensagem genérica (e seguem adiante)."""
-    global _rodando
-    with _trava:
-        _rodando += 1
     try:
-        trabalho(tarefa_id)
+        with trabalhando():
+            trabalho(tarefa_id)
     except ErroImportacao as erro:
         atualizar(tarefa_id, estado="erro", erro=str(erro))
     except Exception:  # noqa: BLE001
@@ -103,9 +115,7 @@ def executar(tarefa_id: str, trabalho: Callable[[str], None], capitulo_id: int |
         raise
     finally:
         with _trava:
-            _rodando -= 1
-            if capitulo_id is not None:
-                _capitulos_ocupados.discard(capitulo_id)
+            _capitulos_ocupados.discard(capitulo_id)
 
 
 def iniciar(trabalho: Callable[[str], None], capitulo_id: int | None = None) -> str:

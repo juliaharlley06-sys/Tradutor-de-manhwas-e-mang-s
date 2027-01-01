@@ -1,6 +1,18 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -18,6 +30,23 @@ class Obra(Base):
     capa_arquivo: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # O grupo de tradução, aprendido nos créditos (ver propaganda.aprender_grupo): {"nomes": […], "sites": […]}.
     grupo_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+
+    # A lista de leitura (ver services/lista.py).
+    # A parte da lista que ela escolheu: "quero_ler", "terminei" ou "tempo" (deu um tempo). None = o app decide.
+    situacao: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    lido_ate: Mapped[float | None] = mapped_column(Float, nullable=True)  # None = ela ainda não disse
+    perguntar_em: Mapped[date | None] = mapped_column(Date, nullable=True)  # "Já leu?" só volta nesse dia
+    site_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)  # onde ela pega os capítulos
+    # Escritos por ela, para a obra que o catálogo não tem.
+    completa: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ultimo_lancado: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # A obra no catálogo (ver services/catalogo.py), o que ele disse e quando.
+    catalogo_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    catalogo_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    catalogo_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    novidade_vista: Mapped[float | None] = mapped_column(Float, nullable=True)  # último lançamento que ela já sabe
+    # A pasta da obra na pasta automática (ver services/pasta_automatica.py).
+    pasta_nome: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     capitulos: Mapped[list["Capitulo"]] = relationship(
         back_populates="obra",
@@ -69,6 +98,7 @@ class Capitulo(Base):
     capa_arquivo: Mapped[str | None] = mapped_column(String(500), nullable=True)
     capa_pagina_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # página de onde veio
     capa_regra: Mapped[int] = mapped_column(Integer, default=0)  # services.capas.REGRA_CAPA de quando foi feita
+    baixado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # quando ela o baixou para ler
 
     obra: Mapped[Obra] = relationship(back_populates="capitulos")
     paginas: Mapped[list["Pagina"]] = relationship(
@@ -156,3 +186,20 @@ class Bloco(Base):
     motor_traducao: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     pagina: Mapped[Pagina] = relationship(back_populates="blocos")
+
+
+class Diario(Base):
+    """Uma obra num dia do diário: os capítulos que ela leu, os que baixou para ler e os carimbos. Continua aqui quando
+    a obra é apagada (por isso o título, e não uma chave estrangeira)."""
+
+    __tablename__ = "diario"
+    __table_args__ = (UniqueConstraint("dia", "obra_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dia: Mapped[date] = mapped_column(Date)
+    obra_id: Mapped[int] = mapped_column(Integer, index=True)
+    obra_titulo: Mapped[str] = mapped_column(String(300))
+    lidos_json: Mapped[str] = mapped_column(Text, default="[]")  # números dos capítulos
+    baixados_json: Mapped[str] = mapped_column(Text, default="[]")
+    carimbos_json: Mapped[str] = mapped_column(Text, default="[]")
+    terminou: Mapped[bool] = mapped_column(Boolean, default=False)  # leu o último capítulo nesse dia

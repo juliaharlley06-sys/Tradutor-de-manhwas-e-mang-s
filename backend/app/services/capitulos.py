@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import DATA_DIR, OBRAS_DIR
-from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
+from app.models.tabelas import Bloco, Capitulo, Diario, Obra, Pagina
 from app.pipeline import ia_local
 from app.pipeline.importacao import PaginaExtraida
 from app.pipeline.marcas import (
@@ -104,11 +104,13 @@ _trava_das_pastas = threading.Lock()
 
 def reservar_pasta(db: Session, obra_id: int | None = None) -> int:
     """O id de uma obra nova (com `obra_id`, de um capítulo novo dela), já com a pasta criada. O SQLite daria de novo o
-    número do último que foi apagado, e a pasta dele continua no disco, com as imagens (ver apagados.py)."""
+    número do último que foi apagado, e a pasta dele continua no disco, com as imagens (ver apagados.py). O número de uma
+    obra também não pode ser o de uma que está no diário."""
     tabela, pastas = (Obra, "*") if obra_id is None else (Capitulo, "*/capitulos/*")
     with _trava_das_pastas:
         no_disco = [int(p.name) for p in OBRAS_DIR.glob(pastas) if p.name.isdigit()]
-        novo = max(db.scalar(select(func.max(tabela.id))) or 0, *no_disco, 0) + 1
+        no_diario = db.scalar(select(func.max(Diario.obra_id))) if obra_id is None else None
+        novo = max(db.scalar(select(func.max(tabela.id))) or 0, no_diario or 0, *no_disco) + 1
         (pasta_obra(novo) if obra_id is None else pasta_capitulo(obra_id, novo)).mkdir(parents=True)
     return novo
 

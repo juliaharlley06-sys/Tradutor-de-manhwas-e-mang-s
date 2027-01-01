@@ -2,6 +2,7 @@
 
 import io
 import json
+import shutil
 import sqlite3
 from typing import Literal
 
@@ -18,9 +19,10 @@ from app.models import schemas
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline.limpeza import parece_desenho, sera_apagado
 from app.pipeline.marcas import e_marca_dagua
-from app.pipeline import download_url
+from app.pipeline import download_url, sites
+from app.pipeline.catalogo import CatalogoFora, Serie
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
-from app.services import apagados, tarefas, tempo
+from app.services import apagados, capas, catalogo, diario, lista, pasta_automatica, tarefas, tempo
 from app.services.exportacao import arquivo_da_pagina
 from app.services.capitulos import (
     NumeroRepetido,
@@ -182,7 +184,7 @@ def _capa_capitulo(capitulo: Capitulo, paginas: list[Pagina]) -> str | None:
     return _url_imagem(paginas[0]) if paginas else None
 
 
-def _capa_obra(obra: Obra) -> str | None:
+def capa_da_obra_url(obra: Obra) -> str | None:
     versao = _versao_do_arquivo(obra.capa_arquivo)
     if versao is not None:
         return f"/api/obras/{obra.id}/capa?v={versao}"
@@ -190,7 +192,46 @@ def _capa_obra(obra: Obra) -> str | None:
         paginas = paginas_da_historia(capitulo)
         if paginas:
             return _capa_capitulo(capitulo, paginas)
+    if catalogo.arquivo_da_capa(obra.catalogo_id):
+        return f"/api/catalogo/{obra.catalogo_id}/capa"
     return None
+
+
+def _na_lista(capitulos: list[Capitulo]) -> schemas.CapitulosDaLista | None:
+    if not capitulos:
+        return None
+    numeros = [c.numero for c in capitulos]
+    return schemas.CapitulosDaLista(
+        quantos=len(capitulos), de=min(numeros), ate=max(numeros), ids=[c.id for c in capitulos]
+    )
+
+
+def _leitura(obra: Obra) -> schemas.LeituraOut:
+    leitura = lista.ler(obra)
+    no_catalogo = json.loads(obra.catalogo_json) if obra.catalogo_json else None
+    nao_lidos = [*leitura.com_ela, *leitura.para_baixar, *leitura.em_preparo]
+    return schemas.LeituraOut(
+        situacao=leitura.situacao,
+        situacao_escolhida=obra.situacao is not None,
+        lido_ate=None if leitura.lido_ate == lista.NADA else leitura.lido_ate,
+        lido_ate_confirmado=obra.lido_ate is not None,
+        com_ela=_na_lista(leitura.com_ela),
+        para_baixar=_na_lista(leitura.para_baixar),
+        em_preparo=len(leitura.em_preparo),
+        ultimo_no_app=leitura.ultimo_no_app,
+        faltando=[schemas.Faixa(de=de, ate=ate) for de, ate in leitura.faltando],
+        completa=leitura.completa,
+        ultimo_lancado=leitura.ultimo_lancado,
+        faltam_no_site=leitura.faltam_no_site,
+        faltam_ler=len(nao_lidos) + sum(ate - de + 1 for de, ate in leitura.faltando) + (leitura.faltam_no_site or 0),
+        novidade=schemas.Faixa(de=leitura.novidade[0], ate=leitura.novidade[1]) if leitura.novidade else None,
+        perguntar=leitura.perguntar,
+        site_url=obra.site_url,
+        site_nome=sites.nome_do_site(obra.site_url) if obra.site_url else None,
+        catalogo=schemas.CatalogoOut(**{campo: no_catalogo[campo] for campo in schemas.CatalogoOut.model_fields})
+        if no_catalogo
+        else None,
+    )
 
 
 def obra_resumo(obra: Obra) -> schemas.ObraResumo:
@@ -200,8 +241,9 @@ def obra_resumo(obra: Obra) -> schemas.ObraResumo:
         idioma_original=obra.idioma_original,
         criado_em=obra.criado_em,
         total_capitulos=len(obra.capitulos),
-        capa_url=_capa_obra(obra),
+        capa_url=capa_da_obra_url(obra),
         capa_personalizada=_versao_do_arquivo(obra.capa_arquivo) is not None,
+        leitura=_leitura(obra),
     )
 
 
@@ -232,6 +274,13 @@ def _carregar_capitulo(db: Session, capitulo_id: int) -> Capitulo:
     return capitulo
 
 
+def buscar_no_catalogo(serie_id: int) -> Serie:
+    try:
+        return catalogo.buscar(serie_id)
+    except CatalogoFora as erro:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(erro)) from erro
+
+
 # ---------- Obras ----------
 
 @router.get("/obras", response_model=list[schemas.ObraResumo])
@@ -246,7 +295,10 @@ def listar_obras(db: Session = Depends(get_db)):
 
 @router.post("/obras", response_model=schemas.ObraResumo, status_code=status.HTTP_201_CREATED)
 def criar_obra(dados: schemas.ObraCriar, db: Session = Depends(get_db)):
+    serie = buscar_no_catalogo(dados.serie_id) if dados.serie_id is not None else None  # antes de criar: pode falhar
     obra = Obra(id=reservar_pasta(db), titulo=dados.titulo.strip(), idioma_original=dados.idioma_original)
+    if serie is not None:
+        catalogo.ligar(obra, serie)
     db.add(obra)
     db.commit()
     return obra_resumo(_carregar_obra(db, obra.id))
@@ -266,8 +318,16 @@ def atualizar_obra(obra_id: int, dados: schemas.ObraAtualizar, db: Session = Dep
     obra = _carregar_obra(db, obra_id)
     if dados.titulo is not None:
         obra.titulo = dados.titulo.strip()
-    if "idioma_original" in dados.model_fields_set:
-        obra.idioma_original = dados.idioma_original
+    enviados = dados.model_fields_set
+    for campo in ("idioma_original", "completa", "ultimo_lancado"):
+        if campo in enviados:
+            setattr(obra, campo, getattr(dados, campo))
+    if "site_url" in enviados:
+        obra.site_url = sites.arrumar(dados.site_url) if (dados.site_url or "").strip() else None
+        if obra.site_url is None and (dados.site_url or "").strip():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Isto não parece o link de um site.")
+    if "situacao" in enviados:
+        lista.escolher_situacao(db, obra, dados.situacao)
     db.commit()
     return obra_resumo(obra)
 
@@ -348,12 +408,25 @@ def _guardar_antes_de_apagar(obra_id: int, capitulo_id: int | None = None) -> sc
 
 
 @router.delete("/obras/{obra_id}", response_model=schemas.Apagou)
-def apagar_obra(obra_id: int, db: Session = Depends(get_db)):
-    """Sai da biblioteca e fica guardada por um tempo (ver services/apagados.py)."""
+def apagar_obra(obra_id: int, manter_na_lista: bool = False, db: Session = Depends(get_db)):
+    """Sai da biblioteca e fica guardada por um tempo (ver services/apagados.py). Com `manter_na_lista`, só os capítulos
+    saem: a obra continua na lista de leitura."""
     obra = _carregar_obra(db, obra_id)
     guardada = _guardar_antes_de_apagar(obra_id)
-    db.delete(obra)
+    capa = capas.arquivo_da_obra(obra)
+    lista.vao_sair(db, obra, obra.capitulos)
+    if manter_na_lista:
+        obra.lido_ate = lista.lido_ate(obra)  # o palpite vem dos capítulos
+        if not obra.capa_arquivo and capa is not None and capa != catalogo.arquivo_da_capa(obra.catalogo_id):
+            obra.capa_arquivo = shutil.copy2(capa, pasta_obra(obra_id) / capa.name).relative_to(DATA_DIR).as_posix()
+        for capitulo in list(obra.capitulos):
+            db.delete(capitulo)
+    else:
+        diario.guardar_capa(db, obra, capa)
+        db.delete(obra)
     db.commit()
+    if not manter_na_lista:
+        pasta_automatica.tirar_pasta_vazia(obra)
     return guardada
 
 
@@ -411,6 +484,9 @@ def importar_capitulo_por_link(obra_id: int, dados: schemas.ImportarPorLink, db:
         paginas, aviso = download_url.baixar_paginas(urls, ao_progredir)
         tarefas.atualizar(tarefa_id, etapa="Guardando as páginas na biblioteca…")
         with SessionLocal() as sessao:
+            obra = sessao.get(Obra, obra_id)
+            if obra is not None and not obra.site_url:
+                obra.site_url = sites.pagina_da_obra(urls[0])
             try:
                 capitulo_id = salvar_capitulo(sessao, obra_id, dados.numero, dados.titulo, paginas)
             except NumeroRepetido as erro:
@@ -501,6 +577,7 @@ def apagar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
     """Sai da biblioteca e fica guardado por um tempo (ver services/apagados.py)."""
     capitulo = _carregar_capitulo(db, capitulo_id)
     guardado = _guardar_antes_de_apagar(capitulo.obra_id, capitulo_id)
+    lista.vao_sair(db, capitulo.obra, [capitulo])
     db.delete(capitulo)
     db.commit()
     return guardado
