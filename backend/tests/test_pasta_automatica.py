@@ -219,6 +219,43 @@ def test_o_que_nao_e_capitulo_fica_onde_esta(client):
     assert client.get("/api/pasta-automatica").json()["problemas"] == []
 
 
+def test_imagens_soltas_avisam_ate_ela_arrumar(client):
+    obra_id, pasta = _obra(client)
+    for i in range(3):
+        (pasta / f"{i}.png").write_bytes(_png(300 + i, 400))
+    _cbz(pasta / "Cap 2.cbz")
+    _esperar()
+    assert _capitulos(obra_id) == {2: 2}
+    problema = client.get("/api/pasta-automatica").json()["problemas"]
+    assert [(p["nome"], p["obra_id"]) for p in problema] == [("A obra", obra_id)] and "soltas" in problema[0]["mensagem"]
+
+    (pasta / "Cap 3").mkdir()
+    for i in range(3):
+        (pasta / f"{i}.png").rename(pasta / "Cap 3" / f"{i}.png")
+    _esperar(QUIETA)
+    assert _capitulos(obra_id) == {2: 2, 3: 3}
+    assert client.get("/api/pasta-automatica").json()["problemas"] == []
+
+
+def test_arquivo_que_o_app_nao_abre_avisa(client):
+    obra_id, pasta = _obra(client)
+    (pasta / "Cap 1.cbr").write_bytes(b"Rar!")
+    _esperar()
+    assert _capitulos(obra_id) == {} and _nomes(pasta) == ["Cap 1.cbr"]
+    assert "CBZ, ZIP ou PDF" in client.get("/api/pasta-automatica").json()["problemas"][0]["mensagem"]
+
+
+def test_arquivo_vazio_espera_mais(client):
+    """O Firefox cria o arquivo vazio e só põe o capítulo nele quando acaba de baixar."""
+    obra_id, pasta = _obra(client)
+    (pasta / "Cap 1.cbz").touch()
+    _esperar(QUIETA - 1)
+    assert client.get("/api/pasta-automatica").json()["problemas"] == []
+    _cbz(pasta / "Cap 1.cbz")
+    _esperar(QUIETA + QUIETO)
+    assert _capitulos(obra_id) == {1: 2}
+
+
 def test_capitulo_que_ja_esta_no_app(client):
     obra_id, pasta = _obra(client)
     for paginas in (2, 3):

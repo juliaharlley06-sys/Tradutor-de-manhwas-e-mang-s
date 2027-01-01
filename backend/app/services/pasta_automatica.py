@@ -1,8 +1,8 @@
 """A pasta automática: em Documentos\\Tradutor de Manhwas, cada obra da lista tem a sua. O capítulo que ela salva ali entra
 sozinho na biblioteca e na fila, e o arquivo vai para "Já no app", dentro da mesma pasta (nada dela é apagado).
 
-Serve CBZ, ZIP, PDF ou uma pasta com as imagens de um capítulo. Imagens soltas na pasta da obra não entram: não dá para
-saber de que capítulo são.
+Serve CBZ, ZIP, PDF ou uma pasta com as imagens de um capítulo. Imagens soltas na pasta da obra não entram, porque não dá
+para saber de que capítulo são. O que ela põe ali e não entra aparece como problema, com o motivo.
 """
 
 import logging
@@ -38,7 +38,9 @@ from app.services.exportacao import nome_de_arquivo
 JA_NO_APP = "Já no app"
 INTERVALO = 4.0  # segundos entre uma olhada e outra
 QUIETO = 8.0  # segundos sem mudar para um arquivo ser dado como inteiro
-QUIETA = 60.0  # para uma pasta de imagens, que chegam uma a uma
+QUIETA = 60.0  # para uma pasta de imagens, que chegam uma a uma, e um arquivo vazio (o Firefox o cria antes de baixar)
+NAO_ABREM = {".rar", ".cbr", ".7z", ".cb7"}
+SOLTAS = 3  # imagens: menos que isso pode ser só uma capa que ela guardou
 TAMANHO_DO_NOME = 60  # o Windows só aceita caminhos de 260 letras
 
 _mudou_em: dict[Path, tuple[tuple, float]] = {}  # cada capítulo que está nas pastas: como é e desde quando
@@ -122,7 +124,7 @@ def _capitulos_em(pasta: Path, nivel: int = 0) -> Iterator[Path]:
                 yield item
             elif nivel < 2:
                 yield from _capitulos_em(item, nivel + 1)
-        elif item.suffix.lower() in EXTENSOES_ARQUIVO | {".pdf"}:
+        elif item.suffix.lower() in EXTENSOES_ARQUIVO | {".pdf"} | NAO_ABREM:
             yield item
 
 
@@ -139,7 +141,7 @@ def _ainda_chega(item: Path, agora: float) -> bool:
     if esta != antes:
         _mudou_em[item] = (esta, agora)
         return True
-    if agora - desde < (QUIETA if item.is_dir() else QUIETO):
+    if agora - desde < (QUIETA if item.is_dir() or not item.stat().st_size else QUIETO):
         return True
     try:
         item.rename(item)
@@ -166,6 +168,9 @@ def olhar(agora: float | None = None) -> None:
         for obra_id, pasta, numeros in obras:
             itens = list(_capitulos_em(pasta))
             encontrados.update(itens)
+            if len(_imagens(pasta)) >= SOLTAS:
+                encontrados.add(pasta)
+                _problemas[pasta] = ((), obra_id, "Tem imagens soltas aqui. Ponha as de cada capítulo numa pasta com o número dele.")
             novos = [i for i in itens if i not in _problemas or _problemas[i][0] != _como_esta(i)]
             if any([_ainda_chega(item, agora) for item in novos]):
                 continue
