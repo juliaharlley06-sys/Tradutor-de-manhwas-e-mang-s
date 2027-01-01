@@ -10,7 +10,7 @@ Idioma = Literal["ja", "ko", "zh", "en"]
 
 class ObraCriar(BaseModel):
     titulo: str = Field(min_length=1, max_length=300)
-    idioma_original: Idioma | None = None
+    idioma_original: Idioma | None = None  # sem ele, o idioma de costume
     serie_id: int | None = None  # a obra no catálogo, se ela a escolheu lá
 
 

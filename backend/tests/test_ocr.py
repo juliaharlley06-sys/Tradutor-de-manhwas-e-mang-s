@@ -278,8 +278,7 @@ def _esperar(client, tarefa_id):
 
 def test_ler_texto_do_capitulo_e_revisar(leitor_falso):
     with TestClient(app) as client:
-        obra = client.post("/api/obras", json={"titulo": "OCR"}).json()
-        assert obra["idioma_original"] is None
+        obra = client.post("/api/obras", json={"titulo": "OCR", "idioma_original": None}).json()
         capitulo = client.post(
             f"/api/obras/{obra['id']}/capitulos",
             files=[("arquivos", (f"{n}.png", _png(300, 400 + n), "image/png")) for n in (1, 2)],

@@ -113,6 +113,14 @@ def test_ler_tudo_do_app_deixa_em_dia(client):
     assert (leitura["situacao"], leitura["lido_ate_confirmado"], leitura["para_baixar"]) == ("em_dia", True, None)
 
 
+def test_obra_nova_ja_comeca_com_o_idioma_de_costume(client):
+    nova = lambda **dados: client.post("/api/obras", json={"titulo": "Obra", **dados}).json()["idioma_original"]  # noqa: E731
+    assert nova() is None  # a primeira: o app pergunta
+    for idioma in ("ja", "en", "en"):
+        nova(idioma_original=idioma)
+    assert [nova(), nova(idioma_original="ko"), nova(idioma_original=None)] == ["en", "ko", None]
+
+
 def test_dados_escritos_por_ela_quando_o_catalogo_nao_tem_a_obra(client):
     obra_id = _obra(client, 1, 2)
     client.patch(f"/api/obras/{obra_id}", json={"completa": True, "ultimo_lancado": 5})

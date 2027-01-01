@@ -129,7 +129,7 @@ function JanelaLerTexto({
           }}
         >
           <p className="text-[0.95rem] leading-relaxed text-cacau">
-            Antes de começar, me conte em que idioma esta obra foi escrita. Assim eu sei como ler os balões.
+            Antes de começar, me conte em que idioma estão as páginas. Assim eu sei como ler os balões.
           </p>
           <div className="mt-4">
             <EscolhaIdioma valor={idioma} aoEscolher={setIdioma} />

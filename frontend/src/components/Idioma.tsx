@@ -1,4 +1,4 @@
-// Escolha do idioma original da obra (japonês, coreano, chinês ou inglês).
+// Escolha do idioma das páginas da obra (japonês, coreano, chinês ou inglês).
 import { useEffect, useId, useState } from "react";
 import { mensagemDeErro } from "../api/cliente";
 import { useDefinirIdioma } from "../api/consultas";
@@ -30,7 +30,7 @@ export function SeletorIdioma({ obraId, idioma }: { obraId: number; idioma: Idio
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <label htmlFor={id} className="sr-only">
-        Idioma original da obra
+        Idioma das páginas
       </label>
       <span className="relative inline-flex items-center">
         <IconeIdioma tamanho={15} className="pointer-events-none absolute left-3 text-rosa-escuro" />
@@ -39,7 +39,7 @@ export function SeletorIdioma({ obraId, idioma }: { obraId: number; idioma: Idio
           value={idioma}
           disabled={definir.isPending}
           onChange={(e) => definir.mutate(e.target.value as Idioma)}
-          title="Idioma original da obra"
+          title="Idioma das páginas"
           className="h-8 cursor-pointer appearance-none rounded-full border border-borda bg-white pr-8 pl-8 text-sm text-espresso transition-colors hover:border-peonia hover:bg-rosa-bebe disabled:cursor-wait disabled:opacity-60"
         >
           {IDIOMAS.map((opcao) => (
@@ -80,9 +80,9 @@ export function ConviteIdioma({ obraId }: { obraId: number }) {
         <span aria-hidden="true" className="mr-1.5 text-rosa-escuro">
           ⋆
         </span>
-        Em que idioma esta obra foi escrita?
+        Em que idioma estão as páginas?
       </h2>
-      <p className="mt-0.5 text-sm text-cacau">Escolha uma opção para eu saber como ler os textos das páginas.</p>
+      <p className="mt-0.5 text-sm text-cacau">O dos capítulos que você baixa do site, antes da tradução. Assim eu sei como ler os textos.</p>
       <div role="group" aria-labelledby={idTitulo} className="mt-3 flex flex-wrap gap-2">
         {IDIOMAS.map((opcao) => (
           <button
@@ -118,7 +118,7 @@ export function EscolhaIdioma({
   valor,
   aoEscolher,
   desabilitado = false,
-  rotulo = "Idioma original",
+  rotulo = "Idioma das páginas",
 }: {
   valor: Idioma | null;
   aoEscolher: (idioma: Idioma) => void;

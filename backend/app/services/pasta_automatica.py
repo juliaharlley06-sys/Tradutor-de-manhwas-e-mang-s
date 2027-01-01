@@ -11,7 +11,7 @@ import shutil
 import threading
 import time
 import winreg
-from collections import Counter, deque
+from collections import deque
 from collections.abc import Iterator
 from contextlib import ExitStack
 from datetime import datetime
@@ -31,7 +31,7 @@ from app.pipeline.importacao import (
     ordem_natural,
 )
 from app.pipeline.lote import planejar
-from app.services import configuracoes, fila, tarefas
+from app.services import configuracoes, fila, lista, tarefas
 from app.services.capitulos import NumeroRepetido, salvar_capitulo
 from app.services.exportacao import nome_de_arquivo
 
@@ -226,18 +226,12 @@ def _importar(obra_id: int, item: Path, numero: float) -> int:
             obra = db.get(Obra, obra_id)
             if obra is None:
                 raise ErroImportacao("A obra desta pasta não está mais no app.")
-            obra.idioma_original = obra.idioma_original or idioma_de_costume(db)
+            obra.idioma_original = obra.idioma_original or lista.idioma_de_costume(db) or "en"
             if not obra.site_url and (veio_de := sites.de_onde_veio(item)):
                 obra.site_url = sites.pagina_da_obra(veio_de)
             capitulo_id = salvar_capitulo(db, obra_id, numero, None, paginas)
     fila.adicionar([capitulo_id])
     return capitulo_id
-
-
-def idioma_de_costume(db: Session) -> str:
-    """O idioma da maioria das obras, para uma que ainda não tem."""
-    idiomas = Counter(db.scalars(select(Obra.idioma_original).where(Obra.idioma_original.is_not(None))))
-    return idiomas.most_common(1)[0][0] if idiomas else "en"
 
 
 def _guardar_original(pasta: Path, item: Path) -> bool:

@@ -193,12 +193,12 @@ function JanelaProcessar({
             {pedirIdioma && (
               <div className="mt-5">
                 <p aria-hidden="true" className="mb-2 text-sm font-medium text-espresso">
-                  Em que idioma esta obra foi escrita?
+                  Em que idioma estão as páginas?
                 </p>
                 <EscolhaIdioma
                   valor={idioma}
                   aoEscolher={setIdioma}
-                  rotulo="Em que idioma esta obra foi escrita?"
+                  rotulo="Em que idioma estão as páginas?"
                 />
               </div>
             )}

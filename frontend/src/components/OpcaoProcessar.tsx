@@ -45,9 +45,9 @@ export function OpcaoProcessar({
       {marcado && pedirIdioma && (
         <div className="mt-3 sm:pl-7.5">
           <p aria-hidden="true" className="mb-2 text-sm font-medium text-espresso">
-            Em que idioma esta obra foi escrita?
+            Em que idioma estão as páginas?
           </p>
-          <EscolhaIdioma valor={idioma} aoEscolher={aoEscolherIdioma} rotulo="Em que idioma esta obra foi escrita?" />
+          <EscolhaIdioma valor={idioma} aoEscolher={aoEscolherIdioma} rotulo="Em que idioma estão as páginas?" />
           {erroIdioma && (
             <p role="alert" className="mt-1.5 text-[0.8rem] font-medium text-rosa-escuro">
               {erroIdioma}

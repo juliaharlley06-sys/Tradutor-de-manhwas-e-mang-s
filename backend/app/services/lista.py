@@ -10,6 +10,7 @@ tempo" depende de ela escolher.
 """
 
 import json
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from math import ceil, floor
@@ -59,6 +60,12 @@ def pronto(capitulo: Capitulo) -> bool:
 
     paginas = paginas_da_historia(capitulo)
     return bool(paginas) and all(em_dia(p) for p in paginas)
+
+
+def idioma_de_costume(db: Session) -> str | None:
+    """O idioma das páginas que ela costuma baixar (o da maioria das obras), para uma obra nova já começar com ele."""
+    idiomas = Counter(db.scalars(select(Obra.idioma_original).where(Obra.idioma_original.is_not(None))))
+    return idiomas.most_common(1)[0][0] if idiomas else None
 
 
 def lido_ate(obra: Obra) -> float:

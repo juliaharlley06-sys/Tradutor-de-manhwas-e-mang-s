@@ -297,7 +297,8 @@ def listar_obras(db: Session = Depends(get_db)):
 @router.post("/obras", response_model=schemas.ObraResumo, status_code=status.HTTP_201_CREATED)
 def criar_obra(dados: schemas.ObraCriar, db: Session = Depends(get_db)):
     serie = buscar_no_catalogo(dados.serie_id) if dados.serie_id is not None else None  # antes de criar: pode falhar
-    obra = Obra(id=reservar_pasta(db), titulo=dados.titulo.strip(), idioma_original=dados.idioma_original)
+    idioma = dados.idioma_original if "idioma_original" in dados.model_fields_set else lista.idioma_de_costume(db)
+    obra = Obra(id=reservar_pasta(db), titulo=dados.titulo.strip(), idioma_original=idioma)
     if serie is not None:
         catalogo.ligar(obra, serie)
     db.add(obra)

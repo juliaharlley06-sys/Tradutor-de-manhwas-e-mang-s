@@ -1,6 +1,6 @@
 // Tipos das respostas da API do backend (datas em texto ISO).
 
-/** Idioma original da obra: japonês, coreano, chinês ou inglês. */
+/** O idioma das páginas que ela baixa, e não o do país da obra: um manhwa pode vir em inglês. */
 export type Idioma = "ja" | "ko" | "zh" | "en";
 
 export interface ObraResumo {
