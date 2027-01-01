@@ -73,7 +73,8 @@ def test_a_chave_do_claude_e_apagada_ao_abrir(sem_configuracoes):
     """O app já teve a opção de traduzir com o Claude. Sem ela, a chave guardada não pode ficar no computador."""
     configuracoes._gravar({"chave_claude": "sk-ant-de-mentira", "motor_traducao": "claude", "versoes": {"textos": 1}})
     with TestClient(app) as client:
-        assert configuracoes._ler() == {"versoes": {"textos": 1}}
+        dados = configuracoes._ler()
+        assert dados.keys() == {"versoes"} and dados["versoes"]["textos"] == 1
         assert client.get("/api/configuracoes/ia").status_code == 404
 
 

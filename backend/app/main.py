@@ -14,13 +14,21 @@ from app.api import (
     lista,
     processamento,
     seguranca,
+    sites,
     textos,
     traducao,
 )
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
-from app.services import capas, catalogo, configuracoes, copias, pasta_automatica, tarefas
+from app.services import capas, catalogo, configuracoes, copias, meus_sites, no_ipad, no_site, pasta_automatica, tarefas
 from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
+
+
+def _depois_de_abrir() -> None:
+    """Propaganda repetida, traduções antigas e a fila que ficou. Os capítulos só vão para o iPad depois: os ajustes tiram
+    páginas e conferem a ordem delas."""
+    ajustes_em_segundo_plano()
+    no_ipad.olhar_sempre()
 
 
 @asynccontextmanager
@@ -29,15 +37,16 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     migrar()
     configuracoes.apagar_chave_do_claude()
+    meus_sites.comecar_a_lista()
     if recuperou:
         copias.acertar_imagens()
     rever_paginas_limpas_com_regra_antiga()
-    # Propaganda repetida, traduções antigas e a fila que ficou: numa thread, sem atrasar a abertura.
-    threading.Thread(target=ajustes_em_segundo_plano, daemon=True).start()
+    threading.Thread(target=_depois_de_abrir, daemon=True).start()
     capas.gerar_as_que_faltam()  # capas automáticas dos capítulos (numa thread)
     copias.comecar_a_vigiar()
     pasta_automatica.comecar_a_olhar()
     catalogo.comecar_a_conferir()
+    no_site.comecar_a_olhar()
     yield
 
 
@@ -52,6 +61,7 @@ app.include_router(fila.router)
 app.include_router(exportacao.router)
 app.include_router(seguranca.router)
 app.include_router(lista.router)
+app.include_router(sites.router)
 app.include_router(diario.router)
 app.include_router(rotas_das_configuracoes.router)
 

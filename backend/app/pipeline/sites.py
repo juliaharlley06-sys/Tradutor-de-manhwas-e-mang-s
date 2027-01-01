@@ -4,12 +4,12 @@ import re
 from pathlib import Path
 from urllib.parse import unquote, urlparse, urlunparse
 
-_CAPITULO = r"(?:chapter|chap|ch|cap[ií]tulo|cap|episode|ep)"
+CAPITULO = r"(?:chapter|chap|ch|cap[ií]tulo|cap|episode|ep)"
 # Um pedaço do endereço que é só o capítulo: "chapter-12", "12", "ch_12-5".
-_SO_O_CAPITULO = re.compile(rf"(?:{_CAPITULO}[-_ .]*)?\d+(?:[-_.]\d+)*(?:\.html?)?", re.IGNORECASE)
+_SO_O_CAPITULO = re.compile(rf"(?:{CAPITULO}[-_ .]*)?\d+(?:[-_.]\d+)*(?:\.html?)?", re.IGNORECASE)
 _ARQUIVO = re.compile(r"\.(?:png|jpe?g|webp|gif|bmp|cbz|zip|pdf)$", re.IGNORECASE)
 # O nome da obra junto com o capítulo: "nome-da-obra-chapter-12".
-_NOME_E_CAPITULO = re.compile(rf"(.+?)[-_ ]+{_CAPITULO}[-_ .]*\d.*", re.IGNORECASE)
+_NOME_E_CAPITULO = re.compile(rf"(.+?)[-_ ]+{CAPITULO}[-_ .]*\d.*", re.IGNORECASE)
 
 
 def arrumar(link: str) -> str | None:
@@ -24,7 +24,19 @@ def arrumar(link: str) -> str | None:
 
 
 def nome_do_site(link: str) -> str:
-    return (urlparse(link).hostname or "").removeprefix("www.")
+    """ "site.com", sem o "www." (ou o "m." do celular, ou o "ww5." de quem troca de endereço)."""
+    return re.sub(r"^(?:www\d*|ww\d+|m)\.(?=[^.]+\.)", "", urlparse(link).hostname or "")
+
+
+def mudar_de_site(link: str, pagina_do_site: str) -> str:
+    """A mesma página no endereço novo do site (os sites de capítulos mudam de endereço de vez em quando)."""
+    novo = urlparse(pagina_do_site)
+    return urlunparse(urlparse(link)._replace(scheme=novo.scheme, netloc=novo.netloc))
+
+
+def pagina_inicial(link: str) -> str:
+    partes = urlparse(link)
+    return urlunparse((partes.scheme, partes.netloc, "/", "", "", ""))
 
 
 def _pedacos(link: str) -> list[str]:

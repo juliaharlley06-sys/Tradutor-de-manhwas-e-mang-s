@@ -23,6 +23,7 @@ from app.core.texto import plural
 from app.pipeline.importacao import (
     EXTENSOES_ARQUIVO,
     TAMANHO_MAXIMO_IMAGEM,
+    CapituloExtraido,
     ErroImportacao,
     PaginaExtraida,
     _ler_imagem,
@@ -157,7 +158,7 @@ def _baixar_imagens(
     return resultados, sum(1 for r in resultados if r is None)
 
 
-def baixar_paginas(urls: list[str], ao_progredir: AoProgredir) -> tuple[list[PaginaExtraida], str | None]:
+def baixar_paginas(urls: list[str], ao_progredir: AoProgredir) -> tuple[CapituloExtraido, str | None]:
     """Baixa as páginas e devolve (páginas em ordem, aviso opcional para a usuária)."""
     urls = _validar_urls(urls)
     with httpx.Client(
@@ -193,7 +194,7 @@ def baixar_paginas(urls: list[str], ao_progredir: AoProgredir) -> tuple[list[Pag
                         f"{plural(falhas, 'imagem', 'imagens')} da página não {verbo}. "
                         "Confira se não falta nenhuma página no capítulo."
                     )
-                return paginas, aviso
+                return CapituloExtraido(paginas, None if falhas else {"estado": "certa"}), aviso
 
             if tipo == "application/pdf" or PurePosixPath(nome).suffix.lower() in EXTENSOES_ARQUIVO | {".pdf"} \
                     or tipo in ("application/zip", "application/x-cbz", "application/vnd.comicbook+zip"):
@@ -205,8 +206,8 @@ def baixar_paginas(urls: list[str], ao_progredir: AoProgredir) -> tuple[list[Pag
             imagem = _ler_imagem(resposta.content)
             if imagem is None:
                 raise ErroImportacao("O link não é uma página de capítulo, imagem, CBZ, ZIP nem PDF.")
-            return [imagem], None
+            return CapituloExtraido([imagem]), None
 
         # Vários links: cada um deve ser uma imagem, na ordem das páginas.
         baixadas, _ = _baixar_imagens(cliente, urls, None, ao_progredir, estrito=True)
-        return [b for b in baixadas if b is not None], None
+        return CapituloExtraido([b for b in baixadas if b is not None]), None

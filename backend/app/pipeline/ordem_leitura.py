@@ -14,7 +14,7 @@ from typing import Protocol, TypeVar
 import numpy as np
 from PIL import Image
 
-_POUCA_COR = 0.02  # parte colorida de uma página de mangá (nos manhwas da biblioteca, 0,13 a 0,18)
+POUCA_COR = 0.02  # parte colorida de uma página de mangá (nos manhwas da biblioteca, 0,13 a 0,18)
 
 
 class Caixa(Protocol):
@@ -32,6 +32,12 @@ def e_tira(largura: int, altura: int) -> bool:
     return altura >= 2.5 * largura
 
 
+def quanta_cor(imagem: Image.Image) -> float:
+    """A parte colorida da página, de 0 a 1."""
+    pequena = np.asarray(imagem.convert("RGB").resize((160, 240))).astype(np.int16)
+    return float((pequena.max(axis=2) - pequena.min(axis=2) > 40).mean())
+
+
 def e_manga(paginas: Sequence[Path]) -> bool:
     """O capítulo é de mangá: páginas em preto e branco, e não tiras. (Manhwa é colorido, e às vezes vem cortado
     em páginas do tamanho das de mangá.) Olha algumas páginas; a capa e os adesivos coloridos não contam."""
@@ -41,11 +47,10 @@ def e_manga(paginas: Sequence[Path]) -> bool:
             with Image.open(caminho) as original:
                 if e_tira(*original.size):
                     return False
-                pequena = np.asarray(original.convert("RGB").resize((160, 240))).astype(np.int16)
+                coloridas.append(quanta_cor(original))
         except OSError:
             continue
-        coloridas.append(float((pequena.max(axis=2) - pequena.min(axis=2) > 40).mean()))
-    return bool(coloridas) and float(np.median(coloridas)) < _POUCA_COR
+    return bool(coloridas) and float(np.median(coloridas)) < POUCA_COR
 
 
 def ordenar(textos: Sequence[Texto], da_direita: bool) -> list[Texto]:

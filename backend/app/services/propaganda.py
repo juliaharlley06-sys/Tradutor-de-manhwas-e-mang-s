@@ -4,7 +4,9 @@
   byte) em `MINIMO_DE_CAPITULOS` capítulos ou mais. Numa obra real eram 9 por capítulo, quase metade de todas;
 - **páginas feitas só pelo grupo de tradução**, achadas pelo texto lido (`marcas.e_pagina_do_grupo`): créditos,
   convite para o Discord, piada da equipe;
-- **página que já apareceu no mesmo capítulo** (pasta salva do navegador, com cada imagem duas vezes) e ícones.
+- **página que já apareceu no mesmo capítulo** (pasta salva do navegador, com cada imagem duas vezes) e ícones;
+- **imagens estranhas nas pontas de um capítulo de mangá** (`tirar_as_das_pontas`): capas de outras obras que estavam na
+  página do site, desenhos e piadas da equipe depois da última página, a faixa com o nome do site.
 
 O app não lê, não traduz, não limpa e não mostra essas páginas. A imagem original continua guardada.
 """
@@ -14,7 +16,9 @@ import json
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
+from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -23,10 +27,14 @@ from app.core.db import SessionLocal
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline.importacao import e_icone
 from app.pipeline.marcas import e_pagina_do_grupo, nomes_do_grupo, sites_nos_textos
-from app.services import tarefas
+from app.pipeline.ordem_leitura import POUCA_COR, e_manga, quanta_cor
+from app.pipeline.ordem_paginas import mesma_forma
+from app.services import ordem_paginas, tarefas
 from app.services.capitulos import paginas_da_historia, sites_do_capitulo, usuaria_mexeu
 
 MINIMO_DE_CAPITULOS = 3
+MUITA_COR = 0.15  # numa página do tamanho das outras: as da história às vezes têm um pouco de cor
+FAIXA = 0.2  # uma imagem com menos que essa parte da área de uma página é uma faixa do site
 
 
 def impressao_digital(dados: bytes) -> str:
@@ -157,6 +165,62 @@ def tirar_paginas_do_grupo(capitulo_id: int) -> int:
                 tiradas += 1
         db.commit()
     return tiradas
+
+
+def tirar_as_das_pontas(capitulo_id: int) -> int:
+    """Tira de um capítulo de mangá (já lido) as imagens do fim que não são da história, e a faixa do site no começo.
+    Devolve quantas saíram.
+
+    Num mangá, as páginas têm todas a mesma forma e são em preto e branco. Do fim para o começo, são suspeitas as de outra
+    forma, as coloridas e as de outro tamanho com um pouco de cor, até a primeira página comum. Saem se há prova: uma bem
+    diferente (ver `prova`), ou duas de outra forma. Uma página colorida sozinha no fim pode ser da obra, e fica."""
+    with SessionLocal() as db:
+        capitulo = db.scalar(
+            select(Capitulo)
+            .where(Capitulo.id == capitulo_id)
+            .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
+        )
+        sem_lugar = {p.id for p in ordem_paginas.soltas(capitulo)}  # estão no fim só porque ninguém sabe onde ficam
+        paginas = [p for p in paginas_da_historia(capitulo) if p.id not in sem_lugar]
+        if len(paginas) < 3 or not e_manga([DATA_DIR / p.arquivo for p in paginas]):
+            return 0
+        forma = median(p.largura / p.altura for p in paginas)
+        largura = median(p.largura for p in paginas)
+        area = median(p.largura * p.altura for p in paginas)
+        suspeitas: list[Pagina] = []
+        estranhas, prova, de_outra_forma = 0, False, 0
+        for pagina in reversed(paginas):
+            cor = _cor(pagina)
+            outra_forma = not mesma_forma(pagina.largura, pagina.altura, forma)
+            outro_tamanho = outra_forma or abs(pagina.largura / largura - 1) > 0.1
+            dupla = mesma_forma(pagina.largura, pagina.altura, 2 * forma)
+            if dupla and (cor <= POUCA_COR or pagina.largura >= 1.3 * largura):
+                outra_forma = outro_tamanho = False  # duas páginas da história numa imagem só
+            diferente = outra_forma or cor > MUITA_COR
+            com_cor = outro_tamanho and cor > POUCA_COR
+            if usuaria_mexeu(pagina) or not (diferente or com_cor):
+                break
+            suspeitas.append(pagina)
+            de_outra_forma += outra_forma
+            prova = prova or (diferente and com_cor)
+            if outro_tamanho:
+                estranhas = len(suspeitas)  # as coloridas antes da primeira estranha podem ser da história
+        if estranhas > len(paginas) / 3 or not (prova or de_outra_forma >= 2):
+            estranhas = 0
+        faixas = [p for p in (paginas[0], paginas[-1]) if p.largura * p.altura < FAIXA * area and not usuaria_mexeu(p)]
+        tirar = {p.id: p for p in [*suspeitas[:estranhas], *faixas]}
+        for pagina in tirar.values():
+            _tirar(db, pagina)
+        db.commit()
+        return len(tirar)
+
+
+def _cor(pagina: Pagina) -> float:
+    try:
+        with Image.open(DATA_DIR / pagina.arquivo) as imagem:
+            return quanta_cor(imagem)
+    except OSError:
+        return 0.0
 
 
 def rever_todas_as_obras() -> int:

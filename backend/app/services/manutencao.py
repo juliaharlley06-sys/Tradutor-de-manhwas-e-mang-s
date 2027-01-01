@@ -291,6 +291,24 @@ def rever_creditos() -> list[int]:
     return sorted(refazer)
 
 
+# Sobe quando melhora o jeito de conferir a ordem das páginas ou de achar as imagens que não são da história.
+REGRA_PAGINAS = 1
+
+
+def rever_paginas() -> None:
+    """Uma vez por `REGRA_PAGINAS`, nos capítulos que já foram lidos."""
+    from app.services import configuracoes, ordem_paginas, propaganda
+
+    if configuracoes.versao_feita("paginas") >= REGRA_PAGINAS:
+        return
+    with SessionLocal() as db:
+        lidos = db.scalars(select(Capitulo.id).where(Capitulo.paginas.any(Pagina.ocr_feito_em.is_not(None)))).all()
+    for capitulo_id in lidos:
+        ordem_paginas.conferir(capitulo_id, olhar_o_desenho=False)  # abrir todas as tiras levaria minutos
+        propaganda.tirar_as_das_pontas(capitulo_id)
+    configuracoes.marcar_versao_feita("paginas", REGRA_PAGINAS)
+
+
 # Sobe quando melhora o jeito de achar os nomes da obra (glossario_auto.nomes_provaveis).
 # 1 = só nomes, com a obra inteira de prova; os termos que o tradutor antigo traduziu sozinho saem.
 REGRA_GLOSSARIO = 1
@@ -389,6 +407,7 @@ def ajustes_em_segundo_plano() -> None:
         with minha_vez(na_frente=True):  # nenhum capítulo é processado enquanto isso (ela espera uns segundos)
             ajustar(propaganda.rever_todas_as_obras)
             mudaram = ajustar(rever_creditos)  # antes do glossário: nome da equipe não é nome da história
+            ajustar(rever_paginas)
             # O glossário vem antes: um termo ruim faz a lista pronta de sons não valer ("Click" → "Clique em").
             ajustar(rever_glossario_automatico)
             for ajuste in (rever_textos_lidos, rever_traducoes_antigas, rever_insercao_antiga):

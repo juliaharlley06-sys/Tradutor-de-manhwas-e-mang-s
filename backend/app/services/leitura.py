@@ -77,9 +77,10 @@ def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:
 
 def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -> None:
     """Lê o texto de todas as páginas do capítulo (pulando as já lidas, se refazer=False, e as
-    páginas repetidas). As lidas antes de a leitura melhorar são lidas de novo. No fim, tira as páginas que são só
-    créditos do grupo."""
-    from app.services.propaganda import aprender_grupo, marcar_propaganda, tirar_paginas_do_grupo
+    páginas repetidas). As lidas antes de a leitura melhorar são lidas de novo. No fim, confere a ordem das páginas e tira
+    as que não são da história."""
+    from app.services import ordem_paginas
+    from app.services.propaganda import aprender_grupo, marcar_propaganda, tirar_as_das_pontas, tirar_paginas_do_grupo
 
     with SessionLocal() as db:
         capitulo = db.get(Capitulo, capitulo_id)
@@ -153,10 +154,13 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
             textos_encontrados += len(detectados)
     finally:
         leitor.trava.release()
+    tarefas.atualizar(tarefa_id, etapa="Conferindo a ordem das páginas…")
     aprender_grupo(obra_id)
     tiradas = tirar_paginas_do_grupo(capitulo_id)
+    ordem_paginas.conferir(capitulo_id)
+    tiradas += tirar_as_das_pontas(capitulo_id)
     if tiradas:
-        pulei += f" Tirei {plural(tiradas, 'página', 'páginas')} de créditos do grupo."
+        pulei += f" Tirei {plural(tiradas, 'página que não é da história', 'páginas que não são da história')}."
 
     tarefas.atualizar(
         tarefa_id,

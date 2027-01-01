@@ -37,9 +37,11 @@ class Obra(Base):
     lido_ate: Mapped[float | None] = mapped_column(Float, nullable=True)  # None = ela ainda não disse
     perguntar_em: Mapped[date | None] = mapped_column(Date, nullable=True)  # "Já leu?" só volta nesse dia
     site_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)  # onde ela pega os capítulos
-    # Escritos por ela, para a obra que o catálogo não tem.
+    site_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # o que há lá (ver services/no_site.py)
+    # Escritos por ela: se terminou, quando o catálogo não a tem, e o último capítulo, quando o app não consegue ver o site.
     completa: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     ultimo_lancado: Mapped[float | None] = mapped_column(Float, nullable=True)
+    catalogo_dizia: Mapped[float | None] = mapped_column(Float, nullable=True)  # o último, para ele, quando ela o escreveu
     # A obra no catálogo (ver services/catalogo.py), o que ele disse e quando.
     catalogo_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     catalogo_json: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -60,6 +62,18 @@ class Obra(Base):
         passive_deletes=True,
         order_by="Termo.original",
     )
+
+
+class Site(Base):
+    """Um site de onde ela pega capítulos. O do link de uma obra entra sozinho; ela também acrescenta, muda e tira (ver
+    services/meus_sites.py)."""
+
+    __tablename__ = "sites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dominio: Mapped[str] = mapped_column(String(255), unique=True)  # sites.nome_do_site: é o que não se repete
+    nome: Mapped[str] = mapped_column(String(100))  # como ela o chama; no começo, o próprio endereço
+    url: Mapped[str] = mapped_column(String(1000))
 
 
 class Termo(Base):
@@ -98,7 +112,9 @@ class Capitulo(Base):
     capa_arquivo: Mapped[str | None] = mapped_column(String(500), nullable=True)
     capa_pagina_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # página de onde veio
     capa_regra: Mapped[int] = mapped_column(Integer, default=0)  # services.capas.REGRA_CAPA de quando foi feita
-    baixado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # quando ela o baixou para ler
+    # Quando ela o baixou para ler, ou o app o pôs no iPad dela.
+    baixado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ordem_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # ver services/ordem_paginas.py
 
     obra: Mapped[Obra] = relationship(back_populates="capitulos")
     paginas: Mapped[list["Pagina"]] = relationship(
@@ -107,6 +123,21 @@ class Capitulo(Base):
         passive_deletes=True,
         order_by="Pagina.ordem",
     )
+    no_ipad: Mapped["NoIpad | None"] = relationship(viewonly=True, lazy="selectin")
+
+
+class NoIpad(Base):
+    """Um arquivo que o app pôs na pasta do iPad (ver services/no_ipad.py). Ele só tira de lá os que estão aqui."""
+
+    __tablename__ = "no_ipad"
+
+    arquivo: Mapped[str] = mapped_column(String(500), primary_key=True)  # dentro da pasta
+    capitulo_id: Mapped[int | None] = mapped_column(  # None = o capítulo saiu do app, e o arquivo continua lá
+        ForeignKey("capitulos.id", ondelete="SET NULL"), unique=True, nullable=True
+    )
+    tamanho: Mapped[int] = mapped_column(Integer)
+    versao: Mapped[str] = mapped_column(String(40))
+    sumiu: Mapped[bool] = mapped_column(Boolean, default=False)  # ela o apagou no iPad
 
 
 class Pagina(Base):
@@ -117,6 +148,7 @@ class Pagina(Base):
     ordem: Mapped[int] = mapped_column(Integer)
     # Caminho do arquivo original, relativo à pasta de dados.
     arquivo: Mapped[str] = mapped_column(String(500))
+    nome_original: Mapped[str | None] = mapped_column(String(300), nullable=True)  # o do arquivo, quando ela o trouxe
     largura: Mapped[int] = mapped_column(Integer)
     altura: Mapped[int] = mapped_column(Integer)
     # Quando o texto da página foi lido pelo OCR (None = ainda não foi lido).

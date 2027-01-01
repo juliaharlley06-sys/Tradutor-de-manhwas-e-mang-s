@@ -1,0 +1,417 @@
+"""Os capítulos prontos vão sozinhos para o iPad, pelo iCloud Drive (services/no_ipad.py). O iCloud daqui é de mentira."""
+
+import io
+import json
+import shutil
+import zipfile
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import select
+
+from app.core.config import DATA_DIR
+from app.core.db import SessionLocal
+from app.main import app
+from app.models.tabelas import Capitulo, NoIpad, Obra, Pagina
+from app.services import configuracoes, no_ipad, tarefas
+from tests.test_copias import _capitulo, limpo  # noqa: F401  (cada teste começa com a biblioteca vazia)
+from tests.test_lista import ONTEM, _baixar, _leitura, _li, _no_diario, _obra, diario_vazio  # noqa: F401
+
+ICLOUD = DATA_DIR / "iCloudDrive"
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(autouse=True)
+def icloud_vazio():
+    # Nunca o iCloud de verdade: os testes apagam o que está dentro.
+    assert ICLOUD.is_relative_to(DATA_DIR) and DATA_DIR != Path.home()
+    shutil.rmtree(ICLOUD, ignore_errors=True)
+    ICLOUD.mkdir(parents=True)
+    with SessionLocal() as db:
+        db.query(NoIpad).delete()
+        db.commit()
+    configuracoes.escolher_opcao("no_ipad", True)
+    configuracoes.escolher_ipad(formato="cbz", espaco=1_000_000_000)
+    no_ipad._acordar.clear()
+
+
+def _la() -> list[str]:
+    """O que está no iPad."""
+    return sorted(f.relative_to(ICLOUD / no_ipad.NOME).as_posix() for f in ICLOUD.rglob("*") if f.is_file())
+
+
+def _numeros() -> list[float]:
+    with SessionLocal() as db:
+        ids = select(NoIpad.capitulo_id)
+        return sorted(db.scalars(select(Capitulo.numero).where(Capitulo.id.in_(ids))))
+
+
+def _mudar(numero: float, **campos) -> None:
+    with SessionLocal() as db:
+        capitulo = db.scalar(select(Capitulo).where(Capitulo.numero == numero))
+        for nome, valor in campos.items():
+            setattr(capitulo, nome, valor)
+        db.commit()
+
+
+def _pagina(numero: float, **campos) -> None:
+    with SessionLocal() as db:
+        pagina = db.scalar(select(Pagina).join(Capitulo).where(Capitulo.numero == numero))
+        for nome, valor in campos.items():
+            setattr(pagina, nome, valor)
+        db.commit()
+
+
+# ---------- O que vai ----------
+
+def test_os_prontos_vao_e_ficam_com_ela(client):
+    obra_id = _obra(client, 11, 12.5, titulo="O farol: volta?")
+    _mudar(12.5, titulo="A carta")
+    no_ipad.arrumar()
+    assert _la() == ["O farol volta/Capítulo 11.cbz", "O farol volta/Capítulo 12.5 - A carta.cbz"]
+    leitura = _leitura(client, obra_id)
+    assert (leitura["com_ela"]["quantos"], leitura["no_ipad"], leitura["para_baixar"]) == (2, True, None)
+    assert [c["no_ipad"] for c in client.get(f"/api/obras/{obra_id}").json()["capitulos"]] == [True, True]
+    assert _no_diario() == []  # ela não fez nada
+    with zipfile.ZipFile(ICLOUD / no_ipad.NOME / _la()[0]) as cbz:
+        assert "ComicInfo.xml" in cbz.namelist()
+
+    estado = client.get("/api/no-ipad").json()
+    assert (estado["capitulos"], estado["sem_espaco"], estado["mandando"], estado["problema"]) == (2, 0, None, None)
+    assert estado["ocupado"] == sum(f.stat().st_size for f in ICLOUD.rglob("*.cbz"))
+    antes = {f: f.stat().st_mtime_ns for f in ICLOUD.rglob("*.cbz")}
+    no_ipad.arrumar()
+    assert {f: f.stat().st_mtime_ns for f in ICLOUD.rglob("*.cbz")} == antes  # nada é feito de novo à toa
+
+
+def test_sem_icloud_desligado_ou_sem_saber_o_formato_nada_vai(client):
+    _obra(client, 1)
+    configuracoes.escolher_ipad(formato=None)
+    no_ipad.arrumar()
+    assert client.get("/api/no-ipad").json()["formato"] is None
+    assert client.patch("/api/no-ipad", json={"formato": "pdf"}).json()["formato"] == "pdf"
+    client.patch("/api/configuracoes", json={"no_ipad": False})
+    no_ipad.arrumar()
+    assert _la() == []
+    shutil.rmtree(ICLOUD)
+    client.patch("/api/configuracoes", json={"no_ipad": True})
+    no_ipad.arrumar()
+    assert not ICLOUD.exists() and client.get("/api/no-ipad").json()["pasta"] is None
+    assert client.post("/api/no-ipad/abrir-pasta").status_code == 404
+
+
+def test_um_que_nao_pode_ir_segura_os_seguintes(client):
+    _obra(client, 1, 2, 3, 4)
+    _pagina(3, insercao_feita_em=None)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2]
+    _pagina(3, insercao_feita_em=datetime.now())
+    _mudar(3, ordem_json=json.dumps({"estado": "duvida", "motivo": "soltas", "quantas": 2}))
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2]
+    _mudar(3, ordem_json=json.dumps({"estado": "duvida", "motivo": "faltam", "quantas": 1}), fila_ordem=1)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2]  # ainda está na fila
+    _mudar(3, fila_ordem=None)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 3, 4]
+
+
+def test_um_que_falta_no_app_segura_os_seguintes(client):
+    obra_id = _obra(client, 1, 2, 4, 5)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2]
+    _capitulo(client, obra_id, 3)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 3, 4, 5]
+    _capitulo(client, obra_id, 7)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 3, 4, 5]
+    _li(client, obra_id, 6)  # em outro lugar
+    no_ipad.arrumar()
+    assert _numeros() == [7]
+
+
+def test_um_com_pagina_sumida_do_disco_nao_vai_pela_metade(client):
+    _obra(client, 1, 2, 3)
+    with SessionLocal() as db:
+        pagina = db.scalar(select(Pagina).join(Capitulo).where(Capitulo.numero == 2))
+        arquivo = DATA_DIR / (pagina.arquivo_traduzido or pagina.arquivo)
+    guardado = arquivo.rename(arquivo.with_suffix(".fora"))
+    no_ipad.arrumar()
+    assert _numeros() == [1]
+    guardado.rename(arquivo)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 3]
+
+
+def test_um_que_muda_enquanto_os_outros_vao_espera(client, monkeypatch):
+    _obra(client, 1, 2, 3)
+    montar = no_ipad.exportacao.montar
+
+    def monta_e_poe_o_2_na_fila(*args, **opcoes):
+        monkeypatch.setattr(no_ipad.exportacao, "montar", montar)
+        _mudar(2, fila_ordem=1)
+        return montar(*args, **opcoes)
+
+    monkeypatch.setattr(no_ipad.exportacao, "montar", monta_e_poe_o_2_na_fila)
+    no_ipad.arrumar()
+    assert _numeros() == [1] and no_ipad._acordar.is_set()
+    no_ipad.arrumar()
+    assert _numeros() == [1] and not no_ipad._acordar.is_set()
+    _mudar(2, fila_ordem=None)
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 3]
+
+
+def test_o_que_outra_tarefa_esta_mudando_espera(client):
+    _obra(client, 1)
+    with SessionLocal() as db:
+        capitulo_id = db.scalar(select(Capitulo.id))
+    tarefa = tarefas.criar(capitulo_id)
+    no_ipad.arrumar()
+    assert _la() == []
+    tarefas.executar(tarefa, lambda _tid: None, capitulo_id)
+    no_ipad.arrumar()
+    assert len(_la()) == 1
+
+
+def test_so_os_que_ela_ainda_nao_leu_nem_baixou(client):
+    obra_id = _obra(client, 1, 2, 3, 4)
+    _li(client, obra_id, 1)
+    _baixar(client, obra_id, 2)
+    no_ipad.arrumar()
+    assert _numeros() == [3, 4]
+    parada = _obra(client, 50, titulo="Parada", situacao="tempo")
+    no_ipad.arrumar()
+    assert _numeros() == [3, 4] and _leitura(client, parada)["com_ela"] is None
+
+
+def test_os_proximos_de_cada_obra_ate_encher(client):
+    for titulo, numeros in (("A", (1, 2, 3)), ("B", (31, 32, 33)), ("C", (71,))):
+        _obra(client, *numeros, titulo=titulo)
+    no_ipad.arrumar()
+    pesam = {f.parent.name: f.stat().st_size for f in ICLOUD.rglob("*.cbz")}
+    shutil.rmtree(ICLOUD / no_ipad.NOME)
+    client.patch("/api/configuracoes", json={"no_ipad": True})  # o que sumiu volta
+    configuracoes.escolher_ipad(espaco=2 * pesam["A"] + 2 * pesam["B"] + pesam["C"] - 1)  # falta um pouco para o segundo de B
+    no_ipad.arrumar()
+    assert _numeros() == [1, 2, 31, 71]
+    assert client.get("/api/no-ipad").json()["sem_espaco"] == 3
+
+    with SessionLocal() as db:
+        obra_id = db.scalar(select(Obra.id).where(Obra.titulo == "A"))
+    _li(client, obra_id, 1)  # abriu espaço
+    no_ipad.arrumar()
+    assert _numeros() == [2, 3, 31, 71]
+    assert client.patch("/api/no-ipad", json={"espaco": 5_000_000_000}).status_code == 200
+    no_ipad.arrumar()
+    assert _numeros() == [2, 3, 31, 32, 33, 71] and client.get("/api/no-ipad").json()["sem_espaco"] == 0
+
+
+def test_disco_quase_cheio(client, monkeypatch):
+    _obra(client, 1)
+    monkeypatch.setattr(no_ipad, "DISCO_QUASE_CHEIO", 10**18)
+    no_ipad.arrumar()
+    assert _la() == [] and "quase cheio" in client.get("/api/no-ipad").json()["problema"]
+
+
+# ---------- O que sai e o que muda ----------
+
+def test_o_que_ela_leu_sai_e_volta_se_ela_errou(client):
+    obra_id = _obra(client, 1, 2, 3)
+    no_ipad.arrumar()
+    (ICLOUD / no_ipad.NOME / "A obra" / "dela.pdf").write_bytes(b"uma coisa dela")
+    _li(client, obra_id, 3)
+    no_ipad.arrumar()
+    assert _la() == ["A obra/dela.pdf"]
+    _li(client, obra_id, 1)
+    no_ipad.arrumar()
+    assert _numeros() == [2, 3]
+    _li(client, obra_id, 3)
+    (ICLOUD / no_ipad.NOME / "A obra" / "dela.pdf").unlink()
+    no_ipad.arrumar()
+    assert not (ICLOUD / no_ipad.NOME / "A obra").exists()
+
+
+def test_o_arquivo_que_ela_mudou_nao_e_do_app(client):
+    obra_id = _obra(client, 1, 2)
+    no_ipad.arrumar()
+    for nome in _la():
+        with open(ICLOUD / no_ipad.NOME / nome, "ab") as arquivo:
+            arquivo.write(b"uma anotacao dela")
+    _pagina(2, insercao_feita_em=datetime.now() + timedelta(hours=1))
+    _li(client, obra_id, 1)
+    no_ipad.arrumar()
+    assert len(_la()) == 2
+    assert all((ICLOUD / no_ipad.NOME / nome).read_bytes().endswith(b"dela") for nome in _la())
+
+
+def test_o_que_ela_apaga_no_ipad_so_volta_se_ela_ligar_de_novo(client):
+    obra_id = _obra(client, 1, 2)
+    no_ipad.arrumar()
+    (ICLOUD / no_ipad.NOME / _la()[0]).unlink()
+    no_ipad.arrumar()
+    assert _la() == ["A obra/Capítulo 2.cbz"]
+    assert [c["no_ipad"] for c in client.get(f"/api/obras/{obra_id}").json()["capitulos"]] == [False, True]
+    assert _leitura(client, obra_id)["com_ela"]["quantos"] == 2  # ela pode ter lido: o Mochi pergunta
+    for ligado in (False, True):
+        client.patch("/api/configuracoes", json={"no_ipad": ligado})
+        no_ipad.arrumar()
+    assert len(_la()) == 2
+
+
+def test_feito_de_novo_ou_noutro_formato_vai_no_lugar(client):
+    _obra(client, 1)
+    no_ipad.arrumar()
+    with SessionLocal() as db:
+        antes = db.scalar(select(NoIpad.versao))
+    _pagina(1, insercao_feita_em=datetime.now() + timedelta(hours=1))
+    no_ipad.arrumar()
+    with SessionLocal() as db:
+        assert db.scalar(select(NoIpad.versao)) != antes
+    configuracoes.escolher_ipad(formato="pdf")
+    no_ipad.arrumar()
+    assert _la() == ["A obra/Capítulo 1.pdf"]
+    with pymupdf.open(ICLOUD / no_ipad.NOME / _la()[0]) as pdf:
+        assert len(pdf) == 2
+
+
+def test_o_nome_muda_junto(client):
+    obra_id = _obra(client, 1, 2)
+    no_ipad.arrumar()
+    with SessionLocal() as db:
+        um, dois = db.scalars(select(Capitulo.id).order_by(Capitulo.numero))
+    client.patch(f"/api/obras/{obra_id}", json={"titulo": "Outro nome"})
+    client.patch(f"/api/capitulos/{um}", json={"titulo": "O começo"})
+    no_ipad.arrumar()
+    assert _la() == ["Outro nome/Capítulo 1 - O começo.cbz", "Outro nome/Capítulo 2.cbz"]
+    assert [p.name for p in (ICLOUD / no_ipad.NOME).iterdir()] == ["Outro nome"]
+    with SessionLocal() as db:  # troca um com o outro
+        db.get(Capitulo, um).numero, db.get(Capitulo, um).titulo = 2, None
+        db.get(Capitulo, dois).numero = 1
+        db.commit()
+    no_ipad.arrumar()
+    no_ipad.arrumar()
+    with SessionLocal() as db:
+        assert dict(db.execute(select(NoIpad.capitulo_id, NoIpad.arquivo)).all()) == {
+            um: "Outro nome/Capítulo 2.cbz",
+            dois: "Outro nome/Capítulo 1.cbz",
+        }
+
+
+def test_um_com_o_mesmo_nome_que_ela_pos_la_fica(client):
+    obra_id = _obra(client, 1)
+    (ICLOUD / no_ipad.NOME / "A obra").mkdir(parents=True)
+    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").write_bytes(b"dela")
+    no_ipad.arrumar()
+    _li(client, obra_id, 1)
+    no_ipad.arrumar()
+    assert (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").read_bytes() == b"dela"
+
+
+def test_o_que_sai_do_app_continua_no_ipad(client):
+    """Ela pode tirar do computador para abrir espaço, e ainda não ter lido."""
+    obra_id = _obra(client, 1, 2)
+    no_ipad.arrumar()
+    with SessionLocal() as db:
+        um, dois = db.scalars(select(Capitulo.id).order_by(Capitulo.numero))
+    client.delete(f"/api/capitulos/{dois}")
+    assert _leitura(client, obra_id)["lido_ate"] is None  # o 1 ainda está com ela
+    no_ipad.arrumar()
+    assert len(_la()) == 2
+
+    # Ela traz outro no lugar: o novo vai por cima do que o app tinha posto.
+    _capitulo(client, obra_id, 2)
+    no_ipad.arrumar()
+    with SessionLocal() as db:
+        la = db.scalar(select(NoIpad).where(NoIpad.capitulo_id.is_not(None), NoIpad.capitulo_id != um))
+        assert (la.arquivo, la.capitulo_id == dois) == ("A obra/Capítulo 2.cbz", False)
+    # Se ela já o apagou no iPad, também vai.
+    with SessionLocal() as db:
+        novo = la.capitulo_id
+    client.delete(f"/api/capitulos/{novo}")
+    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 2.cbz").unlink()
+    _capitulo(client, obra_id, 2)
+    no_ipad.arrumar()
+    assert len(_la()) == 2
+
+
+def test_um_que_falha_e_tentado_de_novo(client, monkeypatch):
+    _obra(client, 1)
+    por_no_lugar = no_ipad.por_no_lugar
+
+    def aberto(*_):
+        raise PermissionError("o iCloud está com ele aberto")
+
+    monkeypatch.setattr(no_ipad, "por_no_lugar", aberto)
+    with pytest.raises(PermissionError):
+        no_ipad.arrumar()
+    assert "iCloud" in client.get("/api/no-ipad").json()["problema"] and client.get("/api/no-ipad").json()["mandando"] is None
+    monkeypatch.setattr(no_ipad, "por_no_lugar", por_no_lugar)
+    no_ipad.arrumar()
+    assert len(_la()) == 1 and client.get("/api/no-ipad").json()["problema"] is None
+
+
+def test_apagado_enquanto_ia(client, monkeypatch):
+    _obra(client, 1)
+    montar = no_ipad.exportacao.montar
+
+    def apaga_e_monta(*args, **opcoes):
+        with SessionLocal() as db:
+            db.delete(db.scalar(select(Capitulo)))
+            db.commit()
+        return montar(*args, **opcoes)
+
+    monkeypatch.setattr(no_ipad.exportacao, "montar", apaga_e_monta)
+    no_ipad.arrumar()
+    assert _la() == []
+
+
+# ---------- A lista de leitura ----------
+
+def test_os_que_o_app_mandou_nao_contam_como_lidos(client):
+    """Ela baixa o 4 por conta própria: os que o app pôs no iPad ontem, ela pode nem ter aberto."""
+    obra_id = _obra(client, 1, 2, 3)
+    no_ipad.arrumar()
+    with SessionLocal() as db:
+        for capitulo in db.scalars(select(Capitulo)):
+            capitulo.baixado_em = datetime(ONTEM.year, ONTEM.month, ONTEM.day, 20)
+        db.commit()
+    assert _leitura(client, obra_id)["perguntar"] is True
+    _capitulo(client, obra_id, 4)
+    _baixar(client, obra_id, 4)
+    assert _leitura(client, obra_id)["lido_ate"] is None
+
+
+# ---------- O peso ----------
+
+def test_as_paginas_vao_em_jpeg_so_se_ficam_menores(tmp_path):
+    import numpy as np
+
+    from app.services.exportacao import CapituloParaExportar, PaginaParaExportar, montar
+
+    desenho = np.random.default_rng(1).normal(128, 40, (60, 40, 3)).clip(0, 255).astype("uint8")
+    Image.fromarray(desenho).resize((400, 600), Image.Resampling.BICUBIC).save(tmp_path / "desenho.png")
+    Image.new("RGB", (400, 600), "white").save(tmp_path / "branca.png")
+    Image.new("RGBA", (40, 60), (255, 0, 0, 0)).save(tmp_path / "transparente.png")
+    Image.new("RGB", (40, 60), "red").save(tmp_path / "original.webp")
+    nomes = ["desenho.png", "branca.png", "transparente.png", "original.webp"]
+    capitulo = CapituloParaExportar("A obra", 1, None, [PaginaParaExportar(tmp_path / n, 400, 600) for n in nomes], 0)
+    with zipfile.ZipFile(io.BytesIO(montar(capitulo, "cbz", leve=True))) as cbz:
+        assert [n for n in cbz.namelist() if n != "ComicInfo.xml"] == ["001.jpg", "002.png", "003.png", "004.webp"]
+        with Image.open(cbz.open("001.jpg")) as leve, Image.open(tmp_path / "desenho.png") as inteira:
+            assert np.abs(np.asarray(leve).astype(int) - np.asarray(inteira)).mean() < 2
+    with zipfile.ZipFile(io.BytesIO(montar(capitulo, "cbz"))) as cbz:
+        assert cbz.read("001.png") == (tmp_path / "desenho.png").read_bytes()
+    with pymupdf.open(stream=montar(capitulo, "pdf", leve=True)) as pdf:
+        assert [pdf.extract_image(folha.get_images()[0][0])["ext"] for folha in pdf] == ["jpeg", "png", "png", "jpeg"]

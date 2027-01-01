@@ -57,6 +57,29 @@ class CatalogoOut(BaseModel):
     oficiais: list[str]  # quem a publica em inglês
 
 
+class NoSiteOut(BaseModel):
+    """A última olhada do app na página do link da obra."""
+
+    estado: Literal["ok", "nao_deixa", "sem_lista", "sumiu"]
+    olhado_em: datetime
+    visto_em: datetime | None  # a última vez em que ele viu a lista de capítulos
+    ultimo: float | None  # o último que ele viu lá (os que o site cobra não contam)
+
+
+class OrdemOut(BaseModel):
+    """O que o app sabe da ordem das páginas do capítulo (ver services/ordem_paginas.py)."""
+
+    estado: Literal["certa", "arrumada", "duvida", "igual", "dela"]
+    motivo: Literal["nomes", "faltam", "soltas", "embaralhadas"] | None = None  # da dúvida
+    quantas: int = 0  # páginas que o app mudou de lugar, que faltam ou que ficaram soltas
+
+
+class CapituloEmDuvida(BaseModel):
+    id: int
+    numero: float
+    ordem: OrdemOut
+
+
 class LeituraOut(BaseModel):
     """Uma obra na lista de leitura (ver services/lista.py)."""
 
@@ -65,19 +88,24 @@ class LeituraOut(BaseModel):
     lido_ate: float | None  # None = ainda não começou
     lido_ate_confirmado: bool  # False = palpite: o capítulo antes do primeiro que ela trouxe para o app
     com_ela: CapitulosDaLista | None  # já baixados, ainda não lidos
+    no_ipad: bool  # foi o app que os pôs lá (services/no_ipad.py)
     para_baixar: CapitulosDaLista | None  # prontos, ainda não baixados
     em_preparo: int  # no app, ainda sem a tradução pronta
+    em_duvida: list[CapituloEmDuvida]  # não lidos, e as páginas podem estar fora do lugar ou faltar
     ultimo_no_app: float | None
     faltando: list[Faixa]  # buracos no meio
     completa: bool | None  # no original; None = não dá para saber
     total_no_original: float | None  # quantos são no original, só quando ainda faltam sair em inglês
-    ultimo_lancado: float | None  # em inglês; None = não dá para saber
+    ultimo_lancado: float | None  # no site dela ou, se o app não pode olhar lá, em inglês; None = não dá para saber
+    ultimo_de: Literal["site", "catalogo", "ela"] | None  # quem disse; o catálogo costuma atrasar
     faltam_no_site: int | None  # os que já saíram, depois do último que o app tem
+    trancados: list[float]  # estão no site, que cobra por eles (só os de depois do último que o app tem)
     faltam_ler: int  # todos os que já saíram e ela não leu
     novidade: Faixa | None  # saíram e ela ainda não sabe
     perguntar: bool  # "Você baixou do 27 ao 33. Já leu?"
     site_url: str | None
     site_nome: str | None
+    no_site: NoSiteOut | None  # None = o app ainda não olhou
     catalogo: CatalogoOut | None
 
 
@@ -125,6 +153,8 @@ class CapituloResumo(BaseModel):
     textos_para_conferir: int  # traduções com alerta "Conferir" ainda não conferidas
     segundos_estimados: int = 0  # quanto falta para o capítulo ficar pronto (0 = pronto)
     capa_url: str | None
+    no_ipad: bool  # o app o pôs lá, e ela ainda não o apagou
+    ordem: OrdemOut | None  # das páginas; None = nada diz se está certa
     criado_em: datetime
 
 
@@ -392,6 +422,38 @@ class Devolveu(BaseModel):
     obra_id: int
 
 
+# ---------- Sites ----------
+
+class ObraDoSite(BaseModel):
+    id: int
+    titulo: str
+    url: str
+
+
+class SiteOut(BaseModel):
+    id: int
+    nome: str
+    dominio: str
+    url: str
+    obras: list[ObraDoSite]  # as que ela pega nele
+    estado: Literal["ok", "nao_deixa", "sem_lista", "sumiu"] | None  # se o app vê os capítulos lá; None = não sabe ainda
+
+
+class SiteCriar(BaseModel):
+    url: str = Field(min_length=1, max_length=1000)
+    nome: str = Field(default="", max_length=100)  # vazio = o endereço
+
+
+class SiteAtualizar(BaseModel):
+    url: str | None = Field(default=None, min_length=1, max_length=1000)
+    nome: str | None = Field(default=None, max_length=100)
+
+
+class OlhadaNosSites(BaseModel):
+    olhando: bool
+    mudancas: int  # aumenta quando chega a resposta de um site
+
+
 # ---------- Diário ----------
 
 Carimbo = Literal["amei", "chorei", "ri", "quero_mais", "que_raiva"]
@@ -462,9 +524,37 @@ class Opcoes(BaseModel):
     """O que ela pode desligar."""
 
     catalogo: bool  # procurar as obras na internet
+    no_site: bool  # olhar os capítulos no site de cada obra
     pasta_automatica: bool
+    no_ipad: bool  # pôr os capítulos prontos no iCloud Drive
 
 
 class OpcoesAtualizar(BaseModel):
     catalogo: bool | None = None
+    no_site: bool | None = None
     pasta_automatica: bool | None = None
+    no_ipad: bool | None = None
+
+
+class IndoParaOIpad(BaseModel):
+    obra_titulo: str
+    numero: float
+
+
+class NoIpadOut(BaseModel):
+    """Os capítulos que o app põe no iCloud Drive (ver services/no_ipad.py)."""
+
+    pasta: str | None  # None = este computador não tem o iCloud Drive
+    formato: Literal["cbz", "pdf"] | None  # None = a tela ainda não disse qual ela costuma baixar
+    espaco: int  # em bytes: quanto os capítulos podem ocupar lá
+    ocupado: int
+    capitulos: int  # quantos estão lá
+    sem_espaco: int  # quantos esperam ela ler os que estão lá
+    mandando: IndoParaOIpad | None
+    mudancas: int  # muda quando um capítulo vai ou sai (a tela sabe que precisa olhar de novo)
+    problema: str | None
+
+
+class NoIpadAtualizar(BaseModel):
+    formato: Literal["cbz", "pdf"] | None = None
+    espaco: int | None = Field(default=None, ge=100_000_000, le=1_000_000_000_000)

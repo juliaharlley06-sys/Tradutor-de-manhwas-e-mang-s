@@ -22,10 +22,23 @@ from app.pipeline.marcas import e_marca_dagua
 from app.pipeline import download_url, sites
 from app.pipeline.catalogo import CatalogoFora, Serie
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
-from app.services import apagados, capas, catalogo, diario, lista, pasta_automatica, tarefas, tempo
+from app.services import (
+    apagados,
+    capas,
+    catalogo,
+    diario,
+    lista,
+    meus_sites,
+    no_site,
+    ordem_paginas,
+    pasta_automatica,
+    tarefas,
+    tempo,
+)
 from app.services.exportacao import arquivo_da_pagina
 from app.services.capitulos import (
     NumeroRepetido,
+    em_duvida,
     paginas_da_historia,
     pasta_obra,
     precisa_traduzir,
@@ -161,8 +174,14 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         textos_para_conferir=sum(1 for b in para_traduzir if alertas_visiveis(b, sites)),
         segundos_estimados=tempo.segundos_estimados(capitulo),
         capa_url=_capa_capitulo(capitulo, paginas),
+        no_ipad=capitulo.no_ipad is not None and not capitulo.no_ipad.sumiu,
+        ordem=_ordem(capitulo),
         criado_em=capitulo.criado_em,
     )
+
+
+def _ordem(capitulo: Capitulo) -> schemas.OrdemOut | None:
+    return schemas.OrdemOut(**json.loads(capitulo.ordem_json)) if capitulo.ordem_json else None
 
 
 def _versao_do_arquivo(relativo: str | None) -> int | None:
@@ -209,6 +228,7 @@ def _na_lista(capitulos: list[Capitulo]) -> schemas.CapitulosDaLista | None:
 def _leitura(obra: Obra) -> schemas.LeituraOut:
     leitura = lista.ler(obra)
     no_catalogo = json.loads(obra.catalogo_json) if obra.catalogo_json else None
+    visto = lista.no_site(obra)
     nao_lidos = [*leitura.com_ela, *leitura.para_baixar, *leitura.em_preparo]
     return schemas.LeituraOut(
         situacao=leitura.situacao,
@@ -216,19 +236,35 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
         lido_ate=None if leitura.lido_ate == lista.NADA else leitura.lido_ate,
         lido_ate_confirmado=obra.lido_ate is not None,
         com_ela=_na_lista(leitura.com_ela),
+        no_ipad=any(c.no_ipad for c in leitura.com_ela),
         para_baixar=_na_lista(leitura.para_baixar),
         em_preparo=len(leitura.em_preparo),
+        em_duvida=[
+            schemas.CapituloEmDuvida(id=c.id, numero=c.numero, ordem=_ordem(c))
+            for c in sorted(nao_lidos, key=lambda c: c.numero)
+            if em_duvida(c)
+        ],
         ultimo_no_app=leitura.ultimo_no_app,
         faltando=[schemas.Faixa(de=de, ate=ate) for de, ate in leitura.faltando],
         completa=leitura.completa,
         total_no_original=leitura.total_no_original,
         ultimo_lancado=leitura.ultimo_lancado,
+        ultimo_de=leitura.ultimo_de,
         faltam_no_site=leitura.faltam_no_site,
+        trancados=leitura.trancados,
         faltam_ler=len(nao_lidos) + sum(ate - de + 1 for de, ate in leitura.faltando) + (leitura.faltam_no_site or 0),
         novidade=schemas.Faixa(de=leitura.novidade[0], ate=leitura.novidade[1]) if leitura.novidade else None,
         perguntar=leitura.perguntar,
         site_url=obra.site_url,
-        site_nome=sites.nome_do_site(obra.site_url) if obra.site_url else None,
+        site_nome=meus_sites.nome_para_ela(obra) if obra.site_url else None,
+        no_site=schemas.NoSiteOut(
+            estado=visto["estado"],
+            olhado_em=visto["em"],
+            visto_em=visto["visto_em"],
+            ultimo=max(visto["capitulos"], default=None),
+        )
+        if visto
+        else None,
         catalogo=schemas.CatalogoOut(**{campo: no_catalogo[campo] for campo in schemas.CatalogoOut.model_fields})
         if no_catalogo
         else None,
@@ -324,13 +360,19 @@ def atualizar_obra(obra_id: int, dados: schemas.ObraAtualizar, db: Session = Dep
     for campo in ("idioma_original", "completa", "ultimo_lancado"):
         if campo in enviados:
             setattr(obra, campo, getattr(dados, campo))
+    if "ultimo_lancado" in enviados:
+        obra.catalogo_dizia = json.loads(obra.catalogo_json or "{}").get("ultimo")
+        lista.nada_e_novidade(obra)  # foi ela quem disse
     if "site_url" in enviados:
-        obra.site_url = sites.colado(dados.site_url) if (dados.site_url or "").strip() else None
-        if obra.site_url is None and (dados.site_url or "").strip():
+        link = sites.colado(dados.site_url) if (dados.site_url or "").strip() else None
+        if link is None and (dados.site_url or "").strip():
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Isto não parece o link de um site.")
+        meus_sites.por_na_obra(db, obra, link)
     if "situacao" in enviados:
         lista.escolher_situacao(db, obra, dados.situacao)
     db.commit()
+    if "site_url" in enviados and obra.site_url:
+        no_site.comecar(obra_id=obra.id)
     return obra_resumo(obra)
 
 
@@ -454,8 +496,8 @@ def importar_capitulo(
     _carregar_obra(db, obra_id)
     try:
         verificar_numero_livre(db, obra_id, numero)
-        paginas = extrair_paginas([(a.filename or "", a.file) for a in arquivos])
-        capitulo_id = salvar_capitulo(db, obra_id, numero, titulo, paginas)
+        extraido = extrair_paginas([(a.filename or "", a.file) for a in arquivos])
+        capitulo_id = salvar_capitulo(db, obra_id, numero, titulo, extraido)
     except NumeroRepetido as erro:
         raise HTTPException(status.HTTP_409_CONFLICT, str(erro)) from erro
     except ErroImportacao as erro:
@@ -483,22 +525,22 @@ def importar_capitulo_por_link(obra_id: int, dados: schemas.ImportarPorLink, db:
         def ao_progredir(etapa: str, feito: int, total: int | None) -> None:
             tarefas.atualizar(tarefa_id, etapa=etapa, feito=feito, total=total)
 
-        paginas, aviso = download_url.baixar_paginas(urls, ao_progredir)
+        extraido, aviso = download_url.baixar_paginas(urls, ao_progredir)
         tarefas.atualizar(tarefa_id, etapa="Guardando as páginas na biblioteca…")
         with SessionLocal() as sessao:
             obra = sessao.get(Obra, obra_id)
             if obra is not None and not obra.site_url:
-                obra.site_url = sites.pagina_da_obra(urls[0])
+                meus_sites.por_na_obra(sessao, obra, sites.pagina_da_obra(urls[0]))
             try:
-                capitulo_id = salvar_capitulo(sessao, obra_id, dados.numero, dados.titulo, paginas)
+                capitulo_id = salvar_capitulo(sessao, obra_id, dados.numero, dados.titulo, extraido)
             except NumeroRepetido as erro:
                 raise ErroImportacao(str(erro)) from erro
         tarefas.atualizar(
             tarefa_id,
             estado="concluida",
-            etapa=f"Pronto! {plural(len(paginas), 'página importada', 'páginas importadas')}.",
-            feito=len(paginas),
-            total=len(paginas),
+            etapa=f"Pronto! {plural(len(extraido.paginas), 'página importada', 'páginas importadas')}.",
+            feito=len(extraido.paginas),
+            total=len(extraido.paginas),
             capitulo_id=capitulo_id,
             aviso=aviso,
         )
@@ -551,17 +593,17 @@ def atualizar_capitulo(capitulo_id: int, dados: schemas.CapituloAtualizar, db: S
 @router.put("/capitulos/{capitulo_id}/paginas", response_model=schemas.CapituloDetalhe)
 def mudar_ordem_das_paginas(capitulo_id: int, dados: schemas.OrdemDasPaginas, db: Session = Depends(get_db)):
     """Põe as páginas em outra ordem (arquivo importado com páginas embaralhadas). As que não são da história
-    continuam no lugar delas. Nada muda no disco: os arquivos têm o nome da página original."""
-    paginas = paginas_da_historia(_carregar_capitulo(db, capitulo_id))
-    por_id = {p.id: p for p in paginas}
-    if sorted(dados.pagina_ids) != sorted(por_id):
+    continuam no lugar delas."""
+    capitulo = _carregar_capitulo(db, capitulo_id)
+    paginas = paginas_da_historia(capitulo)
+    hoje = [p.id for p in paginas]
+    if sorted(dados.pagina_ids) != sorted(hoje):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "As páginas deste capítulo mudaram enquanto você organizava.",
         )
-    lugares = [p.ordem for p in paginas]
-    for lugar, pagina_id in zip(lugares, dados.pagina_ids, strict=True):
-        por_id[pagina_id].ordem = lugar
+    ordem_paginas.por_em_ordem(paginas, [hoje.index(id_) for id_ in dados.pagina_ids])
+    capitulo.ordem_json = json.dumps({"estado": "dela"})
     db.commit()
     return detalhar_capitulo(capitulo_id, db)
 

@@ -4,6 +4,8 @@
 - Cada página vai na versão mais pronta que tem: com a tradução > limpa > original.
 - As imagens vão sem perder qualidade: os arquivos entram como estão (o PDF só converte para PNG
   os formatos que ele não aceita, como WEBP, sem perda).
+- Nos que vão sozinhos para o iPad (`leve`), as páginas que o app fez vão em JPEG, que pesa um quarto: nos 6 capítulos
+  medidos, a diferença não se vê (de 38 a 48 dB).
 - Vários capítulos de uma vez: um .zip com um arquivo por capítulo, numa pasta com o nome da obra,
   montado aos poucos enquanto é baixado (não precisa caber na memória).
 """
@@ -29,6 +31,8 @@ FORMATOS = ("cbz", "pdf")
 _LADO_MAXIMO_PDF = 14400
 # Formatos que o PDF recebe como estão.
 _ACEITOS_NO_PDF = {".png", ".jpg", ".jpeg"}
+_QUALIDADE = 93  # do JPEG, de 0 a 100
+_LADO_MAXIMO_JPEG = 65500
 
 
 class NadaParaExportar(Exception):
@@ -112,29 +116,46 @@ def _comic_info(capitulo: CapituloParaExportar) -> str:
     )
 
 
-def montar_cbz(capitulo: CapituloParaExportar) -> bytes:
+def _imagem(caminho: Path, leve: bool) -> tuple[bytes, str]:
+    """A imagem da página e a extensão dela."""
+    if leve and caminho.suffix.lower() == ".png":
+        with Image.open(caminho) as imagem:
+            if imagem.mode in ("RGB", "L") and max(imagem.size) <= _LADO_MAXIMO_JPEG:
+                em_jpeg = _gravar(imagem, "JPEG", quality=_QUALIDADE, subsampling=0)  # com as cores inteiras: as letras não borram
+                if len(em_jpeg) < caminho.stat().st_size:
+                    return em_jpeg, ".jpg"
+    return caminho.read_bytes(), caminho.suffix.lower()
+
+
+def _gravar(imagem: Image.Image, formato: str, **opcoes) -> bytes:
+    saida = io.BytesIO()
+    imagem.save(saida, formato, **opcoes)
+    return saida.getvalue()
+
+
+def montar_cbz(capitulo: CapituloParaExportar, leve: bool = False) -> bytes:
     saida = io.BytesIO()
     digitos = max(3, len(str(len(capitulo.paginas))))
     # Sem compressão: as imagens já são comprimidas, e assim abre mais rápido.
     with zipfile.ZipFile(saida, "w", zipfile.ZIP_STORED) as cbz:
         for i, pagina in enumerate(capitulo.paginas, start=1):
-            extensao = pagina.caminho.suffix.lower()
-            cbz.write(pagina.caminho, f"{i:0{digitos}d}{extensao}")
+            dados, extensao = _imagem(pagina.caminho, leve)
+            cbz.writestr(f"{i:0{digitos}d}{extensao}", dados)
         cbz.writestr("ComicInfo.xml", _comic_info(capitulo))
     return saida.getvalue()
 
 
-def montar_pdf(capitulo: CapituloParaExportar) -> bytes:
+def montar_pdf(capitulo: CapituloParaExportar, leve: bool = False) -> bytes:
     documento = pymupdf.open()
     try:
         for pagina in capitulo.paginas:
-            if pagina.caminho.suffix.lower() in _ACEITOS_NO_PDF:
-                dados = pagina.caminho.read_bytes()
-            else:
+            dados, extensao = _imagem(pagina.caminho, leve)
+            if extensao not in _ACEITOS_NO_PDF:
                 with Image.open(pagina.caminho) as imagem:
-                    buffer = io.BytesIO()
-                    imagem.convert("RGBA" if imagem.mode in ("RGBA", "LA", "P") else "RGB").save(buffer, format="PNG")
-                    dados = buffer.getvalue()
+                    if leve:
+                        dados = _gravar(imagem.convert("RGB"), "JPEG", quality=_QUALIDADE, subsampling=0)
+                    else:
+                        dados = _gravar(imagem.convert("RGBA" if imagem.mode in ("RGBA", "LA", "P") else "RGB"), "PNG")
             with Image.open(io.BytesIO(dados)) as imagem:
                 largura, altura = imagem.size
             escala = min(1.0, _LADO_MAXIMO_PDF / max(largura, altura))
@@ -149,8 +170,8 @@ def montar_pdf(capitulo: CapituloParaExportar) -> bytes:
         documento.close()
 
 
-def montar(capitulo: CapituloParaExportar, formato: str) -> bytes:
-    return montar_cbz(capitulo) if formato == "cbz" else montar_pdf(capitulo)
+def montar(capitulo: CapituloParaExportar, formato: str, leve: bool = False) -> bytes:
+    return montar_cbz(capitulo, leve) if formato == "cbz" else montar_pdf(capitulo, leve)
 
 
 class _SaidaAosPoucos(io.RawIOBase):

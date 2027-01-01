@@ -7,6 +7,7 @@ para saber de que capítulo são. O que ela põe ali e não entra aparece como p
 
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -26,13 +27,14 @@ from app.pipeline import sites
 from app.pipeline.importacao import (
     EXTENSOES_ARQUIVO,
     EXTENSOES_IMAGEM,
+    EXTENSOES_PAGINA_SALVA,
     ErroImportacao,
     extrair_paginas,
     ordem_natural,
 )
 from app.pipeline.lote import planejar
-from app.services import configuracoes, fila, lista, tarefas
-from app.services.capitulos import NumeroRepetido, salvar_capitulo
+from app.services import configuracoes, fila, lista, meus_sites, tarefas
+from app.services.capitulos import NumeroRepetido, numeros_ocupados, salvar_capitulo
 from app.services.exportacao import nome_de_arquivo
 
 JA_NO_APP = "Já no app"
@@ -63,10 +65,15 @@ def raiz() -> Path:
     return Path(os.path.expandvars(documentos)) / "Tradutor de Manhwas"
 
 
-def _nome_livre(titulo: str, usados: set[str]) -> str:
+def nome_curto(titulo: str) -> str:
     nome = nome_de_arquivo(titulo)
     if len(nome) > TAMANHO_DO_NOME:
         nome = nome[:TAMANHO_DO_NOME].rsplit(" ", 1)[0].rstrip(" .,;-")
+    return nome
+
+
+def nome_livre(titulo: str, usados: set[str]) -> str:
+    nome = nome_curto(titulo)
     livre, vez = nome, 2
     while livre.lower() in usados:
         livre, vez = f"{nome} ({vez})", vez + 1
@@ -77,7 +84,7 @@ def arrumar_pastas(db: Session) -> None:
     """Cada obra com a sua pasta, com o nome da obra (se ela muda o nome da obra, a pasta muda junto)."""
     usados: set[str] = set()
     for obra in db.scalars(select(Obra).order_by(Obra.id)):
-        nome = _nome_livre(obra.titulo, usados)
+        nome = nome_livre(obra.titulo, usados)
         usados.add(nome.lower())
         pasta = raiz() / nome
         antiga = raiz() / obra.pasta_nome if obra.pasta_nome else pasta
@@ -128,6 +135,18 @@ def _capitulos_em(pasta: Path, nivel: int = 0) -> Iterator[Path]:
             yield item
 
 
+_DA_PAGINA_SALVA = re.compile(r"_(?:files|arquivos)(?=(?: \(\d+\))?$)")
+
+
+def _pagina_salva(item: Path) -> list[Path]:
+    """Quando ela salva a página inteira do site, o navegador põe "X.html" ao lado da pasta "X_files" (no Firefox,
+    "X_arquivos"). Nela está a ordem das imagens."""
+    nome = _DA_PAGINA_SALVA.sub("", item.name)
+    if nome == item.name:
+        return []
+    return [f for extensao in EXTENSOES_PAGINA_SALVA if (f := item.with_name(nome + extensao)).is_file()]
+
+
 def _como_esta(item: Path) -> tuple:
     arquivos = sorted(f for f in item.rglob("*") if f.is_file()) if item.is_dir() else [item]
     return tuple((f.name, (estado := f.stat()).st_size, estado.st_mtime_ns) for f in arquivos)
@@ -160,7 +179,7 @@ def olhar(agora: float | None = None) -> None:
         with SessionLocal() as db:
             arrumar_pastas(db)
             obras = [
-                (obra.id, raiz() / obra.pasta_nome, {c.numero for c in obra.capitulos})
+                (obra.id, raiz() / obra.pasta_nome, numeros_ocupados(obra.capitulos))
                 for obra in db.scalars(select(Obra).options(selectinload(Obra.capitulos)))
                 if obra.pasta_nome
             ]
@@ -218,8 +237,9 @@ def _receber(obra_id: int, pasta: Path, item: Path, numero: float, repetido: boo
 def _importar(obra_id: int, item: Path, numero: float) -> int:
     with tarefas.trabalhando():
         arquivos = [f for f in item.rglob("*") if f.is_file()] if item.is_dir() else [item]
+        arquivos += _pagina_salva(item)
         with ExitStack() as abertos:
-            paginas = extrair_paginas(
+            extraido = extrair_paginas(
                 [(str(f.relative_to(item.parent)), abertos.enter_context(f.open("rb"))) for f in arquivos]
             )
         with SessionLocal() as db:
@@ -228,8 +248,8 @@ def _importar(obra_id: int, item: Path, numero: float) -> int:
                 raise ErroImportacao("A obra desta pasta não está mais no app.")
             obra.idioma_original = obra.idioma_original or lista.idioma_de_costume(db) or "en"
             if not obra.site_url and (veio_de := sites.de_onde_veio(item)):
-                obra.site_url = sites.pagina_da_obra(veio_de)
-            capitulo_id = salvar_capitulo(db, obra_id, numero, None, paginas)
+                meus_sites.por_na_obra(db, obra, sites.pagina_da_obra(veio_de))
+            capitulo_id = salvar_capitulo(db, obra_id, numero, None, extraido)
     fila.adicionar([capitulo_id])
     return capitulo_id
 
@@ -238,9 +258,12 @@ def _guardar_original(pasta: Path, item: Path) -> bool:
     destino, vez = pasta / JA_NO_APP / item.name, 2
     while destino.exists():
         destino, vez = pasta / JA_NO_APP / f"{item.stem} ({vez}){item.suffix}", vez + 1
+    salva = _pagina_salva(item)
     try:
         destino.parent.mkdir(exist_ok=True)
         shutil.move(item, destino)
+        for pagina in salva:
+            shutil.move(pagina, destino.with_name(_DA_PAGINA_SALVA.sub("", destino.name) + pagina.suffix))
     except OSError:
         _log.warning("Não consegui guardar %s em %s", item.name, JA_NO_APP)
         return False

@@ -39,7 +39,7 @@ def apagar_chave_do_claude() -> None:
 
 
 def opcao(nome: str) -> bool:
-    """O que o app faz sozinho e ela pode desligar: "catalogo" (procurar as obras na internet) e "pasta_automatica"."""
+    """O que o app faz sozinho e ela pode desligar (schemas.Opcoes)."""
     return bool(_ler().get("opcoes", {}).get(nome, True))
 
 
@@ -47,6 +47,19 @@ def escolher_opcao(nome: str, ligada: bool) -> None:
     with _trava:
         dados = _ler()
         dados.setdefault("opcoes", {})[nome] = ligada
+        _gravar(dados)
+
+
+def ipad() -> dict:
+    """Como os capítulos vão para o iPad (services/no_ipad.py). `formato` None = a tela ainda não disse qual ela costuma
+    baixar."""
+    return {"formato": None, "espaco": 1_000_000_000, **_ler().get("ipad", {})}
+
+
+def escolher_ipad(**escolhas) -> None:
+    with _trava:
+        dados = _ler()
+        dados.setdefault("ipad", {}).update(escolhas)
         _gravar(dados)
 
 

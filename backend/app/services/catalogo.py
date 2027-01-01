@@ -23,7 +23,7 @@ from app.core.db import SessionLocal
 from app.models.tabelas import Obra
 from app.pipeline import catalogo
 from app.pipeline.catalogo import Achada, CatalogoFora, SemEssaObra, Serie
-from app.services import configuracoes
+from app.services import configuracoes, lista
 
 CAPAS = DATA_DIR / "catalogo"
 CONFERIR = timedelta(hours=12)
@@ -82,8 +82,8 @@ def _guardar(obra: Obra, serie: Serie) -> None:
 
 def ligar(obra: Obra, serie: Serie) -> None:
     _guardar(obra, serie)
-    obra.novidade_vista = serie.situacao.ultimo or 0.0  # o que já tinha saído até hoje não é novidade
     obra.completa = obra.ultimo_lancado = None
+    _mudou_o_catalogo(obra)
     _trazer_capa(serie.achada)
 
 
@@ -96,7 +96,13 @@ def _trazer_capa(achada: Achada) -> None:
 
 
 def desligar(obra: Obra) -> None:
-    obra.catalogo_id = obra.catalogo_json = obra.catalogo_em = obra.novidade_vista = None
+    obra.catalogo_id = obra.catalogo_json = obra.catalogo_em = None
+    _mudou_o_catalogo(obra)
+
+
+def _mudou_o_catalogo(obra: Obra) -> None:
+    if lista.ultimo_que_saiu(obra)[1] != "site":  # quando é o site que conta, nada mudou
+        lista.nada_e_novidade(obra)
 
 
 def arquivo_da_capa(serie_id: int | None) -> Path | None:

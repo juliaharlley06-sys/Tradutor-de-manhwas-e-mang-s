@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import DATA_DIR, OBRAS_DIR
 from app.models.tabelas import Bloco, Capitulo, Diario, Obra, Pagina
 from app.pipeline import ia_local
-from app.pipeline.importacao import PaginaExtraida
+from app.pipeline.importacao import CapituloExtraido
 from app.pipeline.marcas import (
     ContextoDoCapitulo,
     de_outra_escrita,
@@ -91,6 +92,16 @@ def paginas_da_historia(capitulo: Capitulo) -> list[Pagina]:
     return [p for p in capitulo.paginas if not p.propaganda]
 
 
+def em_duvida(capitulo: Capitulo) -> bool:
+    """O app acha que falta uma página, ou que elas estão fora de ordem (ver services/ordem_paginas.py). Se ela trouxer o
+    capítulo de novo, o novo entra no lugar deste."""
+    return json.loads(capitulo.ordem_json or "{}").get("estado") == "duvida"
+
+
+def numeros_ocupados(capitulos: Iterable[Capitulo]) -> set[float]:
+    return {c.numero for c in capitulos if not em_duvida(c)}
+
+
 def pasta_obra(obra_id: int) -> Path:
     return OBRAS_DIR / str(obra_id)
 
@@ -115,12 +126,14 @@ def reservar_pasta(db: Session, obra_id: int | None = None) -> int:
     return novo
 
 
-def verificar_numero_livre(db: Session, obra_id: int, numero: float | None) -> None:
+def verificar_numero_livre(db: Session, obra_id: int, numero: float | None) -> Capitulo | None:
+    """Devolve o capítulo que vai dar lugar ao novo, se o que há com esse número está em dúvida."""
     if numero is None:
-        return
-    existe = db.scalar(select(Capitulo.id).where(Capitulo.obra_id == obra_id, Capitulo.numero == numero))
-    if existe is not None:
+        return None
+    ha = db.scalar(select(Capitulo).where(Capitulo.obra_id == obra_id, Capitulo.numero == numero))
+    if ha is not None and not em_duvida(ha):
         raise NumeroRepetido(numero)
+    return ha
 
 
 def salvar_capitulo(
@@ -128,33 +141,48 @@ def salvar_capitulo(
     obra_id: int,
     numero: float | None,
     titulo: str | None,
-    paginas: list[PaginaExtraida],
+    extraido: CapituloExtraido,
 ) -> int:
     """Cria o capítulo, grava as imagens originais e devolve o id do capítulo.
 
     Sem número, usa o próximo depois do maior capítulo da obra.
     """
+    from app.services import apagados, capas
+
     if numero is None:
         numeros = db.scalars(select(Capitulo.numero).where(Capitulo.obra_id == obra_id)).all()
         numero = float(int(max(numeros, default=0)) + 1)
-    verificar_numero_livre(db, obra_id, numero)
+    antigo = verificar_numero_livre(db, obra_id, numero)
+    ordem = extraido.ordem
+    if antigo is not None:
+        apagados.guardar(obra_id, antigo.id)
+        titulo = titulo or antigo.titulo
+        if {p.hash_imagem for p in antigo.paginas} == {hashlib.sha1(p.dados).hexdigest() for p in extraido.paginas}:
+            ordem = {"estado": "igual"}  # é assim mesmo que ele está no site
 
     capitulo = Capitulo(
-        id=reservar_pasta(db, obra_id), obra_id=obra_id, numero=numero, titulo=(titulo or "").strip() or None
+        id=reservar_pasta(db, obra_id),
+        obra_id=obra_id,
+        numero=numero,
+        titulo=(titulo or "").strip() or None,
+        ordem_json=json.dumps(ordem) if ordem else None,
     )
     pasta = pasta_capitulo(obra_id, capitulo.id) / "originais"
     try:
+        if antigo is not None:
+            db.delete(antigo)
         db.add(capitulo)
         db.flush()
         pasta.mkdir()
-        for ordem, pagina in enumerate(paginas, start=1):
-            caminho = pasta / f"{ordem:04d}{pagina.extensao}"
+        for lugar, pagina in enumerate(extraido.paginas, start=1):
+            caminho = pasta / f"{lugar:04d}{pagina.extensao}"
             caminho.write_bytes(pagina.dados)
             db.add(
                 Pagina(
                     capitulo_id=capitulo.id,
-                    ordem=ordem,
+                    ordem=lugar,
                     arquivo=caminho.relative_to(DATA_DIR).as_posix(),
+                    nome_original=pagina.nome[-300:] or None,
                     largura=pagina.largura,
                     altura=pagina.altura,
                     hash_imagem=hashlib.sha1(pagina.dados).hexdigest(),
@@ -165,7 +193,5 @@ def salvar_capitulo(
         db.rollback()
         shutil.rmtree(pasta_capitulo(obra_id, capitulo.id), ignore_errors=True)
         raise
-    from app.services import capas
-
     capas.gerar_em_segundo_plano([capitulo.id])  # a capa automática do capítulo
     return capitulo.id

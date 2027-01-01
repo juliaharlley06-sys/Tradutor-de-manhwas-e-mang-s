@@ -157,7 +157,7 @@ def test_um_arquivo_entra_sozinho(client):
 def test_desligada_nao_mexe_em_nada(client):
     obra_id, pasta = _obra(client)
     _cbz(pasta / "1.cbz")
-    assert client.patch("/api/configuracoes", json={"pasta_automatica": False}).json() == {"catalogo": True, "pasta_automatica": False}
+    assert client.patch("/api/configuracoes", json={"pasta_automatica": False}).json()["pasta_automatica"] is False
     _esperar()
     assert _capitulos(obra_id) == {} and _nomes(pasta) == ["1.cbz"]
 
@@ -198,6 +198,23 @@ def test_pasta_de_imagens_espera_mais(client):
     pasta_automatica.olhar(100 + QUIETA)
     assert _capitulos(obra_id) == {3: 2}
     assert _nomes(pasta) == [f"{JA_NO_APP}/Cap 3/1.png", f"{JA_NO_APP}/Cap 3/2.png"]
+
+
+@pytest.mark.parametrize("fim", ["_files", "_arquivos"])
+def test_pagina_inteira_salva_do_site(client, fim):
+    """O navegador dá às imagens nomes que não dizem a ordem: ela está na página salva ao lado."""
+    obra_id, pasta = _obra(client)
+    nomes = ["9f8a3c2e.png", "01b7d9aa.png", "c4417e0f.png", "77aa12bd.png"]
+    (pasta / f"Cap 3{fim}").mkdir()
+    for i, nome in enumerate(nomes):
+        (pasta / f"Cap 3{fim}" / nome).write_bytes(_png(300, 400, (i, 5, 3)))
+    (pasta / "Cap 3.html").write_text("".join(f'<img src="./Cap%203{fim}/{n}">' for n in nomes), "utf-8")
+    _esperar(QUIETA)
+    with SessionLocal() as db:
+        capitulo = db.scalar(select(Capitulo).where(Capitulo.obra_id == obra_id))
+        assert [Path(p.nome_original).name for p in capitulo.paginas] == nomes
+        assert capitulo.numero == 3
+    assert _nomes(pasta) == sorted(f"{JA_NO_APP}/Cap 3{resto}" for resto in [".html", *(f"{fim}/{n}" for n in nomes)])
 
 
 def test_pasta_com_varios_capitulos_dentro(client):

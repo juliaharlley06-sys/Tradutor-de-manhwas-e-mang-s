@@ -1,12 +1,13 @@
 """A lista de leitura: até onde ela leu cada obra, o que já está com ela e quanto falta.
 
-Ela lê no iPad, e o app não vê a leitura: vê o que ela baixa. Por isso:
+Ela lê no iPad, e o app não vê a leitura: vê o que ela baixa, ou o que ele mesmo põe lá (services/no_ipad.py). Por isso:
 - o capítulo baixado fica "com ela" (`Capitulo.baixado_em`) até ser contado como lido;
 - `Obra.lido_ate` muda quando ela diz até onde leu, ou sozinho: baixar os próximos em outro dia quer dizer que os de
   antes já foram lidos.
 
-A situação da obra (lendo, em dia, quero ler, terminei) sai daí e do que o catálogo diz que já foi lançado. Só "dei um
-tempo" depende de ela escolher.
+A situação da obra (lendo, em dia, quero ler, terminei) sai daí e do que já foi lançado, que quem diz é o site de onde ela
+pega a obra (services/no_site.py) ou, se ele não deixa o app olhar, ela mesma ou o catálogo. Só "dei um tempo" depende de
+ela escolher.
 """
 
 import json
@@ -39,7 +40,9 @@ class Leitura:
     completa: bool | None  # no original; None = não dá para saber
     total_no_original: float | None  # só quando ainda há capítulos que não saíram em inglês
     ultimo_lancado: float | None
+    ultimo_de: str | None  # quem disse: site | catalogo | ela
     faltam_no_site: int | None  # depois do último que o app tem
+    trancados: list[float]  # depois do último que o app tem: já estão no site, que cobra por eles
     novidade: tuple[float, float] | None  # capítulos que saíram e ela ainda não sabe
     perguntar: bool  # "Já leu?": ela baixou em outro dia e ainda não disse
 
@@ -77,11 +80,45 @@ def lido_ate(obra: Obra) -> float:
     return ceil(primeiro) - 1.0 if primeiro > 1 else NADA
 
 
-def _buracos(numeros: list[float], lido: float) -> list[tuple[int, int]]:
+def no_site(obra: Obra) -> dict | None:
+    """O que o app viu na página do link; None = ainda não olhou."""
+    visto = json.loads(obra.site_json) if obra.site_json else None
+    return visto if visto and visto["url"] == obra.site_url else None
+
+
+def ultimo_que_saiu(obra: Obra) -> tuple[float | None, str | None]:
+    """O último capítulo que ela consegue pegar, e quem disse. O site dela é o que conta certo. Sem ele, vale o que ela
+    escreveu, até o catálogo saber de outro mais novo."""
+    if (visto := no_site(obra)) and visto["capitulos"]:
+        return visto["capitulos"][-1], "site"
+    do_catalogo = json.loads(obra.catalogo_json or "{}").get("ultimo")
+    if obra.ultimo_lancado is not None and (do_catalogo or 0.0) <= max(obra.ultimo_lancado, obra.catalogo_dizia or 0.0):
+        return obra.ultimo_lancado, "ela"
+    return do_catalogo, None if do_catalogo is None else "catalogo"
+
+
+def nada_e_novidade(obra: Obra) -> None:
+    """Quem conta os capítulos agora é outro: o que já tinha saído até hoje não é novidade."""
+    ultimo, quem = ultimo_que_saiu(obra)
+    if quem == "ela":
+        ultimo = max(ultimo, obra.catalogo_dizia or 0.0)
+    obra.novidade_vista = ultimo or 0.0 if quem or obra.catalogo_id else None
+
+
+def _lista_inteira(capitulos: list[float]) -> bool:
+    """O site mostra todos, e não só o primeiro e o último, ou os mais novos."""
+    inteiros = {floor(n) for n in capitulos}
+    return len(inteiros) >= 0.8 * (max(inteiros) - min(inteiros) + 1)
+
+
+def _buracos(numeros: list[float], lido: float, no_site: list[float]) -> list[tuple[int, int]]:
+    """Um número que o site também não tem não falta: o capítulo não existe."""
     tem = {floor(n) for n in numeros}
+    la = {floor(n) for n in no_site}
+    nao_existem = set(range(min(la), max(la))) - la if la and _lista_inteira(no_site) else set()
     buracos: list[tuple[int, int]] = []
     for n in range(max(1, floor(lido) + 1), max(tem, default=0)):
-        if n in tem:
+        if n in tem or n in nao_existem:
             continue
         if buracos and buracos[-1][1] == n - 1:
             buracos[-1] = (buracos[-1][0], n)
@@ -102,12 +139,21 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
     do_catalogo = json.loads(obra.catalogo_json or "{}")
     completa = do_catalogo.get("completa", obra.completa)
     ja_tem = max(0.0, lido, *numeros)
-    lancado = do_catalogo.get("ultimo", obra.ultimo_lancado)
+    visto = no_site(obra) or {"capitulos": [], "trancados": []}
+    lancado, ultimo_de = ultimo_que_saiu(obra)
     if lancado is not None:
-        lancado = max(float(lancado), ja_tem)  # o site dela pode estar na frente do catálogo
-    acabou, total = do_catalogo.get("acabou", completa), do_catalogo.get("total")
-    if total is not None and total <= lancado + FOLGA:  # já não há o que esperar sair em inglês
-        acabou, total = completa, None
+        lancado = max(float(lancado), ja_tem)
+    acabou = do_catalogo.get("acabou", completa)
+    total = do_catalogo.get("total") or (do_catalogo.get("ultimo") if acabou else None)
+    if total is not None and lancado is not None:
+        if total <= lancado + FOLGA:  # já não há o que esperar sair em inglês
+            acabou, total = completa, None
+        else:
+            acabou = False
+
+    faltam_no_site = None if lancado is None else max(0, floor(lancado) - floor(ja_tem))
+    if ultimo_de == "site" and _lista_inteira(visto["capitulos"]):
+        faltam_no_site = sum(n > ja_tem for n in visto["capitulos"])
 
     situacao = obra.situacao
     if situacao is None:
@@ -121,7 +167,8 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
     novidade = None
     ja_sabe = max(ja_tem, obra.novidade_vista or 0.0)
     if lancado is not None and obra.novidade_vista is not None and lancado > ja_sabe and situacao in ("lendo", "em_dia"):
-        novidade = (min(floor(ja_sabe) + 1.0, lancado), lancado)
+        novos = [n for n in visto["capitulos"] if n > ja_sabe] if ultimo_de == "site" else [floor(ja_sabe) + 1.0]
+        novidade = (min(novos[0], lancado), lancado)
 
     return Leitura(
         situacao=situacao,
@@ -130,11 +177,13 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
         com_ela=com_ela,
         para_baixar=[c for c in nao_lidos if c.id in prontos],
         em_preparo=[c for c in nao_lidos if not c.baixado_em and c.id not in prontos],
-        faltando=_buracos(numeros, lido),
+        faltando=_buracos(numeros, lido, visto["capitulos"]),
         completa=completa,
         total_no_original=total,
         ultimo_lancado=lancado,
-        faltam_no_site=None if lancado is None else max(0, floor(lancado) - floor(ja_tem)),
+        ultimo_de=ultimo_de,
+        faltam_no_site=faltam_no_site,
+        trancados=[n for n in visto["trancados"] if n > ja_tem],
         novidade=novidade,
         perguntar=bool(com_ela)
         and situacao in ("lendo", "em_dia")
@@ -168,11 +217,11 @@ def marcar_lido(db: Session, obra: Obra, ate: float, dia: date | None = None) ->
 
 def baixou(db: Session, obra: Obra, capitulos: list[Capitulo], agora: datetime | None = None) -> None:
     """Ela baixou estes capítulos para ler. Os que já estavam com ela desde outro dia, e vêm antes destes, contam como
-    lidos."""
+    lidos (os que o app pôs no iPad, não: ela pode nem os ter aberto)."""
     agora = agora or datetime.now()
     leitura = ler(obra)
     novos = [c for c in capitulos if c.baixado_em is None and c.numero > leitura.lido_ate]
-    de_antes = [c for c in leitura.com_ela if c.baixado_em.date() < agora.date()]
+    de_antes = [c for c in leitura.com_ela if c.no_ipad is None and c.baixado_em.date() < agora.date()]
     if novos and de_antes and min(c.numero for c in novos) > max(c.numero for c in de_antes):
         _contar_como_lidos(db, obra, de_antes)
     for capitulo in capitulos:
@@ -184,12 +233,14 @@ def baixou(db: Session, obra: Obra, capitulos: list[Capitulo], agora: datetime |
 
 
 def vao_sair(db: Session, obra: Obra, capitulos: list[Capitulo]) -> None:
-    """Ela vai tirar estes capítulos do app. Os que já baixou contam como lidos: senão, a lista diria que faltam."""
+    """Ela vai tirar estes capítulos do app. Os que já estavam com ela contam como lidos: senão, a lista diria que faltam.
+    Mas não se algum de antes deles fica no app."""
     leitura = ler(obra)
     saem = {c.id for c in capitulos}
     baixados = [c for c in leitura.com_ela if c.id in saem]
+    ficam = [c for c in leitura.com_ela if c.id not in saem]
     if baixados and not any(
-        c.numero < max(b.numero for b in baixados) for c in (*leitura.para_baixar, *leitura.em_preparo)
+        c.numero < max(b.numero for b in baixados) for c in (*ficam, *leitura.para_baixar, *leitura.em_preparo)
     ):
         _contar_como_lidos(db, obra, baixados)
 

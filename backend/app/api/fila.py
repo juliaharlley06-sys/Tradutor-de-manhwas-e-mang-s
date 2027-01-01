@@ -9,6 +9,7 @@ from app.models import schemas
 from app.models.tabelas import Capitulo, Obra
 from app.pipeline.lote import planejar
 from app.services import fila
+from app.services.capitulos import numeros_ocupados
 
 router = APIRouter(prefix="/api")
 
@@ -20,7 +21,7 @@ def planejar_lote(obra_id: int, dados: schemas.PlanejarLote, db: Session = Depen
     Depois, importe cada um por POST /api/obras/{id}/capitulos com o `numero` daqui."""
     if db.get(Obra, obra_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Obra não encontrada.")
-    existentes = set(db.scalars(select(Capitulo.numero).where(Capitulo.obra_id == obra_id)))
+    existentes = numeros_ocupados(db.scalars(select(Capitulo).where(Capitulo.obra_id == obra_id)))
     return [schemas.CapituloDoLoteOut(**vars(c)) for c in planejar(dados.nomes, existentes)]
 
 

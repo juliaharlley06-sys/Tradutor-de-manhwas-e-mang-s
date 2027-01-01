@@ -84,8 +84,9 @@ def test_encontra_imagens_na_ordem_da_pagina():
 
 
 def test_baixa_paginas_de_um_link_e_descarta_logos_e_anuncios(requisicoes):
-    paginas, aviso = download_url.baixar_paginas(["https://site.exemplo.com/leitor/capitulo-1"], _sem_progresso)
-    assert [(p.largura, p.altura) for p in paginas] == [(800, 1200), (800, 1100), (800, 150), (800, 1000)]
+    extraido, aviso = download_url.baixar_paginas(["https://site.exemplo.com/leitor/capitulo-1"], _sem_progresso)
+    assert [(p.largura, p.altura) for p in extraido.paginas] == [(800, 1200), (800, 1100), (800, 150), (800, 1000)]
+    assert extraido.ordem == {"estado": "certa"}  # é a da página do site
     assert aviso is None
     # As imagens são pedidas com a página do capítulo como origem (muitos sites exigem isso).
     pedidos_de_imagem = [r for r in requisicoes if r.url.path.endswith(".png")]
@@ -93,10 +94,10 @@ def test_baixa_paginas_de_um_link_e_descarta_logos_e_anuncios(requisicoes):
 
 
 def test_links_diretos_das_imagens_mantem_a_ordem(requisicoes):
-    paginas, _ = download_url.baixar_paginas(
+    extraido, _ = download_url.baixar_paginas(
         ["https://site.exemplo.com/cap/p2.png", "https://cdn.exemplo.com/cap/p1.png"], _sem_progresso
     )
-    assert [p.altura for p in paginas] == [1100, 1200]
+    assert [p.altura for p in extraido.paginas] == [1100, 1200]
 
 
 @pytest.mark.parametrize(
