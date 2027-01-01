@@ -221,6 +221,7 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
         ultimo_no_app=leitura.ultimo_no_app,
         faltando=[schemas.Faixa(de=de, ate=ate) for de, ate in leitura.faltando],
         completa=leitura.completa,
+        total_no_original=leitura.total_no_original,
         ultimo_lancado=leitura.ultimo_lancado,
         faltam_no_site=leitura.faltam_no_site,
         faltam_ler=len(nao_lidos) + sum(ate - de + 1 for de, ate in leitura.faltando) + (leitura.faltam_no_site or 0),

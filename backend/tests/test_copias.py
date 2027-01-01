@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from app.core.config import DATA_DIR, DB_PATH, OBRAS_DIR
-from app.core.db import SessionLocal
+from app.core.db import Base, SessionLocal, engine
 from app.main import app
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina, Termo
 from app.pipeline import ia_local
@@ -37,6 +37,7 @@ def limpo(monkeypatch):
     from app.services import fila
 
     monkeypatch.setattr(fila, "_garantir_trabalhador", lambda: None)  # a fila guarda, mas não processa
+    Base.metadata.create_all(engine)  # o primeiro teste pode ser um que não abre o app
     with SessionLocal() as db:
         for obra in db.scalars(select(Obra)).all():
             db.delete(obra)

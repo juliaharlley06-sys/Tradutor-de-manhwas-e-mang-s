@@ -311,14 +311,15 @@ def test_carimbar_mudar_o_dia_e_apagar(client):
     obra_id = _obra(client, 1, 2, 3)
     _baixar(client, obra_id, 1, dia=ONTEM)
     _li(client, obra_id, 1)
-    de_ontem, de_hoje = client.get("/api/diario", params={"mes": f"{HOJE:%Y-%m}"}).json()["notas"][-2:]
+    with SessionLocal() as db:
+        de_ontem, de_hoje = db.scalars(select(Diario.id).order_by(Diario.dia))
 
-    carimbada = client.patch(f"/api/diario/{de_hoje['id']}", json={"carimbos": ["amei", "chorei", "amei"]}).json()
+    carimbada = client.patch(f"/api/diario/{de_hoje}", json={"carimbos": ["amei", "chorei", "amei"]}).json()
     assert carimbada["carimbos"] == ["amei", "chorei"]
-    assert client.patch(f"/api/diario/{de_hoje['id']}", json={"carimbos": ["outro"]}).status_code == 422
+    assert client.patch(f"/api/diario/{de_hoje}", json={"carimbos": ["outro"]}).status_code == 422
 
-    junta = client.patch(f"/api/diario/{de_hoje['id']}", json={"dia": str(ONTEM)}).json()
-    assert (junta["id"], junta["dia"], junta["lidos"], junta["carimbos"]) == (de_ontem["id"], str(ONTEM), [1], ["amei", "chorei"])
+    junta = client.patch(f"/api/diario/{de_hoje}", json={"dia": str(ONTEM)}).json()
+    assert (junta["id"], junta["dia"], junta["lidos"], junta["carimbos"]) == (de_ontem, str(ONTEM), [1], ["amei", "chorei"])
     assert len(_no_diario()) == 1
     antes = str(HOJE - timedelta(days=40))
     assert client.patch(f"/api/diario/{junta['id']}", json={"dia": antes}).json()["dia"] == antes

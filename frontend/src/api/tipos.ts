@@ -55,9 +55,11 @@ export interface LeituraDaObra {
   ultimo_no_app: number | null;
   /** Buracos no meio: capítulos que ela ainda não leu e que o app não tem. */
   faltando: Faixa[];
-  /** A obra já terminou de sair? null = não dá para saber. */
+  /** A história já terminou, no original? null = não dá para saber. */
   completa: boolean | null;
-  /** O último capítulo que saiu. null = não dá para saber. É aproximado: o site dela pode estar na frente. */
+  /** Quantos capítulos são no original, só quando ainda há os que não saíram em inglês. null = nada a dizer. */
+  total_no_original: number | null;
+  /** O último capítulo que saiu em inglês. null = não dá para saber. É aproximado: o site dela pode estar na frente. */
   ultimo_lancado: number | null;
   /** Quantos já saíram depois do último que o app tem. null = não dá para saber. Também é aproximado. */
   faltam_no_site: number | null;

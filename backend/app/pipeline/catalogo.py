@@ -54,10 +54,17 @@ class Achada:
 
 
 @dataclass(frozen=True)
+class Situacao:
+    estado: str | None  # no original: completa | em_andamento | em_pausa | cancelada; None = o catálogo não diz
+    ultimo: float | None  # o último capítulo que saiu em inglês, contando desde o começo da obra
+    total: float | None  # quantos ela tem no original
+    acabou: bool  # não sai mais nada: terminou no original, e todos já saíram em inglês
+
+
+@dataclass(frozen=True)
 class Serie:
     achada: Achada
-    estado: str | None  # completa | em_andamento | em_pausa | cancelada; None = o catálogo não diz
-    ultimo: float | None  # último capítulo que saiu
+    situacao: Situacao
     oficiais: list[str]  # editoras que a publicam em inglês
     indicadas: list[Achada]  # da mais parecida para a menos
 
@@ -115,7 +122,6 @@ def procurar(nome: str) -> list[Achada]:
 
 def buscar(serie_id: int) -> Serie:
     dados = _pedir("GET", f"{ENDERECO}/series/{serie_id}").json()
-    estado, ultimo = situacao(dados.get("status") or "", dados.get("latest_chapter"), bool(dados.get("completed")))
     indicadas = [
         _achada(indicada)
         for lista in ("recommendations", "category_recommendations")  # das pessoas, depois as do próprio catálogo
@@ -123,8 +129,7 @@ def buscar(serie_id: int) -> Serie:
     ]
     return Serie(
         achada=_achada(dados),
-        estado=estado,
-        ultimo=ultimo,
+        situacao=situacao(dados.get("status") or "", dados.get("latest_chapter"), bool(dados.get("completed"))),
         oficiais=sorted(
             editora["publisher_name"]
             for editora in dados.get("publishers") or []
@@ -134,33 +139,56 @@ def buscar(serie_id: int) -> Serie:
     )
 
 
-def situacao(texto: str, ultimo: float | None, toda_em_ingles: bool) -> tuple[str | None, float | None]:
-    """O estado da obra e o último capítulo que saiu. `texto` é escrito à mão no catálogo: "79 Chapters (Ongoing)",
-    "200 Chapters + Prologue (Complete)\\n\\nS1: Prologue + 110 Chapters (1-110)…". Uma temporada completa não quer dizer
-    que a obra terminou. Numa obra terminada, `ultimo` às vezes é só o capítulo 1 de uma edição nova: vale o total do
-    texto."""
-    estado = next(
-        (
-            nome
-            for nome, palavras in (
-                ("em_andamento", r"ongoing"),
-                ("em_pausa", r"(?:on )?hiatus"),
-                ("completa", r"completed?"),
-                ("cancelada", r"cancell?ed|discontinued|dropped"),
-            )
-            if re.search(rf"\((?:{palavras})\b", texto, re.IGNORECASE)
-        ),
-        "completa" if toda_em_ingles else None,
+_ESTADOS = (
+    ("em_andamento", r"ongoing"),
+    ("em_pausa", r"(?:on )?hiatus"),
+    ("completa", r"completed?"),
+    ("cancelada", r"cancell?ed|discontinued|dropped"),
+)
+_CAPITULOS = re.compile(r"(\d+)[~+]?\s*(?:chapters?|chs?\b)", re.IGNORECASE)
+_VOLUMES = re.compile(r"\bvol(?:ume)?s?\b|\bomnibus|\bprint\b", re.IGNORECASE)
+# Do capítulo tal ao tal: "(86-122)", "(312~)".
+_FAIXA = re.compile(r"\(\s*(\d+)\s*\\?[-–~]\s*(\d+)?\s*\)")
+FOLGA = 2  # capítulos: o prólogo e o epílogo entram numa conta e na outra não
+
+
+def _estado(texto: str) -> str | None:
+    return next(
+        (nome for nome, palavras in _ESTADOS if re.search(rf"\((?:[^()]*; *)?(?:{palavras})\b", texto, re.IGNORECASE)), None
     )
+
+
+def _contar(linhas: list[str]) -> tuple[float | None, list[float], bool]:
+    """Quantos capítulos a obra tem, quantos em cada temporada ("S1: …", "Epilogue: …") e se o texto diz de qual a qual
+    vai cada uma."""
+    inteiras, partes, fins, tem_faixa = [], [], [], False
+    for linha in linhas:
+        if not (achado := _CAPITULOS.search(linha)):
+            continue
+        (partes if ":" in linha[: achado.start()] else inteiras).append(float(achado[1]))
+        for comeco, fim in _FAIXA.findall(linha):
+            if int(comeco) < 1900:  # senão, são anos
+                tem_faixa = True
+                fins.append(float(fim or 0))
+    return max([inteiras[0] if inteiras else sum(partes), *fins]) or None, partes, tem_faixa
+
+
+def situacao(texto: str, ultimo: float | None, toda_em_ingles: bool) -> Situacao:
+    """`texto` é escrito à mão no catálogo e fala do original: "79 Chapters (Ongoing)", "200 Chapters + Prologue
+    (Complete)\\n15 Volumes (Ongoing)\\n\\nS1: 110 Chapters (1-110)…". Os volumes de papel e uma temporada completa não dizem
+    se a obra terminou. `ultimo` é o último que saiu em inglês, mas às vezes na conta da temporada (o 235 da 3ª, numa obra
+    de 650) ou, depois que todos saíram, o de uma edição nova (o 1)."""
+    linhas = texto.splitlines()
+    sem_volumes = [linha for linha in linhas if _CAPITULOS.search(linha) or not _VOLUMES.search(linha)]
+    estado = _estado("\n".join(sem_volumes)) or _estado(texto) or ("completa" if toda_em_ingles else None)
+    total, temporadas, tem_faixa = _contar(linhas)
     ultimo = float(ultimo) if ultimo else None
-    if estado in ("completa", "cancelada"):
-        inteiras, partes = [], []  # linhas do total e linhas de um pedaço ("S1: …", "Epilogue: …")
-        for linha in texto.splitlines():
-            if achado := re.search(r"(\d+)[~+]?\s*(?:chapters?|chs?\b)", linha, re.IGNORECASE):
-                (partes if ":" in linha[: achado.start()] else inteiras).append(float(achado[1]))
-        total = inteiras[0] if inteiras else sum(partes)
-        ultimo = total or ultimo
-    return estado, ultimo
+    if ultimo is None or toda_em_ingles:
+        ultimo = max(ultimo or 0.0, total or 0.0) or None
+    elif total and ultimo < total * 0.6 and len(temporadas) > 1 and not tem_faixa and ultimo <= temporadas[-1] + FOLGA:
+        ultimo += sum(temporadas[:-1])
+    todos_sairam = toda_em_ingles or (total is not None and ultimo >= total - FOLGA)
+    return Situacao(estado, ultimo, total, acabou=estado in ("completa", "cancelada") and todos_sairam)
 
 
 def baixar_capa(url: str) -> bytes:

@@ -26,7 +26,7 @@ from app.services import configuracoes
 
 CAPAS = DATA_DIR / "catalogo"
 CONFERIR = timedelta(hours=12)
-CONFERIR_TERMINADA = timedelta(days=30)  # às vezes ganha uma temporada nova
+CONFERIR_ACABADA = timedelta(days=30)  # às vezes ganha uma temporada nova
 INTERVALO = 600.0  # segundos entre uma olhada e outra no que já venceu
 PARECIDAS = 3
 
@@ -70,9 +70,8 @@ def _guardar(obra: Obra, serie: Serie) -> None:
             "titulo": serie.achada.titulo,
             "url": serie.achada.url,
             "adulta": serie.achada.adulta,
-            "estado": serie.estado,
-            "completa": serie.estado in ("completa", "cancelada") if serie.estado else None,
-            "ultimo": serie.ultimo,
+            "completa": serie.situacao.estado in ("completa", "cancelada") if serie.situacao.estado else None,
+            **asdict(serie.situacao),
             "oficiais": serie.oficiais,
             "indicadas": [asdict(i) for i in serie.indicadas],
         },
@@ -82,7 +81,7 @@ def _guardar(obra: Obra, serie: Serie) -> None:
 
 def ligar(obra: Obra, serie: Serie) -> None:
     _guardar(obra, serie)
-    obra.novidade_vista = serie.ultimo or 0.0  # o que já tinha saído até hoje não é novidade
+    obra.novidade_vista = serie.situacao.ultimo or 0.0  # o que já tinha saído até hoje não é novidade
     obra.completa = obra.ultimo_lancado = None
     try:
         capa(serie.achada.id)
@@ -128,7 +127,7 @@ def conferir_lancamentos(agora: datetime | None = None) -> int:
             for obra in db.scalars(select(Obra).where(Obra.catalogo_id.is_not(None)))
             if obra.catalogo_em is None
             or agora - obra.catalogo_em
-            > (CONFERIR_TERMINADA if json.loads(obra.catalogo_json or "{}").get("completa") else CONFERIR)
+            > (CONFERIR_ACABADA if json.loads(obra.catalogo_json or "{}").get("acabou") else CONFERIR)
         ]
     for obra_id, serie_id in venceram:
         try:

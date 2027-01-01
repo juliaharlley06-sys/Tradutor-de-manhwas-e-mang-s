@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.tabelas import Capitulo, Obra, Pagina
+from app.pipeline.catalogo import FOLGA
 from app.services import diario
 from app.services.capitulos import paginas_da_historia
 
@@ -34,7 +35,8 @@ class Leitura:
     para_baixar: list[Capitulo]  # prontos, nem lidos nem baixados
     em_preparo: list[Capitulo]  # no app, ainda sem a tradução pronta
     faltando: list[tuple[int, int]]  # buracos no meio: capítulos que o app não tem
-    completa: bool | None  # None = não dá para saber
+    completa: bool | None  # no original; None = não dá para saber
+    total_no_original: float | None  # só quando ainda há capítulos que não saíram em inglês
     ultimo_lancado: float | None
     faltam_no_site: int | None  # depois do último que o app tem
     novidade: tuple[float, float] | None  # capítulos que saíram e ela ainda não sabe
@@ -96,6 +98,9 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
     lancado = do_catalogo.get("ultimo", obra.ultimo_lancado)
     if lancado is not None:
         lancado = max(float(lancado), ja_tem)  # o site dela pode estar na frente do catálogo
+    acabou, total = do_catalogo.get("acabou", completa), do_catalogo.get("total")
+    if total is not None and total <= lancado + FOLGA:  # já não há o que esperar sair em inglês
+        acabou, total = completa, None
 
     situacao = obra.situacao
     if situacao is None:
@@ -104,7 +109,7 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
         elif lido < (ja_tem if lancado is None else lancado):
             situacao = "lendo"
         else:
-            situacao = "terminei" if completa and lancado is not None else "em_dia"
+            situacao = "terminei" if acabou and lancado is not None else "em_dia"
 
     novidade = None
     ja_sabe = max(ja_tem, obra.novidade_vista or 0.0)
@@ -120,6 +125,7 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
         em_preparo=[c for c in nao_lidos if not c.baixado_em and c.id not in prontos],
         faltando=_buracos(numeros, lido),
         completa=completa,
+        total_no_original=total,
         ultimo_lancado=lancado,
         faltam_no_site=None if lancado is None else max(0, floor(lancado) - floor(ja_tem)),
         novidade=novidade,

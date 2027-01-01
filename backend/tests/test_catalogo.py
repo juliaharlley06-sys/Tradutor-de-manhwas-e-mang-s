@@ -13,7 +13,7 @@ from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Obra
 from app.pipeline import catalogo as cliente_do_catalogo
-from app.pipeline.catalogo import CatalogoFora, situacao
+from app.pipeline.catalogo import CatalogoFora, Situacao, situacao
 from app.services import catalogo, configuracoes
 from tests.test_copias import _capitulo, limpo  # noqa: F401  (cada teste começa com a biblioteca vazia)
 
@@ -97,24 +97,46 @@ def _leitura(client, obra_id) -> dict:
 # ---------- O que o catálogo diz ----------
 
 @pytest.mark.parametrize(
-    ("texto", "ultimo", "esperado"),
+    ("texto", "ultimo", "esperado"),  # esperado: no original, até qual saiu em inglês, quantos são no original, acabou
     [
-        ("79 Chapters (Ongoing)\n\nS1: 40 Chapters (Complete)", 82, ("em_andamento", 82.0)),
-        ("200 Chapters + Prologue (Complete)  \n15 Volumes (Complete)\n\nS1: 110 Chapters (1-110)", 1, ("completa", 200.0)),
-        ("S1: 45 Chapters (Complete)\nS2: 50~ Chapters (Complete)\nEpilogue: 5 Chapters (Complete)", 3, ("completa", 100.0)),
-        ("S1: 45 Chapters (Complete)\nS2: (Hiatus)", 45, ("em_pausa", 45.0)),
-        ("30 Chapters (Cancelled)", 28, ("cancelada", 30.0)),
-        ("17 Volumes (Completed)", 120, ("completa", 120.0)),
-        ("17 Volumes (Ongoing)", None, ("em_andamento", None)),
-        ("", 0, (None, None)),
+        ("79 Chapters (Ongoing)\n\nS1: 40 Chapters (Complete)", 82, ("em_andamento", 82, 79, False)),
+        ("645 Chapters (Ongoing)  \n\n20 Volumes (Complete)", 641, ("em_andamento", 641, 645, False)),
+        ("200 Chapters (Complete)", 150, ("completa", 150, 200, False)),  # em inglês ainda falta
+        ("200 Chapters + Prologue (Complete)", 199, ("completa", 199, 200, True)),
+        ("30 Chapters (Cancelled)", 28, ("cancelada", 28, 30, True)),
+        ("S1: 45 Chapters (Complete)\nS2: (Hiatus)", 45, ("em_pausa", 45, 45, False)),
+        ("17 Volumes (Completed)", 120, ("completa", 120, None, False)),  # não dá para saber se saiu tudo
+        ("17 Volumes (Ongoing)", None, ("em_andamento", None, None, False)),
+        ("30 Chapters (Ongoing)", None, ("em_andamento", 30, 30, False)),
+        ("", 0, (None, None, None, False)),
+        # Na conta da temporada.
+        ("652 Chapters (Ongoing)\n\nS1: 78 Chapters\nS2: 337 Chapters\nS3: 235 Chapters", 235, ("em_andamento", 650, 652, False)),
+        ("S1: 45 Chapters (Complete)\nS2: 50~ Chapters (Complete)\nEpilogue: 5 Chapters (Complete)", 3, ("completa", 98, 100, True)),
+        ("200 Chapters (Ongoing)\n\nS1: 110 Chapters (1-110)\nS2: 90 Chapters (111-200)", 80, ("em_andamento", 80, 200, False)),
+        ("S1: 311 Chapters (1-311)\nS2: 6 Chapters (312\\~) (Ongoing)", 317, ("em_andamento", 317, 317, False)),
+        # A história extra continua, depois do fim; o "ongoing" dos volumes não conta.
+        ("247 Chapters + Review (Complete)\n\nS4: 69 Chapters (179-247) + Review\nSS: 10 Chapters (Ongoing) (248-257)", 250, ("em_andamento", 250, 257, False)),
+        ("247 Chapters (Complete)\n\n**Print:**\n\n12 Volumes (ongoing)", 247, ("completa", 247, 247, True)),
+        ("12 Chapters (1998-2001) (Complete)", 12, ("completa", 12, 12, True)),  # anos
     ],
 )
-def test_estado_e_ultimo_capitulo(texto, ultimo, esperado):
-    assert situacao(texto, ultimo, False) == esperado
+def test_situacao_no_original_e_em_ingles(texto, ultimo, esperado):
+    assert situacao(texto, ultimo, False) == Situacao(*esperado)
 
 
-def test_toda_em_ingles_sem_estado_escrito_terminou():
-    assert situacao("", 40, True) == ("completa", 40.0)
+@pytest.mark.parametrize(
+    ("texto", "ultimo", "esperado"),
+    [
+        ("", 40, ("completa", 40, None, True)),
+        ("8 Volumes (Complete)", 194, ("completa", 194, None, True)),
+        ("124 Chapters (102 Main Story + 22 Side Story; Complete)  \n10 Volumes (Complete)", 87, ("completa", 124, 124, True)),
+        ("200 Chapters + Prologue (Complete)\n\nS1: 110 Chapters (1-110)", 1, ("completa", 200, 200, True)),
+        ("247 Chapters (Complete)\n\nSS: 10 Chapters (Ongoing) (248-257)", 1, ("em_andamento", 257, 257, False)),
+    ],
+)
+def test_toda_em_ingles(texto, ultimo, esperado):
+    """O último que saiu às vezes é o de uma edição nova."""
+    assert situacao(texto, ultimo, True) == Situacao(*esperado)
 
 
 def test_procurar_so_quadrinhos_e_so_o_nome_sai_do_computador(client, falso):
@@ -185,6 +207,19 @@ def test_ligar_diz_quanto_falta(client, falso):
 
     leitura = client.delete(f"/api/obras/{obra_id}/catalogo").json()["leitura"]
     assert (leitura["catalogo"], leitura["ultimo_lancado"], leitura["completa"]) == (None, None, None)
+
+
+def test_terminou_no_original_mas_em_ingles_ainda_falta(client, falso):
+    falso.por(_serie(7, "Glass Flower", "8 Chapters (Complete)", 4))
+    obra_id = _obra(client, 1, 2, 3, 4)
+    client.put(f"/api/obras/{obra_id}/catalogo", json={"serie_id": 7})
+    leitura = client.post(f"/api/obras/{obra_id}/li", json={"ate": 4}).json()["leitura"]
+    assert (leitura["situacao"], leitura["completa"]) == ("em_dia", True)
+    assert (leitura["ultimo_lancado"], leitura["total_no_original"], leitura["faltam_no_site"]) == (4, 8, 0)
+    for numero in (5, 6, 7, 8):  # o site dela já tem todos
+        _capitulo(client, obra_id, numero)
+    leitura = client.post(f"/api/obras/{obra_id}/li", json={"ate": 8}).json()["leitura"]
+    assert (leitura["situacao"], leitura["total_no_original"]) == ("terminei", None)
 
 
 def test_o_site_dela_pode_estar_na_frente_do_catalogo(client, falso):

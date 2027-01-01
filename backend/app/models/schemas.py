@@ -69,8 +69,9 @@ class LeituraOut(BaseModel):
     em_preparo: int  # no app, ainda sem a tradução pronta
     ultimo_no_app: float | None
     faltando: list[Faixa]  # buracos no meio
-    completa: bool | None  # None = não dá para saber
-    ultimo_lancado: float | None  # None = não dá para saber
+    completa: bool | None  # no original; None = não dá para saber
+    total_no_original: float | None  # quantos são no original, só quando ainda faltam sair em inglês
+    ultimo_lancado: float | None  # em inglês; None = não dá para saber
     faltam_no_site: int | None  # os que já saíram, depois do último que o app tem
     faltam_ler: int  # todos os que já saíram e ela não leu
     novidade: Faixa | None  # saíram e ela ainda não sabe
