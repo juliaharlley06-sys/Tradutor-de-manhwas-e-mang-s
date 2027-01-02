@@ -1,14 +1,14 @@
-import { useEmPortugues, useTrazerEmPortugues } from "../api/consultas";
-import { formatarNumero } from "../utils/formatar";
+import { useTrazendo, useTrazerCapitulos } from "../api/consultas";
+import { formatarNumero, plural } from "../utils/formatar";
 import { osCapitulos } from "../utils/leitura";
 import { avisarErro } from "./AvisoApagado";
 import { BarraProgresso } from "./BarraProgresso";
 import { Botao } from "./Botao";
 
-/** Na página da obra: o capítulo em português que está chegando, quantos esperam a vez e os que não deram certo. */
-export function VindoEmPortugues({ obraId }: { obraId: number }) {
-  const trazer = useTrazerEmPortugues(obraId);
-  const pedidos = (useEmPortugues().data?.pedidos ?? []).filter((pedido) => pedido.obra_id === obraId);
+/** Na página da obra: o capítulo da busca que está chegando, quantos esperam a vez e os que não deram certo. */
+export function VindoDaBusca({ obraId }: { obraId: number }) {
+  const trazer = useTrazerCapitulos(obraId);
+  const pedidos = (useTrazendo().data?.pedidos ?? []).filter((pedido) => pedido.obra_id === obraId);
   const erros = pedidos.filter((pedido) => pedido.estado === "erro");
   const faltam = pedidos.filter((pedido) => pedido.estado !== "erro");
   const vindo = faltam.find((pedido) => pedido.estado === "vindo");
@@ -23,10 +23,11 @@ export function VindoEmPortugues({ obraId }: { obraId: number }) {
               <span role="status">
                 {vindo ? (
                   <>
-                    Trazendo o <strong className="font-medium">capítulo {formatarNumero(vindo.numero)}</strong> em português
+                    Trazendo o <strong className="font-medium">capítulo {formatarNumero(vindo.numero)}</strong> em{" "}
+                    {vindo.em_portugues ? "português" : "inglês, para traduzir"}
                   </>
                 ) : (
-                  `${depois === 1 ? "1 capítulo" : `${depois} capítulos`} em português esperando a vez`
+                  `${plural(depois, "capítulo", "capítulos")} para trazer, esperando a vez`
                 )}
               </span>
               <span className="text-sm text-cacau">
@@ -53,7 +54,7 @@ export function VindoEmPortugues({ obraId }: { obraId: number }) {
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-cartao bg-baunilha px-4 py-3">
           <p role="status" className="min-w-56 flex-1 text-sm leading-relaxed text-espresso">
             <strong className="font-medium">
-              Não consegui trazer {osCapitulos(erros.map((pedido) => pedido.numero))} em português.
+              Não consegui trazer {osCapitulos(erros.map((pedido) => pedido.numero))}.
             </strong>{" "}
             {[...new Set(erros.map((pedido) => pedido.mensagem))].join(" ")}
           </p>

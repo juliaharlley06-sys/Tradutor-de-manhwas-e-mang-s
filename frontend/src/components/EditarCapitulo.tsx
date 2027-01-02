@@ -166,7 +166,7 @@ function Formulario({
             dica={
               capitulo.em_portugues
                 ? "Se não está, desmarque, e eu traduzo."
-                : "Marque se as páginas vieram traduzidas: ele fica pronto na hora."
+                : "Marque se as páginas vieram traduzidas: eu só tiro os anúncios do grupo."
             }
           />
         </div>

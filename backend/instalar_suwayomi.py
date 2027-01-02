@@ -1,4 +1,4 @@
-"""Põe o Suwayomi no computador, para o app trazer os capítulos que já existem em português (app/pipeline/suwayomi.py).
+"""Põe o Suwayomi no computador, para o app buscar capítulos já em português ou em inglês (app/pipeline/suwayomi.py).
 
     python instalar_suwayomi.py PACOTE SHA256 LISTA EXTENSAO [EXTENSAO ...]
 
@@ -79,7 +79,7 @@ def main() -> None:
         sys.exit(str(erro))
     finally:
         suwayomi.programa.desligar()
-    print("Pronto. Fontes em português:", ", ".join(fontes) or "nenhuma")
+    print("Pronto. Fontes:", ", ".join(fontes) or "nenhuma")
 
 
 if __name__ == "__main__":

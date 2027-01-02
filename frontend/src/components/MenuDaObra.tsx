@@ -1,4 +1,4 @@
-import { useAbrirPasta, useEmPortugues, useOpcoes } from "../api/consultas";
+import { useAbrirPasta, useOpcoes, useTrazendo } from "../api/consultas";
 import type { ObraResumo } from "../api/tipos";
 import { acaoDaObra, nomeDaParte, PARTES_DELA, quaisCapitulos } from "../utils/leitura";
 import { useAnotar } from "../utils/useAnotar";
@@ -32,7 +32,7 @@ export function usePartes(obra: ObraResumo): ItemMenu[] {
 export function MenuDaObra({ obra, aoAbrir }: { obra: ObraResumo; aoAbrir: (janela: Janela) => void }) {
   const { leitura } = obra;
   const opcoes = useOpcoes().data;
-  const buscaEmPortugues = useEmPortugues().data?.instalado === true && acaoDaObra(obra) !== "portugues";
+  const comBusca = useTrazendo().data?.instalado === true && acaoDaObra(obra) !== "trazer";
   const abrirPasta = useAbrirPasta();
   const partes = usePartes(obra);
 
@@ -53,13 +53,13 @@ export function MenuDaObra({ obra, aoAbrir }: { obra: ObraResumo; aoAbrir: (jane
               },
             ]
           : []),
-        ...(buscaEmPortugues
+        ...(comBusca
           ? [
               {
-                rotulo: "Buscar em português",
+                rotulo: "Buscar capítulos",
                 icone: <IconeProcurar tamanho={17} />,
-                dica: "Os capítulos que já existem, sem precisar traduzir.",
-                aoEscolher: () => aoAbrir("portugues"),
+                dica: "Eu trago, sem você precisar baixar.",
+                aoEscolher: () => aoAbrir("trazer"),
               },
             ]
           : []),

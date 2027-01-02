@@ -9,6 +9,8 @@ O trabalho de cada etapa é contado pelo que ainda falta:
   página comum; a leitura da página de mangá é dupla);
 - traduzir: os textos que faltam. Antes da leitura ainda não se sabe quantos são, então usa a média
   de textos por megapixel das leituras anteriores.
+
+O capítulo que já está em português é lido uma vez só, e poucas páginas dele têm um anúncio para apagar.
 """
 
 import time
@@ -42,6 +44,7 @@ INICIO = {"leitura": 5.0, _TRADUCAO: 5.0, "limpeza": 5.0, "insercao": 1.0}
 LEITURA_DUPLA = 3  # a página de mangá é lida também ampliada (ocr.ampliacao)
 PESO_DA_MEDIDA_NOVA = 0.3  # média que se adapta aos poucos (uma medida estranha não estraga)
 CAPITULO_COMUM = 100  # textos ou megapixels: a medida de um capítulo menor que isso pesa menos
+COM_ANUNCIOS = 0.2  # das páginas de um capítulo que já está em português
 ETAPAS = ("leitura", "traducao", "limpeza", "insercao")
 NADA = dict.fromkeys((*ETAPAS, "novas"), 0.0)
 
@@ -74,9 +77,13 @@ def taxas() -> dict[str, float]:
 
 def pendente(capitulo: Capitulo) -> dict[str, float]:
     """O trabalho que falta em cada etapa (megapixels ou textos) e, em "novas", os megapixels das páginas nunca lidas."""
-    if capitulo.em_portugues:
-        return NADA.copy()
     paginas = paginas_da_historia(capitulo)
+    if capitulo.em_portugues:
+        return {
+            **NADA,
+            "leitura": sum(_megapixels(p) for p in paginas if p.ocr_feito_em is None),
+            "limpeza": COM_ANUNCIOS * sum(_megapixels(p) for p in paginas if p.limpeza_feita_em is None),
+        }
     ler = {p.id for p in paginas if falta_ler(p)}
     novas = sum(_megapixels(p) for p in paginas if p.ocr_feito_em is None)
     sites = sites_do_capitulo(capitulo)

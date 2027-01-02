@@ -36,6 +36,7 @@ from app.core.db import SessionLocal, engine, por_colunas_novas
 from app.models.tabelas import Capitulo, Obra, Pagina
 from app.services import configuracoes, tarefas
 from app.services.leitura import marcar_insercao_desatualizada, marcar_limpeza_desatualizada
+from app.services.propaganda import desfazer
 
 PASTA = DATA_DIR / "copias"
 RECENTE, ANTES_DE_VOLTAR = "recente", "antes-de-voltar"
@@ -295,13 +296,16 @@ def acertar_imagens(capitulos: Iterable[int] | None = None) -> list[int]:
             if not (DATA_DIR / pagina.arquivo).is_file():
                 db.delete(pagina)
                 continue
-            if pagina.arquivo_limpo and not (DATA_DIR / pagina.arquivo_limpo).is_file():
-                pagina.arquivo_limpo = pagina.limpeza_feita_em = None
-                marcar_insercao_desatualizada(pagina)
+            sumiu = pagina.arquivo_limpo and not (DATA_DIR / pagina.arquivo_limpo).is_file()
+            if sumiu or (pagina.arquivo_limpo and feita_depois(pagina.arquivo_limpo, pagina.limpeza_feita_em)):
                 refazer.add(pagina.capitulo_id)
-            elif pagina.arquivo_limpo and feita_depois(pagina.arquivo_limpo, pagina.limpeza_feita_em):
-                marcar_limpeza_desatualizada(pagina)
-                refazer.add(pagina.capitulo_id)
+                if pagina.capitulo.em_portugues:  # os textos dele não ficam guardados: a página é lida de novo
+                    desfazer(db, pagina)
+                elif sumiu:
+                    pagina.arquivo_limpo = pagina.limpeza_feita_em = None
+                    marcar_insercao_desatualizada(pagina)
+                else:
+                    marcar_limpeza_desatualizada(pagina)
             if pagina.arquivo_traduzido and not (DATA_DIR / pagina.arquivo_traduzido).is_file():
                 pagina.arquivo_traduzido = pagina.insercao_feita_em = None
                 refazer.add(pagina.capitulo_id)

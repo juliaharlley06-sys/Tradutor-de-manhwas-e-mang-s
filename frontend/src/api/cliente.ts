@@ -13,7 +13,6 @@ import type {
   Download,
   EdicaoCapitulo,
   EdicaoNota,
-  EmPortugues,
   Fila,
   FormatoExportacao,
   GlossarioDaObra,
@@ -23,8 +22,8 @@ import type {
   NotaDoDiario,
   ObraDetalhe,
   ObraDoCatalogo,
-  ObraEmPortugues,
   ObraLa,
+  ObraParaTrazer,
   ObraResumo,
   OlhadaNosSites,
   Opcoes,
@@ -40,6 +39,7 @@ import type {
   TarefaCriada,
   Termo,
   TermoNovo,
+  Trazendo,
 } from "./tipos";
 
 const MENSAGEM_GENERICA = "Algo deu errado. Tente de novo em instantes.";
@@ -136,8 +136,8 @@ export function trocarCapaObra(id: number, arquivo: File) {
   return requisitar<ObraResumo>(`/api/obras/${id}/capa`, { method: "POST", body: formulario });
 }
 
-/** Tira a capa escolhida: volta a ser a automática (a do 1º capítulo). */
-export const voltarCapaAutomatica = (id: number) =>
+/** Tira a capa escolhida: volta a ser a original. */
+export const voltarCapaOriginal = (id: number) =>
   requisitar<ObraResumo>(`/api/obras/${id}/capa`, { method: "DELETE" });
 
 /**
@@ -270,7 +270,7 @@ export interface OpcoesImportacao {
   arquivos: ArquivoParaEnviar[];
   numero?: number;
   titulo?: string;
-  /** Fica pronto na hora, com as páginas como vieram. */
+  /** As páginas já estão em português: vai sozinho para a fila, só para perder os anúncios. */
   emPortugues?: boolean;
   /** Chamado durante o envio, com um valor de 0 a 1. */
   aoProgredir?: (fracao: number) => void;
@@ -397,29 +397,28 @@ export async function acompanharTarefa(
   }
 }
 
-// ---------- Capítulos que já existem em português ----------
+// ---------- A busca de capítulos ----------
 // 503 = não deu para procurar lá (a mensagem diz por quê).
 
 /** O que está vindo, o que não deu certo e o que chegou. */
-export const verEmPortugues = () => requisitar<EmPortugues>("/api/em-portugues");
+export const verTrazendo = () => requisitar<Trazendo>("/api/trazer");
 
-export const procurarEmPortugues = (nome: string) =>
-  requisitar<ObraLa[]>(`/api/em-portugues/procurar?${new URLSearchParams({ nome })}`);
+export const procurarParaTrazer = (obraId: number, nome: string) =>
+  requisitar<ObraLa[]>(`/api/obras/${obraId}/trazer/procurar?${new URLSearchParams({ nome })}`);
 
 /** A que ela escolheu e os capítulos que há lá agora. Antes de escolher, só o nome para procurar. */
-export const buscarObraEmPortugues = (obraId: number) =>
-  requisitar<ObraEmPortugues>(`/api/obras/${obraId}/em-portugues`);
+export const buscarObraParaTrazer = (obraId: number) => requisitar<ObraParaTrazer>(`/api/obras/${obraId}/trazer`);
 
-export const escolherEmPortugues = (obraId: number, id: number) =>
-  enviarJson<ObraEmPortugues>(`/api/obras/${obraId}/em-portugues`, "PUT", { id });
+export const escolherObraLa = (obraId: number, ids: number[]) =>
+  enviarJson<ObraParaTrazer>(`/api/obras/${obraId}/trazer`, "PUT", { ids });
 
 /** O servidor traz um de cada vez. Um que já está no app dá lugar ao que vem. */
-export const trazerEmPortugues = (obraId: number, numeros: number[]) =>
-  enviarJson<EmPortugues>(`/api/obras/${obraId}/em-portugues/trazer`, "POST", { numeros });
+export const trazerCapitulos = (obraId: number, numeros: number[]) =>
+  enviarJson<Trazendo>(`/api/obras/${obraId}/trazer`, "POST", { numeros });
 
 /** Desiste dos que ainda não chegaram desta obra. */
-export const pararEmPortugues = (obraId: number) =>
-  requisitar<EmPortugues>(`/api/obras/${obraId}/em-portugues/trazer`, { method: "DELETE" });
+export const pararDeTrazer = (obraId: number) =>
+  requisitar<Trazendo>(`/api/obras/${obraId}/trazer`, { method: "DELETE" });
 
 // ---------- Leitura do texto (OCR) ----------
 

@@ -1,7 +1,8 @@
 // Diálogo "Processar capítulo": o botão único que lê o texto, traduz, limpa as páginas e coloca a
-// tradução nos balões, em sequência. (Exportar é um botão separado.)
-// Antes de começar: idioma (se a obra ainda não tem) e os downloads da primeira vez. Durante: a linha de
-// 4 passos com a barra do passo atual. No fim: o resumo de cada passo.
+// tradução nos balões, em sequência. (Exportar é um botão separado.) O que já está em português tem só dois passos: ler e
+// tirar os anúncios do grupo de tradução.
+// Antes de começar: idioma (se a obra ainda não tem) e os downloads da primeira vez. Durante: a linha dos
+// passos com a barra do passo atual. No fim: o resumo de cada passo.
 // Se parar no meio, "Tentar de novo" continua de onde parou (o servidor pula o que já está pronto).
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -12,7 +13,6 @@ import {
   erroDoProcessamento,
   esquecerProcessamento,
   iniciarProcessamento,
-  PASSOS_PROCESSAR,
   processamentoEmAndamento,
   processamentoTerminou,
   useProcessamento,
@@ -30,12 +30,17 @@ import { EscolhaIdioma } from "./Idioma";
 import { Mascote } from "./Mascote";
 import { RecadoConfereSozinho } from "./TraduzirCapitulo";
 
-/** Nomes curtos dos 4 passos, para a linha "Ler → Traduzir → Limpar → Escrever". */
-const NOMES_CURTOS = ["Ler", "Traduzir", "Limpar", "Escrever"] as const;
+/** Nomes curtos dos passos, para a linha "Ler → Traduzir → Limpar → Escrever". */
+const NOMES_CURTOS = ["Ler", "Traduzir", "Limpar", "Escrever"];
+const NOMES_EM_PORTUGUES = ["Ler", "Limpar"];
+
+const nomesDosPassos = (total: number | null | undefined) =>
+  total === NOMES_EM_PORTUGUES.length ? NOMES_EM_PORTUGUES : NOMES_CURTOS;
 
 /** Explicação de uma linha do que o "Processar" faz. */
 export const EXPLICACAO_PROCESSAR =
   "Lê o texto, traduz, limpa as páginas e escreve a tradução nos balões, tudo em sequência. O que já estiver pronto é pulado.";
+export const EXPLICACAO_EM_PORTUGUES = "Tira das páginas os anúncios do grupo de tradução. O resto fica como veio.";
 
 /** O que já está pronto no capítulo. */
 export interface EstadoCapitulo {
@@ -70,6 +75,8 @@ export interface PedidoProcessamento {
   numero: number | null;
   /** O que já está pronto, para mostrar ✓ antes de começar. */
   feito?: EstadoCapitulo;
+  /** Já está em português: falta só tirar os anúncios. */
+  emPortugues?: boolean;
   /** Começa assim que abre (ex.: logo depois de importar), sem a tela de preparo. */
   iniciarJa?: boolean;
   /** Idioma escolhido antes (na importação), quando a obra ainda não tinha. */
@@ -98,7 +105,7 @@ function JanelaProcessar({
   idiomaObra,
   aoFechar,
 }: PropsProcessar & { pedido: PedidoProcessamento }) {
-  const { capituloId, numero, feito, iniciarJa = false } = pedido;
+  const { capituloId, numero, feito, emPortugues = false, iniciarJa = false } = pedido;
   const cliente = useQueryClient();
   const tradutor = useTradutor();
   const limpeza = useModeloLimpeza();
@@ -111,7 +118,7 @@ function JanelaProcessar({
   const [jaProcessando] = useState(() => processamentoEmAndamento(processamento));
   const [fase, setFase] = useState<Fase>(jaProcessando || iniciarJa ? "acompanhar" : "preparar");
   const [idioma, setIdioma] = useState<Idioma | null>(idiomaObra ?? pedido.idioma ?? null);
-  const [pedirIdioma, setPedirIdioma] = useState(!idiomaObra && !pedido.idioma);
+  const [pedirIdioma, setPedirIdioma] = useState(!idiomaObra && !pedido.idioma && !emPortugues);
   const [erroInicio, setErroInicio] = useState<ErroInicio | null>(null);
   // O processamento guardado só vale para esta janela depois que ele começou (ou se já estava em andamento).
   const [acompanhando, setAcompanhando] = useState(jaProcessando);
@@ -156,7 +163,7 @@ function JanelaProcessar({
   const terminou = atual != null && processamentoTerminou(atual);
   const erroProcessamento = atual && terminou ? erroDoProcessamento(atual) : null;
   const sucesso = terminou && !erroProcessamento;
-  const downloads = downloadsNecessarios(feito, tradutor.data, limpeza.data);
+  const downloads = downloadsNecessarios(feito, emPortugues, tradutor.data, limpeza.data);
   const capituloTexto = numero != null ? `Capítulo ${formatarNumero(numero)}` : "Capítulo novo";
 
   return (
@@ -173,7 +180,9 @@ function JanelaProcessar({
             }}
           >
             <p className="text-[0.95rem] leading-relaxed text-cacau">
-              Vou fazer tudo em sequência. O que já estiver pronto, eu pulo.
+              {emPortugues
+                ? "Ele já está em português: vou só tirar os anúncios do grupo de tradução."
+                : "Vou fazer tudo em sequência. O que já estiver pronto, eu pulo."}
             </p>
             {segundos != null && segundos > 0 && (
               <p className="mt-2 flex items-start gap-1.5 text-[0.9rem] leading-snug text-espresso">
@@ -187,7 +196,7 @@ function JanelaProcessar({
               </p>
             )}
             <div className="mt-4">
-              <Passos estados={feito ? estadosAntes(feito) : NOMES_CURTOS.map(() => "pendente")} />
+              <Passos estados={estadosAntes(feito, emPortugues)} />
             </div>
 
             {pedirIdioma && (
@@ -289,11 +298,12 @@ interface DownloadNecessario {
 /** O que precisa ser baixado na primeira vez (tradutor e/ou limpeza). */
 function downloadsNecessarios(
   feito: EstadoCapitulo | undefined,
+  emPortugues: boolean,
   tradutor: Download | undefined,
   limpeza: Download | undefined,
 ): DownloadNecessario[] {
   const lista: DownloadNecessario[] = [];
-  if (!feito?.traducao && tradutor && !tradutor.baixado) {
+  if (!emPortugues && !feito?.traducao && tradutor && !tradutor.baixado) {
     lista.push({ nome: "Tradutor", para: "para o tradutor", tamanho: tradutor.tamanho });
   }
   if (!feito?.limpeza && limpeza && !limpeza.baixado) {
@@ -331,17 +341,20 @@ function AvisoDownloads({ downloads }: { downloads: DownloadNecessario[] }) {
   );
 }
 
-// ---------- A linha dos 4 passos ----------
+// ---------- A linha dos passos ----------
 
 type EstadoPasso = "feito" | "atual" | "erro" | "pendente";
 
-function estadosAntes(feito: EstadoCapitulo): EstadoPasso[] {
-  return [feito.texto, feito.traducao, feito.limpeza, feito.baloes].map((ok) => (ok ? "feito" : "pendente"));
+function estadosAntes(feito: EstadoCapitulo | undefined, emPortugues: boolean): EstadoPasso[] {
+  const passos = emPortugues
+    ? [feito?.texto, feito?.baloes]
+    : [feito?.texto, feito?.traducao, feito?.limpeza, feito?.baloes];
+  return passos.map((ok) => (ok ? "feito" : "pendente"));
 }
 
-function estadosDurante(passo: number | null, parou: boolean): EstadoPasso[] {
-  const atual = passo ?? 1;
-  return NOMES_CURTOS.map((_, i) => {
+function estadosDurante(tarefa: Tarefa | null | undefined, parou = false): EstadoPasso[] {
+  const atual = tarefa?.passo ?? 1;
+  return nomesDosPassos(tarefa?.total_passos).map((_, i) => {
     const n = i + 1;
     if (n < atual) return "feito";
     if (n === atual) return parou ? "erro" : "atual";
@@ -356,11 +369,11 @@ const DESCRICAO_ESTADO: Record<EstadoPasso, string> = {
   pendente: "ainda não",
 };
 
-/** Ler → Traduzir → Limpar → Escrever: o passo atual em destaque, os prontos com ✓. */
+/** Ler → Traduzir → Limpar → Escrever (ou só Ler → Limpar): o passo atual em destaque, os prontos com ✓. */
 function Passos({ estados }: { estados: EstadoPasso[] }) {
   return (
     <ol aria-label="Etapas" className="flex items-start justify-center">
-      {NOMES_CURTOS.map((nome, i) => {
+      {nomesDosPassos(estados.length).map((nome, i) => {
         const estado = estados[i];
         return (
           <li
@@ -437,19 +450,17 @@ export function TempoQueFalta({ segundos, className = "" }: { segundos: number |
 
 function Andamento({ processamento, segundos }: { processamento: Processamento | null; segundos: number | null }) {
   const tarefa = processamento?.tarefa;
-  const passo = tarefa?.passo ?? null;
   const etapa = tarefa?.etapa || "Começando…";
   const baixando = /baixando|preparando/i.test(etapa);
   const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
-  const nomePasso = tarefa?.nome_passo ?? (passo ? PASSOS_PROCESSAR[passo - 1] : null);
 
   return (
     <div className="flex flex-col items-center py-1 text-center">
-      <Passos estados={estadosDurante(passo, false)} />
+      <Passos estados={estadosDurante(tarefa)} />
       <Mascote humor="pensando" tamanho={76} pulando className="mt-4" />
-      {passo && nomePasso && (
+      {tarefa?.passo && (
         <p className="mt-2 text-[0.8rem] text-cacau">
-          Passo {passo} de {tarefa?.total_passos ?? PASSOS_PROCESSAR.length} · {nomePasso}
+          Passo {tarefa.passo} de {tarefa.total_passos} · {tarefa.nome_passo}
         </p>
       )}
       <p role="status" aria-live="polite" className="mt-0.5 font-medium text-espresso">
@@ -475,24 +486,22 @@ function Andamento({ processamento, segundos }: { processamento: Processamento |
 }
 
 /**
- * O andamento de um "Processar capítulo" em poucas linhas (sem o mascote): a linha dos 4 passos,
+ * O andamento de um "Processar capítulo" em poucas linhas (sem o mascote): a linha dos passos,
  * "Passo 2 de 4 · Traduzir", o que está fazendo agora e a barrinha. Usado na página da Fila.
  */
 export function ProgressoProcessamento({ tarefa, segundos }: { tarefa: Tarefa | null; segundos?: number | null }) {
-  const passo = tarefa?.passo ?? null;
   const etapa = tarefa?.etapa || "Começando…";
   const baixando = /baixando|preparando/i.test(etapa);
   const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
-  const nomePasso = tarefa?.nome_passo ?? (passo ? PASSOS_PROCESSAR[passo - 1] : null);
   return (
     <div className="flex flex-col items-center text-center">
-      <Passos estados={estadosDurante(passo, false)} />
-      {passo && nomePasso && (
+      <Passos estados={estadosDurante(tarefa)} />
+      {tarefa?.passo && (
         <p className="mt-3 text-[0.8rem] text-cacau">
-          Passo {passo} de {tarefa?.total_passos ?? PASSOS_PROCESSAR.length} · {nomePasso}
+          Passo {tarefa.passo} de {tarefa.total_passos} · {tarefa.nome_passo}
         </p>
       )}
-      <p role="status" aria-live="polite" className={(passo ? "mt-0.5" : "mt-3") + " font-medium text-espresso"}>
+      <p role="status" aria-live="polite" className={(tarefa?.passo ? "mt-0.5" : "mt-3") + " font-medium text-espresso"}>
         {etapa}
       </p>
       <div className="mt-3 w-full max-w-sm">
@@ -511,6 +520,7 @@ export function ProgressoProcessamento({ tarefa, segundos }: { tarefa: Tarefa | 
 function Concluido({ processamento }: { processamento: Processamento }) {
   const resultados = processamento.tarefa?.resultados ?? [];
   const aviso = processamento.tarefa?.aviso;
+  const passos = nomesDosPassos(processamento.tarefa?.total_passos);
   return (
     <div className="flex flex-col items-center py-1 text-center">
       <Mascote humor="feliz" tamanho={80} />
@@ -522,7 +532,7 @@ function Concluido({ processamento }: { processamento: Processamento }) {
         </span>
       </p>
       <div className="mt-4">
-        <Passos estados={NOMES_CURTOS.map(() => "feito")} />
+        <Passos estados={passos.map(() => "feito")} />
       </div>
       {resultados.length > 0 ? (
         <ul className="mt-4 w-full space-y-1.5 rounded-2xl border border-borda bg-white px-4 py-3 text-left text-[0.9rem] leading-snug text-espresso">
@@ -542,22 +552,21 @@ function Concluido({ processamento }: { processamento: Processamento }) {
           {aviso}
         </p>
       )}
-      <RecadoConfereSozinho />
+      {passos === NOMES_CURTOS && <RecadoConfereSozinho />}
     </div>
   );
 }
 
 function Parou({ processamento, mensagem }: { processamento: Processamento | null; mensagem: string }) {
   const tarefa = processamento?.tarefa;
-  const passo = tarefa?.passo ?? null;
-  const nomePasso = tarefa?.nome_passo ?? (passo ? PASSOS_PROCESSAR[passo - 1] : null);
+  const passo = tarefa?.passo;
   return (
     <>
       <div className="flex flex-col items-center pt-1 text-center">
-        {passo && <Passos estados={estadosDurante(passo, true)} />}
+        {passo && <Passos estados={estadosDurante(tarefa, true)} />}
         <Mascote humor="preocupado" tamanho={72} className={passo ? "mt-4" : undefined} />
         <p className="mt-2 font-medium text-espresso">
-          {passo && nomePasso ? `Parei no passo ${passo}: ${nomePasso.toLowerCase()}` : "Não consegui processar"}
+          {passo ? `Parei no passo ${passo}: ${tarefa.nome_passo?.toLowerCase()}` : "Não consegui processar"}
         </p>
       </div>
       <AvisoErro>{mensagem}</AvisoErro>

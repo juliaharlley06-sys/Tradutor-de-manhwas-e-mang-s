@@ -16,8 +16,8 @@ import { IconeBaixar } from "./Icones";
 import { ListaParaMarcar } from "./ListaParaMarcar";
 import { Mascote } from "./Mascote";
 
-/** Todas as páginas da história têm a tradução colocada. */
-const estaPronto = (c: CapituloResumo) => c.total_paginas > 0 && c.paginas_prontas >= c.total_paginas;
+/** Já veio em português ou tem a tradução em todas as páginas da história. */
+const estaPronto = (c: CapituloResumo) => c.total_paginas > 0 && (c.em_portugues || c.paginas_prontas >= c.total_paginas);
 /** Páginas que vão sem a tradução (limpas ou no original). */
 const semTraducao = (c: CapituloResumo) => Math.max(0, c.total_paginas - c.paginas_prontas);
 

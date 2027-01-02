@@ -19,7 +19,7 @@ from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Capitulo, NoIpad, Obra, Pagina
-from app.services import configuracoes, no_ipad, tarefas
+from app.services import configuracoes, fila, no_ipad, tarefas
 from tests.test_biblioteca import _png
 from tests.test_copias import _capitulo, limpo  # noqa: F401  (cada teste começa com a biblioteca vazia)
 from tests.test_lista import ONTEM, _baixar, _leitura, _li, _no_diario, _obra, diario_vazio  # noqa: F401
@@ -121,7 +121,10 @@ def test_os_que_ja_vieram_em_portugues_vao_como_vieram(client):
     vermelha, verde, azul = (200, 30, 30), (30, 200, 30), (30, 30, 200)
     paginas = [("arquivos", (f"{n}.png", _png(300, 400, cor), "image/png")) for n, cor in enumerate((vermelha, verde, azul))]
     obra_id = client.post("/api/obras", json={"titulo": "Em português"}).json()["id"]
-    client.post(f"/api/obras/{obra_id}/capitulos", files=paginas, data={"numero": "1", "em_portugues": "true"})
+    capitulo = client.post(f"/api/obras/{obra_id}/capitulos", files=paginas, data={"numero": "1", "em_portugues": "true"}).json()
+    no_ipad.arrumar()
+    assert _la() == [], "falta tirar os anúncios"
+    fila.remover(capitulo["id"])  # ela não quis esperar
     no_ipad.arrumar()
     assert _la() == ["Em português/Capítulo 1.pdf"]
     with pymupdf.open(ICLOUD / NOME_DO_APP / _la()[0]) as pdf:

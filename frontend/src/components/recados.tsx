@@ -1,20 +1,19 @@
 // O que o Mochi tem para contar, do mais importante para o menos: a estreia da lista, o iPad, a pergunta "já leu?", a
-// nota da obra que ela terminou, um arquivo da pasta que não entrou, um capítulo em português que não veio, páginas em
-// dúvida, capítulo novo no site, o que chegou, o que está vindo e a fila. Ele diz um por vez; depois da resposta, vem o
-// próximo.
+// nota da obra que ela terminou, um arquivo da pasta que não entrou, um capítulo da busca que não veio, páginas em dúvida,
+// capítulo novo no site, o que chegou, o que está vindo e a fila. Ele diz um por vez; depois da resposta, vem o próximo.
 import { useState, type ReactNode } from "react";
 import {
   useAbrirPasta,
   useAindaNaoLi,
-  useEmPortugues,
   useFila,
   useNoIpad,
   useNovidadeVista,
   useObras,
   useOpcoes,
   usePastaAutomatica,
+  useTrazendo,
 } from "../api/consultas";
-import type { CapituloQueChegou, ChegouNaPasta, EmPortugues, Fila, ObraResumo, PastaAutomatica } from "../api/tipos";
+import type { CapituloQueChegou, ChegouNaPasta, Fila, ObraResumo, PastaAutomatica, Trazendo } from "../api/tipos";
 import { formatarNumero, horaPrevista, plural, textoFalta } from "../utils/formatar";
 import { duvidaDasPaginas, faixaPorExtenso, osCapitulos, quaisCapitulos, semContar } from "../utils/leitura";
 import { useAnotar } from "../utils/useAnotar";
@@ -83,7 +82,7 @@ export function useRecados(
   const pasta = usePastaAutomatica().data;
   const fila = useFila().data;
   const ipad = useNoIpad().data;
-  const portugues = useEmPortugues().data;
+  const trazendo = useTrazendo().data;
   const pastaLigada = useOpcoes().data?.pasta_automatica !== false;
   const { liAte, ocupado } = useAnotar();
   const ainda = useAindaNaoLi();
@@ -271,14 +270,14 @@ export function useRecados(
     ...perguntas,
     ...notas,
     ...problemas,
-    ...naoVieram(portugues, obras, fechar),
+    ...naoVieram(trazendo, obras, fechar),
     ...duvidas,
     ...novidades,
     ...chegadas,
-    ...chegaramEmPortugues(portugues, fechar),
-    ...vindoEmPortugues(portugues, obras),
+    ...chegaramEmPortugues(trazendo, fila, fechar),
+    ...vindoDaBusca(trazendo, obras),
   ];
-  const daFila = recadoDaFila(fila, obras, aoAbrir, fechar);
+  const daFila = recadoDaFila(fila, trazendo, obras, aoAbrir, fechar);
   if (daFila) recados.push(daFila);
 
   return {
@@ -324,10 +323,10 @@ function doQueChegou(recentes: ChegouNaPasta[], fila: Fila | undefined, fechar: 
 
 const verAObra = (obraId: number) => ({ rotulo: "Ver a obra", principal: true, para: `/obras/${obraId}` });
 
-/** Os capítulos em português que não deram certo. Uma obra por recado. */
-function naoVieram(portugues: EmPortugues | undefined, obras: ObraResumo[], fechar: (chave: string) => void): Recado[] {
+/** Os capítulos da busca que não deram certo. Uma obra por recado. */
+function naoVieram(trazendo: Trazendo | undefined, obras: ObraResumo[], fechar: (chave: string) => void): Recado[] {
   return obras.flatMap((obra): Recado[] => {
-    const erros = (portugues?.pedidos ?? []).filter((p) => p.obra_id === obra.id && p.estado === "erro");
+    const erros = (trazendo?.pedidos ?? []).filter((p) => p.obra_id === obra.id && p.estado === "erro");
     if (erros.length === 0) return [];
     const numeros = erros.map((p) => p.numero);
     const chave = `nao-veio:${obra.id}:${numeros.join()}`;
@@ -337,7 +336,7 @@ function naoVieram(portugues: EmPortugues | undefined, obras: ObraResumo[], fech
         humor: "preocupado",
         texto: (
           <>
-            Não consegui trazer {osCapitulos(numeros)} de <Forte>{obra.titulo}</Forte> em português. {erros[0].mensagem}
+            Não consegui trazer {osCapitulos(numeros)} de <Forte>{obra.titulo}</Forte>. {erros[0].mensagem}
           </>
         ),
         botoes: [verAObra(obra.id), { rotulo: "Entendi", aoClicar: () => fechar(chave) }],
@@ -348,44 +347,57 @@ function naoVieram(portugues: EmPortugues | undefined, obras: ObraResumo[], fech
 
 const chaveDoPortugues = (c: CapituloQueChegou) => `em-portugues:${c.obra_id}:${c.numero}:${c.quando}`;
 
-/** Os que já chegaram em português, quando não há mais nenhum vindo da mesma obra. */
-function chegaramEmPortugues(portugues: EmPortugues | undefined, fechar: (...chaves: string[]) => void): Recado[] {
-  const aindaVindo = new Set(portugues?.pedidos.filter((p) => p.estado !== "erro").map((p) => p.obra_id));
+/**
+ * Os que chegaram em português e já estão prontos, quando não há mais nenhum vindo da mesma obra. (Os em inglês ainda vão ser
+ * traduzidos: quem conta é a fila.)
+ */
+function chegaramEmPortugues(
+  trazendo: Trazendo | undefined,
+  fila: Fila | undefined,
+  fechar: (...chaves: string[]) => void,
+): Recado[] {
+  if (!trazendo || !fila) return [];
+  const aindaVindo = new Set(trazendo.pedidos.filter((p) => p.estado !== "erro").map((p) => p.obra_id));
+  const naFila = new Set(fila.itens.map((item) => `${item.obra_id}:${item.numero}`));
   const grupos = new Map<number, CapituloQueChegou[]>();
-  for (const chegou of portugues?.chegaram ?? []) {
-    if (aindaVindo.has(chegou.obra_id) || fechados.has(chaveDoPortugues(chegou))) continue;
+  for (const chegou of trazendo.chegaram) {
+    if (!chegou.em_portugues || aindaVindo.has(chegou.obra_id) || fechados.has(chaveDoPortugues(chegou))) continue;
     grupos.set(chegou.obra_id, [...(grupos.get(chegou.obra_id) ?? []), chegou]);
   }
-  return [...grupos].map(([obraId, chegaram]): Recado => {
+  return [...grupos].flatMap(([obraId, chegaram]): Recado[] => {
+    if (chegaram.some((c) => naFila.has(`${obraId}:${c.numero}`))) return [];
     const umSo = chegaram.length === 1;
-    return {
-      chave: `em-portugues:${obraId}:${chegaram.length}`,
-      humor: "feliz",
-      texto: (
-        <>
-          {umSo ? "Chegou" : "Chegaram"} em português: <Forte>{chegaram[0].obra_titulo}</Forte>,{" "}
-          {osCapitulos(chegaram.map((c) => c.numero))}. Já {umSo ? "está pronto" : "estão prontos"} ♡
-        </>
-      ),
-      botoes: [verAObra(obraId), { rotulo: "Ok", aoClicar: () => fechar(...chegaram.map(chaveDoPortugues)) }],
-    };
+    return [
+      {
+        chave: `em-portugues:${obraId}:${chegaram.length}`,
+        humor: "feliz",
+        texto: (
+          <>
+            {umSo ? "Chegou" : "Chegaram"} em português: <Forte>{chegaram[0].obra_titulo}</Forte>,{" "}
+            {osCapitulos(chegaram.map((c) => c.numero))}. Já {umSo ? "está pronto" : "estão prontos"} ♡
+          </>
+        ),
+        botoes: [verAObra(obraId), { rotulo: "Ok", aoClicar: () => fechar(...chegaram.map(chaveDoPortugues)) }],
+      },
+    ];
   });
 }
 
-/** O capítulo em português que está vindo e quantos vêm depois dele. */
-function vindoEmPortugues(portugues: EmPortugues | undefined, obras: ObraResumo[]): Recado[] {
-  const pedidos = portugues?.pedidos.filter((p) => p.estado !== "erro") ?? [];
+/** O capítulo da busca que está vindo e quantos vêm depois dele. */
+function vindoDaBusca(trazendo: Trazendo | undefined, obras: ObraResumo[]): Recado[] {
+  const pedidos = trazendo?.pedidos.filter((p) => p.estado !== "erro") ?? [];
   const obra = obras.find(({ id }) => id === pedidos[0]?.obra_id);
   if (!obra) return [];
   const depois = pedidos.length - 1;
   return [
     {
-      chave: "vindo-em-portugues",
+      chave: "vindo-da-busca",
       humor: "pensando",
       texto: (
         <>
-          Estou trazendo o <Forte>capítulo {formatarNumero(pedidos[0].numero)}</Forte> de <Forte>{obra.titulo}</Forte> em
-          português{depois > 0 && `, e depois dele ${depois === 1 ? "vem mais 1" : `vêm mais ${depois}`}`}.
+          Estou trazendo o <Forte>capítulo {formatarNumero(pedidos[0].numero)}</Forte> de <Forte>{obra.titulo}</Forte> em{" "}
+          {pedidos[0].em_portugues ? "português" : "inglês"}
+          {depois > 0 && `, e depois dele ${depois === 1 ? "vem mais 1" : `vêm mais ${depois}`}`}.
         </>
       ),
       botoes: [{ ...verAObra(obra.id), principal: false }],
@@ -396,6 +408,7 @@ function vindoEmPortugues(portugues: EmPortugues | undefined, obras: ObraResumo[
 /** O capítulo sendo preparado, os que esperam a vez ou o que acabou de ficar pronto (e vai para o iPad, se vai). */
 function recadoDaFila(
   fila: Fila | undefined,
+  trazendo: Trazendo | undefined,
   obras: ObraResumo[],
   aoAbrir: (janela: Janela, obraId: number) => void,
   fechar: (chave: string) => void,
@@ -438,6 +451,9 @@ function recadoDaFila(
   const recente = fila.recentes[0];
   const leitura = obras.find((obra) => obra.id === recente?.obra_id)?.leitura;
   if (recente?.estado !== "concluida" || !leitura) return null;
+  const jaContei = ({ em_portugues, obra_id, numero }: CapituloQueChegou) =>
+    em_portugues && obra_id === recente.obra_id && numero === recente.numero;
+  if (trazendo?.chegaram.some(jaContei)) return null;
   const { para_baixar, a_caminho, com_ela, no_ipad, vao_sozinhos } = leitura;
   const indo = a_caminho?.ids.includes(recente.capitulo_id);
   const noIpad = indo || (no_ipad && com_ela!.ids.includes(recente.capitulo_id));

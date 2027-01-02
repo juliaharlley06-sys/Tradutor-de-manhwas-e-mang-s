@@ -6,8 +6,8 @@ Ela lê no iPad, e o app não vê a leitura: vê o que ela baixa, ou o que ele m
   antes já foram lidos.
 
 A situação da obra (lendo, em dia, quero ler, terminei) sai daí e do que já foi lançado, que quem diz é o site de onde ela
-pega a obra (services/no_site.py) ou, se ele não deixa o app olhar, ela mesma ou o catálogo. Os que já existem em português
-(services/em_portugues.py) também contam. Só "dei um tempo" depende de ela escolher.
+pega a obra (services/no_site.py) ou, se ele não deixa o app olhar, ela mesma ou o catálogo. Os que ela pode trazer pela busca
+(services/trazer.py) também contam. Só "dei um tempo" depende de ela escolher.
 """
 
 import json
@@ -27,6 +27,7 @@ from app.services.capitulos import paginas_da_historia
 
 DIAS_ATE_PERGUNTAR_DE_NOVO = 3
 NADA = -1.0  # em `lido_ate`: ela ainda não começou (o 0 pode ser um capítulo)
+BUSCA = {"pt": "portugues_json", "en": "ingles_json"}  # em que coluna da obra fica o que a busca achou em cada idioma
 
 
 @dataclass(frozen=True)
@@ -41,9 +42,10 @@ class Leitura:
     completa: bool | None  # no original; None = não dá para saber
     total_no_original: float | None  # só quando ainda há capítulos que não chegaram para ela
     ultimo_lancado: float | None
-    ultimo_de: str | None  # quem disse: site | portugues | catalogo | ela
+    ultimo_de: str | None  # quem disse: site | portugues | ingles | catalogo | ela
     faltam_no_site: int | None  # depois do último que o app tem
     em_portugues: int  # dos que ela não leu e o app não tem, quantos já existem em português
+    para_trazer: int  # e quantos a busca achou, também em inglês
     trancados: list[float]  # depois do último que o app tem: já estão no site, que cobra por eles
     novidade: tuple[float, float] | None  # capítulos que saíram e ela ainda não sabe
     perguntar: bool  # "Já leu?": ela baixou em outro dia e ainda não disse
@@ -88,14 +90,22 @@ def no_site(obra: Obra) -> dict | None:
     return visto if visto and visto["url"] == obra.site_url else None
 
 
-def em_portugues(obra: Obra) -> list[float]:
-    """Os que já existem em português, na última vez em que ela olhou."""
-    return json.loads(obra.portugues_json)["capitulos"] if obra.portugues_json and suwayomi.instalado() else []
+def idiomas_da_busca(obra: Obra) -> list[str]:
+    """Os capítulos em português servem para toda obra; os em inglês, só para as que o app traduz do inglês."""
+    return ["pt", "en"] if obra.idioma_original in (None, "en") else ["pt"]
 
 
-def para_traduzir(obra: Obra) -> tuple[float | None, str | None]:
-    """O último capítulo que ela consegue pegar para traduzir, e quem disse. O site dela é o que conta certo. Sem ele, vale o
-    que ela escreveu, até o catálogo saber de outro mais novo."""
+def na_busca(obra: Obra, *idiomas: str) -> list[float]:
+    """Os capítulos que havia lá na última vez em que ela olhou, nestes idiomas ou em qualquer um."""
+    if not suwayomi.instalado():
+        return []
+    servem = [idioma for idioma in idiomas_da_busca(obra) if not idiomas or idioma in idiomas]
+    return sorted({n for idioma in servem for n in json.loads(getattr(obra, BUSCA[idioma]) or "{}").get("capitulos", [])})
+
+
+def sem_a_busca(obra: Obra) -> tuple[float | None, str | None]:
+    """O último capítulo que saiu, e quem disse. O site dela é o que conta certo. Sem ele, vale o que ela escreveu, até o
+    catálogo saber de outro mais novo."""
     if (visto := no_site(obra)) and visto["capitulos"]:
         return visto["capitulos"][-1], "site"
     do_catalogo = json.loads(obra.catalogo_json or "{}").get("ultimo")
@@ -105,28 +115,30 @@ def para_traduzir(obra: Obra) -> tuple[float | None, str | None]:
 
 
 def ultimo_que_saiu(obra: Obra) -> tuple[float | None, str | None]:
-    """O último que ela consegue pegar, traduzindo ou já em português, e quem disse. Sem o link de um site, só os em
-    português ela tem onde pegar."""
-    ultimo, quem = para_traduzir(obra)
-    la = em_portugues(obra)
-    if la and (ultimo is None or not obra.site_url or la[-1] >= ultimo):
-        return la[-1], "portugues"
+    """O último que ela consegue pegar, no site dela ou pela busca, e quem disse. Sem o link de um site, só pela busca."""
+    ultimo, quem = sem_a_busca(obra)
+    achados = [(la[-1], nome) for nome, idioma in (("ingles", "en"), ("portugues", "pt")) if (la := na_busca(obra, idioma))]
+    if achados and not obra.site_url:
+        ultimo = None
+    for numero, nome in achados:
+        if ultimo is None or numero >= ultimo:
+            ultimo, quem = numero, nome
     return ultimo, quem
 
 
 def nada_e_novidade(obra: Obra) -> None:
     """Quem conta os capítulos agora é outro: o que já tinha saído até hoje não é novidade."""
-    ultimo, quem = para_traduzir(obra)
+    ultimo, quem = sem_a_busca(obra)
     if quem == "ela":
         ultimo = max(ultimo, obra.catalogo_dizia or 0.0)
     obra.novidade_vista = ultimo or 0.0 if quem or obra.catalogo_id else None
-    viu_em_portugues(obra)
+    viu_na_busca(obra)
 
 
-def viu_em_portugues(obra: Obra) -> None:
-    """Ela mesma olhou até onde já existe em português: não é novidade."""
+def viu_na_busca(obra: Obra) -> None:
+    """Ela mesma acabou de ver até onde tem lá: não é novidade."""
     if obra.novidade_vista is not None:
-        obra.novidade_vista = max([obra.novidade_vista, *em_portugues(obra)])
+        obra.novidade_vista = max([obra.novidade_vista, *na_busca(obra)])
 
 
 def _lista_inteira(capitulos: list[float]) -> bool:
@@ -136,7 +148,7 @@ def _lista_inteira(capitulos: list[float]) -> bool:
 
 
 def _buracos(numeros: list[float], lido: float, existem: list[float]) -> list[tuple[int, int]]:
-    """`existem`: os do site e os em português. Um número que eles também não têm não falta: o capítulo não existe."""
+    """`existem`: os do site e os da busca. Um número que eles também não têm não falta: o capítulo não existe."""
     tem = {floor(n) for n in numeros}
     la = {floor(n) for n in existem}
     nao_existem = set(range(min(la), max(la))) - la if la and _lista_inteira(existem) else set()
@@ -164,7 +176,7 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
     completa = do_catalogo.get("completa", obra.completa)
     ja_tem = max(0.0, lido, *numeros)
     visto = no_site(obra) or {"capitulos": [], "trancados": []}
-    ja_traduzidos = em_portugues(obra)
+    achados = na_busca(obra)
     lancado, ultimo_de = ultimo_que_saiu(obra)
     if lancado is not None:
         lancado = max(float(lancado), ja_tem)
@@ -179,8 +191,8 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
     faltam_no_site = None if lancado is None else max(0, floor(lancado) - floor(ja_tem))
     if ultimo_de == "site" and _lista_inteira(visto["capitulos"]):
         faltam_no_site = sum(n > ja_tem for n in visto["capitulos"])
-    elif ultimo_de == "portugues":
-        faltam_no_site = sum(n > ja_tem for n in ja_traduzidos)
+    elif ultimo_de in ("portugues", "ingles"):
+        faltam_no_site = sum(n > ja_tem for n in achados)
 
     situacao = obra.situacao
     if situacao is None:
@@ -204,14 +216,15 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
         com_ela=com_ela,
         para_baixar=[c for c in nao_lidos if c.id in prontos],
         em_preparo=[c for c in nao_lidos if not c.baixado_em and c.id not in prontos],
-        faltando=_buracos(numeros, lido, [*visto["capitulos"], *ja_traduzidos]),
+        faltando=_buracos(numeros, lido, [*visto["capitulos"], *achados]),
         completa=completa,
         total_no_original=total,
         ultimo_lancado=lancado,
         ultimo_de=ultimo_de,
         faltam_no_site=faltam_no_site,
-        em_portugues=sum(n > lido and n not in numeros for n in ja_traduzidos),
-        trancados=[n for n in visto["trancados"] if n > ja_tem and n not in ja_traduzidos],
+        em_portugues=sum(n > lido and n not in numeros for n in na_busca(obra, "pt")),
+        para_trazer=sum(n > lido and n not in numeros for n in achados),
+        trancados=[n for n in visto["trancados"] if n > ja_tem and n not in achados],
         novidade=novidade,
         perguntar=bool(com_ela)
         and situacao in ("lendo", "em_dia")

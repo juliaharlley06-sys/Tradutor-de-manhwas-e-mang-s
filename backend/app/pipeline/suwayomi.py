@@ -1,5 +1,5 @@
 """O Suwayomi: um programa de código aberto que procura obras nos sites e pega as páginas dos capítulos, com as extensões que
-estão instaladas nele. O app só olha as fontes em português: são os capítulos que não precisam de tradução.
+estão instaladas nele. O app só olha as fontes em português, que não precisam de tradução, e as em inglês, que ele traduz.
 
 Ele mora em data/suwayomi, fora do git (quem põe é backend/instalar_suwayomi.py), e sem ele nada disto aparece no app. O
 app o liga escondido quando precisa e o desliga quando passa um tempo sem usar, porque ele ocupa uns 400 MB de memória.
@@ -38,7 +38,7 @@ BANCO = DADOS / "database.mv.db"
 COPIA_DO_BANCO = PASTA / "banco-bom.db"  # de quando ele fechou direito pela última vez
 TEMPORARIOS = PASTA / "temporarios"
 
-IDIOMAS = {"pt-br", "pt"}
+IDIOMAS = {"pt-br": "pt", "pt": "pt", "en": "en"}  # o que o Suwayomi chama cada um → como o app chama
 PARADO = 180.0  # segundos sem uso até desligar
 PARA_ABRIR = 90.0  # segundos; costuma levar 4
 ENTRE_ATUALIZACOES = 6 * 3600.0  # segundos
@@ -89,8 +89,9 @@ class NaoAdiantaInsistir(SuwayomiFora):
 class ObraLa:
     id: int
     titulo: str
-    endereco: str  # dentro da fonte
+    endereco: str  # dentro da fonte; é o mesmo nos dois idiomas
     fonte: str
+    idioma: str  # dos capítulos: pt ou en
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class CapituloLa:
     endereco: str
     grupo: str
     quando: int  # em que dia saiu, em milésimos de segundo
+    idioma: str
 
 
 def instalado() -> bool:
@@ -133,7 +135,7 @@ class _Programa:
 
     def _abrir(self) -> None:
         if not instalado():
-            raise NaoAdiantaInsistir("O programa que busca os capítulos em português não está neste computador.")
+            raise NaoAdiantaInsistir("O programa que busca os capítulos não está neste computador.")
         self._parar()
         if self._ligar() and (self._tem_extensao() or not COPIA_DO_BANCO.exists()):
             return
@@ -143,7 +145,7 @@ class _Programa:
             if self._ligar():
                 return
         raise NaoAdiantaInsistir(
-            "Não consegui abrir o programa que busca os capítulos em português. Feche e abra o Mangá Lab e tente de novo."
+            "Não consegui abrir o programa que busca os capítulos. Feche e abra o Mangá Lab e tente de novo."
         )
 
     def _ligar(self) -> bool:
@@ -272,7 +274,7 @@ def _perguntar(consulta: str, **variaveis) -> dict:
 # ---------- As extensões ----------
 
 def instalar_extensoes(pacotes: list[str]) -> list[str]:
-    """Da lista que está no server.conf. Devolve os nomes das fontes em português que há agora."""
+    """Da lista que está no server.conf. Devolve as fontes que há agora: "Nome (pt)"."""
     with programa.ligado():
         achadas = _perguntar("mutation { fetchExtensions(input: {}) { extensions { pkgName isInstalled } } }")
         instaladas = {e["pkgName"]: e["isInstalled"] for e in achadas["fetchExtensions"]["extensions"]}
@@ -281,7 +283,7 @@ def instalar_extensoes(pacotes: list[str]) -> list[str]:
         for pacote in pacotes:
             if not instaladas[pacote]:
                 _mudar_extensao(pacote, "install")
-        return list(_fontes().values())
+        return [f"{nome} ({idioma})" for _codigo, nome, idioma in _fontes()]
 
 
 def _mudar_extensao(pacote: str, o_que: str) -> None:
@@ -328,13 +330,14 @@ def _com_a_extensao_em_dia(pedir: Callable[[], T]) -> T:
 
 # ---------- As obras e os capítulos ----------
 
-def _fontes() -> dict[str, str]:
-    """As que trazem capítulos em português: o código e o nome de cada uma."""
+def _fontes() -> list[tuple[str, str, str]]:
+    """As que têm capítulos que servem para ela: o código, o nome e o idioma de cada uma."""
     fontes = _perguntar("{ sources { nodes { id name lang } } }")["sources"]["nodes"]
-    return {f["id"]: f["name"] for f in fontes if f["lang"].lower() in IDIOMAS}
+    return [(f["id"], f["name"], IDIOMAS[f["lang"].lower()]) for f in fontes if f["lang"].lower() in IDIOMAS]
 
 
-def procurar(nome: str) -> list[ObraLa]:
+def procurar(nome: str, idioma: str) -> list[ObraLa]:
+    """As que têm capítulos neste idioma. Em cada fonte, a que mais parece com o nome vem primeiro."""
     def em(fonte: str) -> list[dict]:
         return _perguntar(
             """mutation ($fonte: LongString!, $nome: String) {
@@ -345,8 +348,9 @@ def procurar(nome: str) -> list[ObraLa]:
 
     with programa.ligado():
         return [
-            ObraLa(m["id"], m["title"], m["url"], nome_da_fonte)
-            for fonte, nome_da_fonte in _fontes().items()
+            ObraLa(m["id"], m["title"], m["url"], nome_da_fonte, idioma)
+            for fonte, nome_da_fonte, idioma_dela in _fontes()
+            if idioma_dela == idioma
             for m in _com_a_extensao_em_dia(lambda: em(fonte))
         ]
 
@@ -365,13 +369,15 @@ def capitulos(obra_id: int, endereco: str | None = None) -> tuple[ObraLa, list[C
 
     with programa.ligado():
         achadas = _perguntar(
-            "query ($id: Int!) { mangas(condition: {id: $id}) { nodes { title url source { name } } } }", id=obra_id
+            "query ($id: Int!) { mangas(condition: {id: $id}) { nodes { title url source { name lang } } } }", id=obra_id
         )["mangas"]["nodes"]
-        if not achadas or endereco not in (None, achadas[0]["url"]):
+        fonte = achadas and achadas[0]["source"] or {"name": "", "lang": ""}
+        idioma = IDIOMAS.get(fonte["lang"].lower())
+        if idioma is None or endereco not in (None, achadas[0]["url"]):
             raise SuwayomiFora("Não achei mais esta obra. Procure de novo.")
-        obra = ObraLa(obra_id, achadas[0]["title"], achadas[0]["url"], (achadas[0]["source"] or {}).get("name", ""))
+        obra = ObraLa(obra_id, achadas[0]["title"], achadas[0]["url"], fonte["name"], idioma)
         return obra, [
-            CapituloLa(c["id"], c["chapterNumber"], c["url"], c["scanlator"] or "", int(c["uploadDate"]))
+            CapituloLa(c["id"], c["chapterNumber"], c["url"], c["scanlator"] or "", int(c["uploadDate"]), idioma)
             for c in _com_a_extensao_em_dia(pegar)
         ]
 
@@ -384,7 +390,7 @@ def paginas(capitulo: int, endereco: str) -> list[str]:
         )["fetchChapterPages"]
     )
     if achado["chapter"]["url"] != endereco or not achado["pages"]:
-        raise SuwayomiFora("Este capítulo mudou de lugar no site. Procure a obra em português de novo.")
+        raise SuwayomiFora("Este capítulo mudou de lugar no site. Procure a obra de novo.")
     return achado["pages"]
 
 

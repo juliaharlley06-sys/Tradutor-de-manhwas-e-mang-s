@@ -26,7 +26,7 @@ class Obra(Base):
     # Idioma do texto original: ja, ko, zh ou en (usado pelo OCR).
     idioma_original: Mapped[str | None] = mapped_column(String(5), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
-    # Capa escolhida pela usuária (relativa a data/). None = automática (a do primeiro capítulo).
+    # Capa escolhida pela usuária (relativa a data/). None = a original (ver services/capas.py).
     capa_arquivo: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # O grupo de tradução, aprendido nos créditos (ver propaganda.aprender_grupo): {"nomes": […], "sites": […]}.
     grupo_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
@@ -50,7 +50,9 @@ class Obra(Base):
     nota: Mapped[int | None] = mapped_column(Integer, nullable=True)  # as estrelas dela, de 0 a 5
     # A pasta da obra na pasta automática (ver services/pasta_automatica.py).
     pasta_nome: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    portugues_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # ver services/em_portugues.py
+    # O que a busca achou em cada idioma (ver services/trazer.py).
+    portugues_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ingles_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     capitulos: Mapped[list["Capitulo"]] = relationship(
         back_populates="obra",
@@ -144,7 +146,7 @@ class NoIpad(Base):
 
 
 class ATrazer(Base):
-    """Um capítulo em português que ela pediu e ainda não chegou (ver services/em_portugues.py)."""
+    """Um capítulo da busca que ela pediu e ainda não chegou (ver services/trazer.py)."""
 
     __tablename__ = "a_trazer"
     __table_args__ = (UniqueConstraint("obra_id", "numero"),)
@@ -154,6 +156,7 @@ class ATrazer(Base):
     numero: Mapped[float] = mapped_column(Float)
     id_la: Mapped[int] = mapped_column(Integer)  # no Suwayomi
     endereco: Mapped[str] = mapped_column(String(1000))  # no site: confere se ainda é o mesmo capítulo
+    idioma: Mapped[str] = mapped_column(String(5), default="pt")  # pt (só perde os anúncios) ou en (vai ser traduzido)
     erro: Mapped[str | None] = mapped_column(String(300), nullable=True)  # None = ainda vai ser trazido
 
 
@@ -233,6 +236,8 @@ class Bloco(Base):
     # Quem traduziu: o tradutor de hoje (`ia_local.MARCA`) ou um mais antigo, que o app já trocou (None = antes de
     # guardar isso).
     motor_traducao: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Sumiu junto com uma faixa de anúncio na última limpeza ("Obrigado!"): nada é escrito no lugar. Ver pipeline/anuncios.py.
+    no_anuncio: Mapped[bool] = mapped_column(Boolean, default=False)
 
     pagina: Mapped[Pagina] = relationship(back_populates="blocos")
 

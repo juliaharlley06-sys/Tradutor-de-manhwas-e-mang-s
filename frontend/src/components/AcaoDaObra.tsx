@@ -21,7 +21,7 @@ interface PropsAcao {
   aoAbrir: (janela: Janela) => void;
   /** Capítulos desta obra na fila. */
   naFila?: number;
-  /** Na página da própria obra, não há para onde levar: "Processar", "Parecidas" e "Buscar em português" já estão ali. */
+  /** Na página da própria obra, não há para onde levar: "Processar", "Parecidas" e "Buscar capítulos" já estão ali. */
   naPagina?: boolean;
 }
 
@@ -63,12 +63,12 @@ export function AcaoDaObra({ obra, aoAbrir, naFila = 0, naPagina = false }: Prop
           Traduzir {plural(leitura.em_preparo, "capítulo", "capítulos")}
         </Link>
       );
-    case "portugues":
+    case "trazer":
       if (naPagina) return null;
       return (
-        <Botao variante="secundario" tamanho="sm" onClick={() => aoAbrir("portugues")}>
+        <Botao variante="secundario" tamanho="sm" onClick={() => aoAbrir("trazer")}>
           <IconeProcurar tamanho={17} />
-          Buscar em português
+          Buscar capítulos
         </Botao>
       );
     case "buscar":

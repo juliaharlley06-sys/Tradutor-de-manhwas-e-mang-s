@@ -1,11 +1,11 @@
 import { useEffect } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import {
-  useSincronizarEmPortugues,
   useSincronizarFila,
   useSincronizarIpad,
   useSincronizarPasta,
   useSincronizarSites,
+  useSincronizarTrazendo,
 } from "./api/consultas";
 import { AvisoApagado } from "./components/AvisoApagado";
 import { classesBotao } from "./components/Botao";
@@ -24,13 +24,13 @@ import { Sites } from "./pages/Sites";
 
 export default function App() {
   const { pathname } = useLocation();
-  // O servidor trabalha sozinho (a fila, a pasta, os sites, o iPad, os capítulos em português): a biblioteca e as obras
-  // ficam em dia em qualquer tela.
+  // O servidor trabalha sozinho (a fila, a pasta, os sites, o iPad, os capítulos da busca): a biblioteca e as obras ficam em
+  // dia em qualquer tela.
   useSincronizarFila();
   useSincronizarPasta();
   useSincronizarSites();
   useSincronizarIpad();
-  useSincronizarEmPortugues();
+  useSincronizarTrazendo();
   // Cada tela nova começa no topo.
   useEffect(() => {
     window.scrollTo(0, 0);

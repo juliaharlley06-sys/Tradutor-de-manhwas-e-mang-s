@@ -277,7 +277,8 @@ def test_ligar_diz_quanto_falta(client, falso):
         "idioma": "ko", "originais": ["Coreana"], "novel": {"veio": False, "estado": None, "volumes": None, "capitulos": None},
     }
     assert leitura["novidade"] is None  # o que já tinha saído não é novidade
-    assert client.get(f"/api/obras/{obra_id}").json()["capa_url"].startswith("/api/paginas/")  # a dela continua
+    capa = client.get(f"/api/obras/{obra_id}").json()["capa_url"]
+    assert client.get(capa).content == client.get("/api/catalogo/7/capa").content, "a original, e não uma página dela"
 
     leitura = client.delete(f"/api/obras/{obra_id}/catalogo").json()["leitura"]
     assert (leitura["catalogo"], leitura["ultimo_lancado"], leitura["completa"]) == (None, None, None)
@@ -355,8 +356,8 @@ def test_o_site_dela_pode_estar_na_frente_do_catalogo(client, falso):
 def test_criar_a_partir_do_catalogo(client, falso):
     falso.por(_serie(7, "Glass Flower"))
     obra = client.post("/api/obras", json={"titulo": "Flor de Vidro", "serie_id": 7}).json()
-    assert (obra["titulo"], obra["leitura"]["situacao"], obra["capa_url"]) == ("Flor de Vidro", "quero_ler", "/api/catalogo/7/capa")
-    assert client.get(obra["capa_url"]).status_code == 200
+    assert (obra["titulo"], obra["leitura"]["situacao"]) == ("Flor de Vidro", "quero_ler")
+    assert client.get(obra["capa_url"]).content == client.get("/api/catalogo/7/capa").content
 
     quantas = len(client.get("/api/obras").json())
     falso.resposta = httpx.ConnectError("sem internet")

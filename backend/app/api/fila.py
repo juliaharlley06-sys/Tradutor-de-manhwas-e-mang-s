@@ -37,7 +37,7 @@ def adicionar_na_fila(dados: schemas.AdicionarNaFila, db: Session = Depends(get_
         capitulo = db.get(Capitulo, capitulo_id)
         if capitulo is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Capítulo não encontrado.")
-        if not capitulo.obra.idioma_original:
+        if not capitulo.obra.idioma_original and not capitulo.em_portugues:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY, "Escolha o idioma original da obra antes de processar."
             )

@@ -23,7 +23,7 @@ import {
   buscarModeloLimpeza,
   buscarNoIpad,
   buscarObra,
-  buscarObraEmPortugues,
+  buscarObraParaTrazer,
   buscarOpcoes,
   buscarParecidas,
   buscarPastaAutomatica,
@@ -36,7 +36,7 @@ import {
   deixarNaOrdem,
   desligarDoCatalogo,
   devolverApagado,
-  escolherEmPortugues,
+  escolherObraLa,
   liAte,
   ligarAoCatalogo,
   listarApagados,
@@ -53,17 +53,17 @@ import {
   novidadeVista,
   olharOsSites,
   ordenarPaginas,
-  pararEmPortugues,
-  procurarEmPortugues,
+  pararDeTrazer,
   procurarNoCatalogo,
+  procurarParaTrazer,
   renomearObra,
   tirarDaFila,
   tirarSite,
-  trazerEmPortugues,
+  trazerCapitulos,
   trocarCapaObra,
-  verEmPortugues,
   verOlhada,
-  voltarCapaAutomatica,
+  verTrazendo,
+  voltarCapaOriginal,
 } from "./cliente";
 import type {
   Apagado,
@@ -71,7 +71,6 @@ import type {
   CorrecaoTermo,
   EdicaoCapitulo,
   EdicaoNota,
-  EmPortugues,
   Fila,
   FormatoExportacao,
   Idioma,
@@ -83,6 +82,7 @@ import type {
   Site,
   Termo,
   TermoNovo,
+  Trazendo,
 } from "./tipos";
 
 export const chaves = {
@@ -110,10 +110,10 @@ export const chaves = {
   /** O app olhando os sites. */
   olhada: ["olhada"] as const,
   noIpad: ["no-ipad"] as const,
-  /** Os capítulos em português que estão vindo ou chegaram. */
-  emPortugues: ["em-portugues"] as const,
-  /** Uma obra já em português e os capítulos que há lá. */
-  obraEmPortugues: (obraId: number) => ["obra-em-portugues", obraId] as const,
+  /** Os capítulos da busca que estão vindo ou chegaram. */
+  trazendo: ["trazendo"] as const,
+  /** Os capítulos que a busca acha de uma obra. */
+  obraParaTrazer: (obraId: number) => ["obra-para-trazer", obraId] as const,
 };
 
 /** Um número que o servidor aumenta quando algo muda sem ela fazer nada: quando ele muda, as telas se atualizam. */
@@ -141,9 +141,8 @@ export function capaDoCapituloPronta(capitulo: { id: number; capa_url: string | 
   return capitulo.capa_url?.startsWith(`/api/capitulos/${capitulo.id}/capa`) ?? false;
 }
 
-/** Capa da obra ainda provisória: nem escolhida pela usuária nem a automática de um capítulo. */
-const capaDaObraProvisoria = (obra: ObraResumo) =>
-  !obra.capa_personalizada && obra.capa_url != null && !/\/api\/capitulos\/\d+\/capa/.test(obra.capa_url);
+/** Ainda não há capa nenhuma para a obra: por enquanto, é a 1ª página. */
+const capaDaObraProvisoria = (obra: ObraResumo) => obra.capa_url?.startsWith("/api/paginas/") ?? false;
 
 const INTERVALO_CAPAS = 6_000;
 /** Por quanto tempo esperar as capas automáticas (algumas páginas não têm rosto nenhum: ficam com a 1ª página). */
@@ -216,10 +215,9 @@ export function useTrocarCapa(obraId: number) {
   return useMutation({ mutationFn: (arquivo: File) => trocarCapaObra(obraId, arquivo), onSuccess: aoMudar });
 }
 
-/** Volta à capa automática (a do 1º capítulo). */
-export function useVoltarCapaAutomatica(obraId: number) {
+export function useVoltarCapaOriginal(obraId: number) {
   const aoMudar = useAoMudarCapa(obraId);
-  return useMutation({ mutationFn: () => voltarCapaAutomatica(obraId), onSuccess: aoMudar });
+  return useMutation({ mutationFn: () => voltarCapaOriginal(obraId), onSuccess: aoMudar });
 }
 
 /** Com `buscarAoAbrir`, busca de novo ao abrir a tela mesmo que o capítulo já esteja guardado na memória. */
@@ -645,46 +643,46 @@ export function useSincronizarIpad() {
   });
 }
 
-// ---------- Capítulos que já existem em português ----------
+// ---------- A busca de capítulos ----------
 // O site só é procurado quando ela pede: nada aqui busca lá de novo por conta própria.
 
-export function useEmPortugues() {
+export function useTrazendo() {
   return useQuery({
-    queryKey: chaves.emPortugues,
-    queryFn: verEmPortugues,
+    queryKey: chaves.trazendo,
+    queryFn: verTrazendo,
     staleTime: 1_000,
     refetchInterval: (consulta) =>
       consulta.state.data?.pedidos.some((pedido) => pedido.estado !== "erro") ? 2_000 : 30_000,
   });
 }
 
-/** Mantém as telas em dia quando um capítulo em português chega (chame uma vez só, no App). */
-export function useSincronizarEmPortugues() {
+/** Mantém as telas em dia quando um capítulo da busca chega (chame uma vez só, no App). */
+export function useSincronizarTrazendo() {
   const cliente = useQueryClient();
-  const ultimo = useEmPortugues().data?.chegaram[0];
+  const ultimo = useTrazendo().data?.chegaram[0];
   useQuandoMudar(ultimo && Date.parse(ultimo.quando), () => {
     for (const queryKey of [chaves.obras, ["obra"], chaves.fila, ["capitulo"]]) cliente.invalidateQueries({ queryKey });
-    cliente.invalidateQueries({ queryKey: ["obra-em-portugues"], refetchType: "none" });
+    cliente.invalidateQueries({ queryKey: ["obra-para-trazer"], refetchType: "none" });
   });
 }
 
-/** As obras com esse nome que existem em português. */
-export function useProcurarEmPortugues(nome: string) {
+/** As obras com esse nome, em todos os idiomas em que o app busca esta. */
+export function useProcurarParaTrazer(obraId: number, nome: string) {
   return useQuery({
-    queryKey: ["procurar-em-portugues", nome.toLowerCase()],
-    queryFn: () => procurarEmPortugues(nome),
+    queryKey: ["procurar-para-trazer", obraId, nome.toLowerCase()],
+    queryFn: () => procurarParaTrazer(obraId, nome),
     staleTime: 10 * 60_000,
     retry: false,
   });
 }
 
 /** A que ela escolheu e os capítulos que há lá. A lista de leitura conta com eles: por isso muda junto. */
-export function useObraEmPortugues(obraId: number) {
+export function useObraParaTrazer(obraId: number) {
   const cliente = useQueryClient();
   return useQuery({
-    queryKey: chaves.obraEmPortugues(obraId),
+    queryKey: chaves.obraParaTrazer(obraId),
     queryFn: async () => {
-      const la = await buscarObraEmPortugues(obraId);
+      const la = await buscarObraParaTrazer(obraId);
       for (const queryKey of [chaves.obras, chaves.obra(obraId)]) cliente.invalidateQueries({ queryKey });
       return la;
     },
@@ -693,26 +691,25 @@ export function useObraEmPortugues(obraId: number) {
   });
 }
 
-export function useEscolherEmPortugues(obraId: number) {
+export function useEscolherObraLa(obraId: number) {
   const cliente = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => escolherEmPortugues(obraId, id),
+    mutationFn: (ids: number[]) => escolherObraLa(obraId, ids),
     onSuccess: (obra) => {
-      cliente.setQueryData(chaves.obraEmPortugues(obraId), obra);
+      cliente.setQueryData(chaves.obraParaTrazer(obraId), obra);
       for (const queryKey of [chaves.obras, chaves.obra(obraId)]) cliente.invalidateQueries({ queryKey });
     },
   });
 }
 
 /** Pede capítulos ou, com null, desiste dos que ainda não chegaram. */
-export function useTrazerEmPortugues(obraId: number) {
+export function useTrazerCapitulos(obraId: number) {
   const cliente = useQueryClient();
   return useMutation({
-    mutationFn: (numeros: number[] | null) =>
-      numeros ? trazerEmPortugues(obraId, numeros) : pararEmPortugues(obraId),
+    mutationFn: (numeros: number[] | null) => (numeros ? trazerCapitulos(obraId, numeros) : pararDeTrazer(obraId)),
     onSuccess: (estado) => {
-      cliente.setQueryData<EmPortugues>(chaves.emPortugues, estado);
-      cliente.invalidateQueries({ queryKey: chaves.obraEmPortugues(obraId), refetchType: "none" });
+      cliente.setQueryData<Trazendo>(chaves.trazendo, estado);
+      cliente.invalidateQueries({ queryKey: chaves.obraParaTrazer(obraId), refetchType: "none" });
       cliente.invalidateQueries({ queryKey: chaves.fila }); // um que ia ser traduzido pode ter saído dela
     },
   });

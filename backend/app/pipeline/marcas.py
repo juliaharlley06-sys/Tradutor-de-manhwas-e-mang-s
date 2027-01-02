@@ -6,22 +6,25 @@ se escreve nada no lugar deles. A usuária pode mudar isso texto a texto na revi
 desenho").
 
 Além das regras fixas, o app aprende:
-- o nome dos sites do capítulo (`sites_nos_textos`: "ezmanga" de "EZMANGA.ORG"), e reconhece pedaços soltos
-  deles que a leitura separou ("NGA EZMANGA", "MANGA");
-- o nome do grupo e da equipe, na obra inteira (`nomes_do_grupo`: "Rainbow D Translations", "TS: Nilesa"). Texto
+- o nome dos sites do capítulo (`sites_nos_textos`: "exemplo" de "EXEMPLO.ORG"), e reconhece pedaços soltos
+  deles que a leitura separou ("PLO EXEMPLO", "EXEMP");
+- o nome do grupo e da equipe, na obra inteira (`nomes_do_grupo`: "Exemplo D Translations", "TS: Fulano9"). Texto
   que cita um deles é do grupo; página feita só disso é tirada do capítulo (`e_pagina_do_grupo`).
 
 As regras evitam falas comuns: "Join us!" ou "Read it on the way" sozinhos não são créditos. Nota do
 tradutor ("TL/N: suki = gostar") fica: ela explica a história.
+
+Nos capítulos que já vêm em português valem também as regras de lá ("ENTRE NO NOSSO DISCORD", "LEIA PRIMEIRO EM…"). Ali uma
+fala apagada por engano não volta com a tradução: na dúvida, o texto fica.
 """
 
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from difflib import SequenceMatcher
 from functools import lru_cache
 
-from app.pipeline.dicionario import frequencia, palavras
+from app.pipeline.dicionario import frequencia, palavras, sem_acentos
 
 _TLD = r"(?:com|org|net|io|me|co|xyz|site|info|tv|to|cc|gg|ru|club|online|fun|vip|top)"
 _SITE = re.compile(rf"(https?://|www\.|\w\.{_TLD}\b)", re.IGNORECASE)
@@ -35,8 +38,8 @@ _CREDITOS = re.compile(
     r"|\bour\s+(?:translators?|typesetters?|proofreaders?|redrawers?)\b|\bredrawers?\b|\btypeset(?:ters?|ting)?\b"
     r"|\bcaught\s+up\s+(?:with|to)\s+the\s+raws\b|\bqc\s*note\b"
     r"|\bsupport\s+us\b|\bfollow\s+us\s+(?:on|for)\b|\bread\s+(?:more|the\s+latest|latest|new)\s+chapters?\b"
-    # Ficha de créditos: "TL: Fulano", "Proofreader - Fulano", "Typesetter: Fulano".
-    r"|^\s*(?:tl|pr|ts|qc|cl|rd|tl/pr|cl/?rd|jp?tl)\s*[:\-]|\b(?:translators?|proofreaders?|typesetter|cleaner|redrawer|"
+    # Ficha de créditos: "TL: Fulano", "Proofreader - Fulano", "Typesetter: Fulano". ("PR-PRINCE?!" é alguém gaguejando.)
+    r"|^\s*(?P<sigla>tl|pr|ts|qc|cl|rd|tl/pr|cl/?rd|jp?tl)\s*[:\-](?!\s*(?P=sigla))|\b(?:translators?|proofreaders?|typesetter|cleaner|redrawer|"
     r"raw\s+provider|quality\s+check(?:er)?)\s*[:\-]"
     # Título sozinho de uma página de créditos: "PROOFREADERS", "EDITORS".
     # (a leitura às vezes junta as palavras: "CHINESETRANSLATORS", "WEARE HIRING")
@@ -49,24 +52,51 @@ _CREDITOS = re.compile(
     r"|\b(?!visit\s+our\b)[vw]?i?s[il]?t\s+[od0qgc]ur\b|\bour\s+we[a-z]{1,2}it|\bvisit\s+\w{2,4}\s+we[a-z]{1,2}ite\b",
     re.IGNORECASE | re.MULTILINE,
 )
-# Anúncio do grupo (painel inteiro de propaganda, não uma marquinha no canto de um quadro da história).
-_ANUNCIO = re.compile(
+# Anúncio do grupo que só existe numa faixa pronta de propaganda, colada entre os quadros…
+_ANUNCIO_DE_FAIXA = re.compile(
     r"\bread\s+(?:more|the\s+latest|latest|new)\s+chapters?\b|\bchapters?\b.{0,40}\bavailable\b"
-    r"|\bsupport\s+us\b|\bfollow\s+us\b|\bexclusively\b|\bdon'?t\s+miss\b|\bjoin\b.{0,25}\bdiscord\b"
-    r"|\b(?:patreon|ko-?fi)\b|\bunexpired\b|^\W*(?:we\s*are|we'?re)\s*(?:hiring|recruiting)\W*$",
+    r"|\bfor\s+the\s+(?:fastest|latest)\s+(?:releases?|updates?|chapters?)\b|\bexclusively\b|\bdon'?t\s+miss\b"
+    r"|\bunexpired\b|\bjoin\b.{0,25}\bdiscord\b|\bfor\s+reading\b.{0,40}\b(?:translations?|scan\w*)\b"
+    r"|^\W*(?:we\s*are|we'?re)\s*(?:hiring|recruiting)\W*$",
     re.IGNORECASE | re.DOTALL,
 )
+# … e o que também é escrito por cima de um quadro da história ("READ AT X.COM TO SUPPORT US!").
+_ANUNCIO_POR_CIMA = re.compile(r"\bsupport\s+us\b|\bfollow\s+us\b|\b(?:patreon|ko-?fi)\b", re.IGNORECASE)
 _PALAVRA = re.compile(r"[a-z0-9]+", re.IGNORECASE)
-_NAO_SAO_SITES = {"www", "discord", "http", "https"}
+_NAO_SAO_SITES = {
+    "www", "discord", "http", "https", "facebook", "instagram", "twitter", "youtube", "telegram", "whatsapp", "tiktok", "google",
+    "patreon", "padrim",
+}
+# Finais de endereço que também são palavras em português.
+_TAMBEM_PALAVRAS = {"com", "me", "to", "co", "top", "tv", "site", "info", "online", "vip"}
 
 
-def sites_nos_textos(textos: Iterable[str]) -> frozenset[str]:
-    """Nomes de sites citados nos textos (em minúsculas): "EZMANGA.ORG" → "ezmanga",
-    "DISCORD.GG/EZMANGA" → "ezmanga"."""
+def _conhecida(palavra: str) -> float:
+    return max(frequencia(palavra, "en"), frequencia(palavra, "pt"))
+
+
+def _enderecos(texto: str, em_portugues: bool) -> Iterator[re.Match]:
+    """Os endereços de site. Em português, "NÃO SEI.COM LICENÇA" é uma fala em que a leitura perdeu um espaço."""
+    for achado in _DOMINIO.finditer(texto):
+        fim = achado[0].partition("/")[0].rpartition(".")[2].lower()
+        if not em_portugues or fim not in _TAMBEM_PALAVRAS or _e_endereco(achado, texto):
+            yield achado
+
+
+def _e_endereco(achado: re.Match, texto: str) -> bool:
+    antes, depois = texto[: achado.start()], texto[achado.end() :].strip().lower()
+    if achado[2] or depois[:1] == "/" or depois[:3] == ".br" or not (antes.strip() or depois):
+        return True
+    return _conhecida(achado[1]) < 2.5 and (not depois or re.search(r"\b(?:leia|acesse|visite)\b|(?:\bem|[:&])\s*$", antes, re.IGNORECASE) is not None)
+
+
+def sites_nos_textos(textos: Iterable[str], em_portugues: bool = False) -> frozenset[str]:
+    """Nomes de sites citados nos textos (em minúsculas): "EXEMPLO.ORG" → "exemplo",
+    "DISCORD.GG/EXEMPLO" → "exemplo"."""
     sites = set()
     for texto in textos:
-        for nome, caminho in _DOMINIO.findall(texto):
-            for parte in (nome, caminho):
+        for achado in _enderecos(texto, em_portugues):
+            for parte in achado.groups(""):
                 parte = parte.lower()
                 if len(parte) >= 4 and parte.isalpha() and parte not in _NAO_SAO_SITES:
                     sites.add(parte)
@@ -74,16 +104,23 @@ def sites_nos_textos(textos: Iterable[str]) -> frozenset[str]:
 
 
 def _pedaco_de_site(texto: str, sites: frozenset[str]) -> bool:
-    """O nome de um site no meio do texto ("VISTT BUR WEBSITE: EZMANGAORG"), ou texto curto feito só de
-    pedaços dele, que na página vem repetido em volta ("NGA EZMANGA", "MANGA")."""
+    """O nome de um site no meio do texto ("VISTT BUR WEBSITE: EXEMPLOORG"), ou texto curto feito só de
+    pedaços dele, que na página vem repetido em volta ("PLO EXEMPLO", "EXEMP"). Os nomes dos sites em português são feitos
+    de palavras comuns: lá, um pedaço que é uma palavra pode ser uma fala."""
     if any(len(site) >= 6 and site in junto(texto) for site in sites) or _site_mal_lido(texto, sites):
         return True
     partes = [p.lower() for p in _PALAVRA.findall(texto)]
     if not partes or len(partes) > 3:
         return False
+    em_portugues = idioma_do_contexto(sites) == EM_PORTUGUES
+
     def no_site(parte: str) -> bool:
         return any(parte in site * 2 for site in sites)
-    return any(len(p) >= 4 and no_site(p) for p in partes) and all(len(p) <= 2 or no_site(p) for p in partes)
+
+    def so_dele(parte: str) -> bool:
+        return len(parte) >= 4 and no_site(parte) and not (em_portugues and _conhecida(parte) >= 2.5)
+
+    return any(map(so_dele, partes)) and all(len(p) <= 2 or no_site(p) for p in partes)
 
 
 def _site_mal_lido(texto: str, sites: frozenset[str]) -> bool:
@@ -91,7 +128,7 @@ def _site_mal_lido(texto: str, sites: frozenset[str]) -> bool:
     letras = junto(texto)
     if re.fullmatch(r"\w?org", letras):
         return True
-    if len(letras) < 6 or " " in texto.strip() or frequencia(letras, "en") >= 2:
+    if len(letras) < 6 or " " in texto.strip() or _conhecida(letras) >= 2:
         return False
     enderecos = [site + fim for site in sites if len(site) >= 6 for fim in ("", "org", "com")]
     return any(SequenceMatcher(None, letras, endereco).ratio() >= 0.75 for endereco in enderecos)
@@ -111,13 +148,18 @@ def _convite(texto: str) -> bool:
 def e_marca_dagua(texto: str, sites: frozenset[str] = frozenset()) -> bool:
     """Endereço de site, crédito ou anúncio do grupo de tradução. `sites` = nomes aprendidos no
     capítulo (ver `sites_nos_textos`), para reconhecer pedaços soltos, e os do grupo (`ContextoDoCapitulo`)."""
-    return _e_marca_dagua(texto, frozenset(sites), nomes_do_contexto(sites))
+    return _e_marca_dagua(texto, frozenset(sites), nomes_do_contexto(sites), idioma_do_contexto(sites) == EM_PORTUGUES)
 
 
 @lru_cache(maxsize=60_000)  # as telas perguntam dos mesmos milhares de textos a cada vez que abrem
-def _e_marca_dagua(texto: str, nomes_de_site: frozenset[str], nomes: frozenset[str]) -> bool:
-    sites = ContextoDoCapitulo(nomes_de_site, nomes=nomes)
-    if _SITE.search(texto) or _CREDITOS.search(texto) or _convite(texto):
+def _e_marca_dagua(texto: str, nomes_de_site: frozenset[str], nomes: frozenset[str], em_portugues: bool) -> bool:
+    sites = ContextoDoCapitulo(nomes_de_site, EM_PORTUGUES if em_portugues else None, nomes)
+    if em_portugues:
+        if _LINK.search(texto) or any(_enderecos(texto, True)) or _creditos_em_portugues(texto):
+            return True
+    elif _SITE.search(texto):
+        return True
+    if _CREDITOS.search(texto) or _convite(texto):
         return True
     resto = sem_marca(texto, sites)
     if resto != texto:
@@ -125,10 +167,82 @@ def _e_marca_dagua(texto: str, nomes_de_site: frozenset[str], nomes: frozenset[s
     return bool(sites) and _pedaco_de_site(texto, sites) or cita_o_grupo(texto, nomes)
 
 
+def forca_do_anuncio(texto: str) -> int:
+    """2 = propaganda de faixa pronta ("READ MORE CHAPTERS ON…"); 1 = a que também vai por cima dos quadros ("SUPPORT
+    US…"); 0 = não é propaganda. A faixa pronta some inteira (ver anuncios.py)."""
+    if _ANUNCIO_DE_FAIXA.search(texto) or _FAIXA_EM_PORTUGUES.search(_sem_enfeite(texto)):
+        return 2
+    return 1 if _ANUNCIO_POR_CIMA.search(texto) else 0
+
+
 def e_anuncio(texto: str) -> bool:
-    """Propaganda do grupo ("READ MORE CHAPTERS ON…", "SUPPORT US…"): o painel inteiro em volta
-    pode ser apagado (ver limpeza.limpar_pagina)."""
-    return bool(_ANUNCIO.search(texto))
+    return forca_do_anuncio(texto) > 0
+
+
+# ---------- O que os grupos escrevem em português ----------
+# Comparado em minúsculas e sem acento, porque o leitor de inglês erra os acentos.
+
+EM_PORTUGUES = "pt"  # o idioma do contexto, nos capítulos que já vieram em português
+
+_LINK = re.compile(r"https?://|www\.|\bt\.me/", re.IGNORECASE)
+_DA_EQUIPE = r"(?:typers?|typeset(?:ter|ters|ting)|cleaners?|redraw(?:er|ers)?|uploaders?|staff|scans?)"
+_RECRUTANDO = rf"\brecrut\w*\b.{{0,60}}\b{_DA_EQUIPE}\b|\b{_DA_EQUIPE}\b.{{0,60}}\brecrut"
+_CREDITOS_EM_PORTUGUES = re.compile(
+    r"\b(?:entr[ae]|acess[ae]|visit[ae]|sig[ao]|curt[ae]|conheca|particip[ae]|apoi[ae]|ajud[ae])m?\b.{0,20}"
+    r"\bnoss[oa]s?\s+(?:discord|sites?|paginas?|facebook|instagram|telegram|twitter|padrim|patreon|redes|scans?)\b"
+    r"|\bleiam?\s+(?:primeiro|antes|online|gratis|gratuitamente)\s*(?:em|no|na|pelo)\b"
+    r"|\bleiam?\s+(?:os\s+)?(?:mais|proximos|ultimos|novos)\s+capitulos\s+(?:em|no|na|pelo)\b"
+    r"|\bpadrim\b|\bapoia\.se\b|\bpicpay\s*[:@]|\b(?:do(?:e|ar|acoes)|contribu\w+)\b.{0,30}\bpix\b"
+    r"|\bscanlat\w+|\bfansubs?\b|\b(?:a|da|na|pela|nossa|desta|essa)\s+scan\b|\bscan\s+br\b"
+    r"|^\W*traduzid[oa]s?\b.{0,15}\bpor\b|\b(?:obra|capitulo|manga|manhwa|manhua)\b.{0,20}\btraduzid[oa]\s+(?:por|pel[ao])\b"
+    r"|\bde\s+fas?\s+(?:para|pra)\s+fas?\b|\brepost\w*\b.{0,40}\b(?:obra|capitulos?|traducao|permissao|autorizacao)\b"
+    rf"|{_RECRUTANDO}",
+    re.DOTALL,
+)
+_FAIXA_EM_PORTUGUES = re.compile(
+    r"\bleiam?\s+(?:os\s+)?(?:mais|proximos|ultimos|novos)\s+capitulos\b|\bcapitulos\b.{0,30}\b(?:disponiveis|adiantados|antecipados)\b"
+    rf"|\b(?:entr[ae]|particip[ae]|acess[ae])m?\b.{{0,25}}\bdiscord\b|^\W*traduzid[oa]s?\b.{{0,15}}\bpor\b|{_RECRUTANDO}",
+    re.DOTALL,
+)
+# "FULANOS SCAN" é uma assinatura; "INICIANDO SCAN" é uma máquina da história.
+_DE_UMA_MAQUINA = set("um uma o os do de no em para pra fazer faz fazendo iniciar iniciando novo full body brain retina retinal mri ct 3d".split())
+
+
+def _sem_enfeite(texto: str) -> str:
+    return sem_acentos(texto.lower())
+
+
+def _creditos_em_portugues(texto: str) -> bool:
+    texto = _sem_enfeite(texto)
+    partes = _PALAVRA.findall(texto)
+    assina = 2 <= len(partes) <= 4 and partes[-1] in ("scan", "scans") and not _DE_UMA_MAQUINA.intersection(partes)
+    return assina or bool(_CREDITOS_EM_PORTUGUES.search(texto))
+
+
+# Cada função da equipe, do jeito que os grupos a escrevem.
+_FUNCOES = [
+    re.compile(rf"^\W*(?:{f})\b|\b(?:{f})\W*$|\b(?:{f})\s*[:|]")
+    for f in (
+        r"tradu(?:cao|tor(?:a|as|es)?)|translat(?:ion|or)s?",
+        r"revis(?:ao|or(?:a|as|es)?)|proof\s*read(?:er|ers|ing)",
+        r"limpeza|clean(?:er|ers|ing)?",
+        r"edicao|editor(?:a|as|es)?|diagrama(?:cao|dor(?:a|as|es)?)|typ(?:er|ers|ing)|typeset(?:ter|ters|ting)?",
+        r"redraw(?:er|ers|ing)?|redesenho",
+        r"qc|quality\s*check(?:er)?|controle\s+de\s+qualidade",
+        r"raws?(?:\s*provider)?",
+    )
+]
+
+
+def creditos_da_pagina(textos: list[str], sites: frozenset[str]) -> set[int]:
+    """Num capítulo que já veio em português, quais textos da página dizem quem fez a tradução ("FULANA REVISÃO", "TYPER",
+    "TRADUTOR: REVISOR:"). Cada palavra dessas também pode ser uma fala: só valem três funções diferentes na mesma página."""
+    if idioma_do_contexto(sites) != EM_PORTUGUES:
+        return set()
+    funcoes = [{i for i, funcao in enumerate(_FUNCOES) if funcao.search(_sem_enfeite(texto))} for texto in textos]
+    if len(set().union(*funcoes)) < 3:
+        return set()
+    return {i for i, dele in enumerate(funcoes) if dele}
 
 
 # ---------- O grupo de tradução ----------
@@ -140,24 +254,24 @@ _FUNCAO = (
     r"quality\s*check(?:ing|ers?)?|(?:jap\.?\s*|extra\s*|j|jp|kr|cn)?tl|pr|ts|qc|rd|cl(?:\s*/?\s*rd)?|raws?\s*/\s*qc)"
 )
 _FUNCAO_E_NOME = re.compile(rf"(?<!\w){_FUNCAO}\s*[:\-]+\s*", re.IGNORECASE)
-# "RainbowD Announcement", "Join RainbowD staff": o nome do grupo aparece também assim.
+# "ExemploD Announcement", "Join ExemploD staff": o nome do grupo aparece também assim.
 _NAO_SAO_NOMES = {"the", "my", "your", "our", "his", "her", "their", "this", "that", "these", "no", "more", "new", "all", "some", "any",
                   "and", "of", "for", "with", "by", "to", "in", "on", "is", "are", "official", "fan", "machine", "english", "other"}
 
 
 def junto(texto: str) -> str:
-    """Só letras e números, em minúsculas: "Rainbow D" e "RAINBOWD" ficam iguais."""
+    """Só letras e números, em minúsculas: "Exemplo D" e "EXEMPLOD" ficam iguais."""
     return "".join(c for c in texto.lower() if c.isalnum())
 
 
 def _inconfundivel(nome: str) -> bool:
-    """Nome que não aparece numa fala por acaso: com número ("D33desu") ou que não é palavra ("Nilesa")."""
+    """Nome que não aparece numa fala por acaso: com número ("Fulano9") ou que não é palavra ("Fulanex")."""
     return len(nome) >= 5 and (any(c.isdigit() for c in nome) or frequencia(nome, "en") == frequencia(nome, "pt") == 0)
 
 
 def e_ficha_de_creditos(texto: str) -> bool:
-    """"PR: Hazie  TS: Nilesa  QC: Ashli143": duas ou mais funções da equipe."""
-    return len(_FUNCAO_E_NOME.findall(texto)) >= 2
+    """"PR: Fulana  TS: Fulanex  QC: Fulano9": duas ou mais funções da equipe. ("PR-PR-PRINCE?!" é alguém gaguejando.)"""
+    return len({junto(funcao) for funcao in _FUNCAO_E_NOME.findall(texto)}) >= 2
 
 
 def nomes_do_grupo(textos: Iterable[str]) -> frozenset[str]:
@@ -207,15 +321,15 @@ def _sem_site(texto: str, sites: frozenset[str]) -> str:
 
 def sem_marca(texto: str, sites: frozenset[str]) -> str:
     """O texto sem a marca d'água ou a assinatura do grupo que a leitura juntou com um balão vizinho
-    ("RAINBOW D TRANSLATIONS I MUST TAKE THE FIRST STEP" → "I MUST TAKE THE FIRST STEP")."""
+    ("EXEMPLO D TRANSLATIONS I MUST TAKE THE FIRST STEP" → "I MUST TAKE THE FIRST STEP")."""
     return _sem_site(_sem_assinatura(texto, nomes_do_contexto(sites)), sites)
 
 
 def _sobra_do_site(resto: str, sites: frozenset[str]) -> bool:
-    """"AINGA EZ MANGA" → "AINGA": pedaço mal lido do nome do site."""
+    """"AIMPLO EXEMPLO" → "AIMPLO": pedaço mal lido do nome do site."""
     letras = junto(resto)
     parecido = any(SequenceMatcher(None, letras, site).ratio() >= 0.5 for site in sites)
-    return parecido and " " not in resto.strip() and frequencia(letras, "en") < 2.5
+    return parecido and " " not in resto.strip() and _conhecida(letras) < 2.5
 
 
 def cita_o_grupo(texto: str, nomes: frozenset[str]) -> bool:
@@ -225,8 +339,8 @@ def cita_o_grupo(texto: str, nomes: frozenset[str]) -> bool:
     letras = junto(texto)
     if any(nome in letras for nome in nomes):
         return True
-    # Letreiro com a letra enfeitada, lido errado: "Rainbno", "Rainbow PFranslatiens".
-    if not 6 <= len(letras) <= 24 or len(palavras(texto)) > 3 or all(frequencia(p, "en") >= 3 for p in palavras(texto)):
+    # Letreiro com a letra enfeitada, lido errado: "Exempno", "Exemplo PFranslatiens".
+    if not 6 <= len(letras) <= 24 or len(palavras(texto)) > 3 or all(_conhecida(p) >= 3 for p in palavras(texto)):
         return False
     return any(
         SequenceMatcher(None, letras, alvo).ratio() >= 0.8 for nome in nomes if len(nome) >= 6 for alvo in (nome, nome + "translations")

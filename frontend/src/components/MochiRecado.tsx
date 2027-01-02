@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { mensagemDeErro } from "../api/cliente";
-import { useEmPortugues, useMarcarAvisoLido, useOpcoes } from "../api/consultas";
+import { useMarcarAvisoLido, useOpcoes, useTrazendo } from "../api/consultas";
 import { ignorarCliqueDuplo } from "../utils/cliqueDuplo";
 import { diaEHora } from "../utils/formatar";
 import { Botao, classesBotao } from "./Botao";
@@ -27,15 +27,15 @@ const DICA_DO_IPAD = (
   <>Me conta até onde você leu: o que já foi lido sai do iPad, e os próximos entram no lugar.</>
 );
 
-const DICA_DO_PORTUGUES = (
+const DICA_DA_BUSCA = (
   <>
-    Nem sempre precisa traduzir: na página da obra, clique em <Forte>Buscar em português</Forte> e veja os capítulos que já
-    existem ♡
+    Na página da obra, clique em <Forte>Buscar capítulos</Forte>: eu trago os que já existem em português e, se ela só existir
+    em inglês, traduzo ♡
   </>
 );
 
 const DICAS: ReactNode[] = [
-  DICA_DO_PORTUGUES,
+  DICA_DA_BUSCA,
   DICA_DA_PASTA,
   <>Os sites de onde você pega os capítulos ficam em <Forte>Sites</Forte>, lá em cima. Dá para acrescentar outros ♡</>,
   DICA_DO_IPAD,
@@ -127,9 +127,9 @@ export function MochiRecado({
 }) {
   const { recados, ocupado } = useRecados(aoAbrir, aoContar);
   const opcoes = useOpcoes().data;
-  const buscaEmPortugues = useEmPortugues().data?.instalado === true;
+  const comBusca = useTrazendo().data?.instalado === true;
   const naoServem = [
-    !buscaEmPortugues && DICA_DO_PORTUGUES,
+    !comBusca && DICA_DA_BUSCA,
     opcoes?.pasta_automatica === false && DICA_DA_PASTA,
     opcoes?.no_ipad === false && DICA_DO_IPAD,
   ];

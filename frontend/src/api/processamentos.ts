@@ -7,9 +7,6 @@ import { acompanharTarefa, ErroApi, mensagemDeErro, processarCapitulo } from "./
 import { chaves } from "./consultas";
 import type { Idioma, Tarefa } from "./tipos";
 
-/** Os quatro passos, na ordem em que o servidor faz. (Exportar fica num botão separado.) */
-export const PASSOS_PROCESSAR = ["Ler o texto", "Traduzir", "Limpar as páginas", "Colocar a tradução"] as const;
-
 export interface Processamento {
   capituloId: number;
   obraId: number;
@@ -63,7 +60,7 @@ export function erroDoProcessamento(processamento: Processamento): string | null
   return null;
 }
 
-/** Passo atual (de 1 a 4), ou null antes de começar. */
+/** Passo atual (começa em 1), ou null antes de começar. */
 export function passoAtual(processamento: Processamento | null | undefined): number | null {
   return processamento?.tarefa?.passo ?? null;
 }

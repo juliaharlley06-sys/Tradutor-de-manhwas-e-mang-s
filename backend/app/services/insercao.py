@@ -53,7 +53,7 @@ def colocar_traducao(tarefa_id: str, capitulo_id: int, refazer: bool, pagina_ids
             for b in pagina.blocos:
                 if not sera_apagado(b.apagar, b.texto_original, b.confianca, b.editado, sites):
                     outras_areas.append((b.x, b.y, b.x + b.largura, b.y + b.altura))
-                elif not precisa_traduzir(b.texto_original, sites):  # apagadas, nada a escrever no lugar
+                elif b.no_anuncio or not precisa_traduzir(b.texto_original, sites):  # apagadas, nada a escrever no lugar
                     marcas.append(AreaDeTexto.do_bloco(b.x, b.y, b.largura, b.altura, b.linhas_json, marca_dagua=True))
                 elif (b.traducao or "").strip():
                     textos.append(

@@ -81,9 +81,10 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
     páginas repetidas). As lidas antes de a leitura melhorar são lidas de novo. No fim, confere a ordem das páginas e tira
     as que não são da história.
 
-    Devolve se o capítulo já está em português: aí a leitura para no meio, e ele fica pronto como veio."""
+    Devolve True se ela descobre que o capítulo já está em português: aí para no meio, porque o caminho dele é outro (ver
+    ja_em_portugues.py)."""
     from app.services import ordem_paginas
-    from app.services.ja_em_portugues import deixar_pronto
+    from app.services.ja_em_portugues import preparar
     from app.services.propaganda import aprender_grupo, marcar_propaganda, tirar_as_das_pontas, tirar_paginas_do_grupo
 
     with SessionLocal() as db:
@@ -108,6 +109,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
         ]
         total = len(capitulo.paginas)
         propagandas = sum(1 for p in capitulo.paginas if p.propaganda)
+        ja_sei = bool(capitulo.em_portugues)
         pode_estar_em_portugues = capitulo.em_portugues is None and not any(usuaria_mexeu(p) for p in capitulo.paginas)
     pulei = (
         f" Pulei {plural(propagandas, 'página que não é da história', 'páginas que não são da história')}."
@@ -143,7 +145,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
                 feito=posicao - 1,
                 total=len(paginas),
             )
-            detectados = leitor.ler_pagina(DATA_DIR / arquivo, idioma)
+            detectados = leitor.ler_pagina(DATA_DIR / arquivo, idioma, so_uma_vez=ja_sei)
             with SessionLocal() as db:
                 pagina = db.get(Pagina, pagina_id)
                 if pagina is None:  # capítulo apagado no meio da leitura
@@ -163,11 +165,11 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
     finally:
         leitor.trava.release()
     if em_portugues:
-        deixar_pronto(capitulo_id)
+        preparar(capitulo_id)
         tarefas.atualizar(
             tarefa_id,
             estado="concluida",
-            etapa="Pronto! Este capítulo já está em português: as páginas ficam como vieram.",
+            etapa="Este capítulo já está em português: não precisa de tradução.",
             feito=total,
             total=total,
             capitulo_id=capitulo_id,
@@ -181,11 +183,11 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
     if tiradas:
         pulei += f" Tirei {plural(tiradas, 'página que não é da história', 'páginas que não são da história')}."
 
+    lidas = plural(len(paginas), "página", "páginas")
     tarefas.atualizar(
         tarefa_id,
         estado="concluida",
-        etapa=f"Pronto! Encontrei {plural(len(textos), 'texto', 'textos')} em "
-        f"{plural(len(paginas), 'página', 'páginas')}.{pulei}",
+        etapa=(f"Li {lidas}." if ja_sei else f"Pronto! Encontrei {plural(len(textos), 'texto', 'textos')} em {lidas}.") + pulei,
         feito=len(paginas),
         total=len(paginas),
         capitulo_id=capitulo_id,

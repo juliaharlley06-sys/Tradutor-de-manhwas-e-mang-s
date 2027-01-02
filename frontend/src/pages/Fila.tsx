@@ -1,5 +1,5 @@
-// Fila de processamento: os capítulos são processados um de cada vez, na ordem em que entraram.
-// Mostra o que está sendo feito agora (com a linha dos 4 passos), quem está esperando a vez
+// Fila de processamento: os capítulos são processados um de cada vez, na ordem em que entraram (os que já estão em
+// português, antes). Mostra o que está sendo feito agora (com a linha dos passos), quem está esperando a vez
 // (com "Tirar da fila") e o que terminou há pouco.
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -30,8 +30,8 @@ export function Fila() {
       <div className="max-w-2xl">
         <TituloSecao como="h1">Fila</TituloSecao>
         <p className="mt-2 text-cacau">
-          Os capítulos são processados um de cada vez, na ordem em que entraram. Se fechar o app, a fila continua quando
-          você abrir de novo ♡
+          Os capítulos são processados um de cada vez, na ordem em que entraram. Os que já estão em português passam na
+          frente, porque são rápidos. Se fechar o app, a fila continua quando você abrir de novo ♡
         </p>
         {itens.length > 0 && <PrevisaoDaFila segundos={fila.data?.segundos_total ?? 0} quantos={itens.length} />}
       </div>

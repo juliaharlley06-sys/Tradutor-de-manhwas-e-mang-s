@@ -28,6 +28,7 @@ from app.models.tabelas import Capitulo, Pagina
 from app.services.capitulos import formatar_numero, paginas_da_historia
 
 FORMATOS = ("cbz", "pdf")
+FICHA = "ComicInfo.xml"
 # Maior lado de uma página de PDF que os leitores de PDF aceitam (14.400 pontos, limite do Acrobat).
 # Tiras longas de manhwa passam disso: as folhas do PDF encolhem, a imagem continua inteira.
 _LADO_MAXIMO_PDF = 14400
@@ -143,7 +144,7 @@ def montar_cbz(capitulo: CapituloParaExportar, leve: bool = False) -> bytes:
         for i, pagina in enumerate(capitulo.paginas, start=1):
             dados, extensao = _imagem(pagina.caminho, leve)
             cbz.writestr(f"{i:0{digitos}d}{extensao}", dados)
-        cbz.writestr("ComicInfo.xml", _comic_info(capitulo))
+        cbz.writestr(FICHA, _comic_info(capitulo))
     return saida.getvalue()
 
 

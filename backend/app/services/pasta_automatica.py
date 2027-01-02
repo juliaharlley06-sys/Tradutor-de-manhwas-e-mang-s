@@ -5,6 +5,7 @@ Serve CBZ, ZIP, PDF ou uma pasta com as imagens de um capítulo. Imagens soltas 
 para saber de que capítulo são. O que ela põe ali e não entra aparece como problema, com o motivo.
 """
 
+import hashlib
 import logging
 import os
 import re
@@ -12,6 +13,7 @@ import shutil
 import threading
 import time
 import winreg
+import zipfile
 from collections import deque
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -21,7 +23,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.arquivos import pasta_do_app
+from app.core.arquivos import pasta_do_app, por_no_lugar
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, Obra
 from app.pipeline import sites
@@ -36,7 +38,7 @@ from app.pipeline.importacao import (
 from app.pipeline.lote import planejar
 from app.services import configuracoes, fila, lista, meus_sites, tarefas
 from app.services.capitulos import NumeroRepetido, formatar_numero, numeros_ocupados, salvar_capitulo
-from app.services.exportacao import montar_cbz, nome_de_arquivo, preparar
+from app.services.exportacao import FICHA, NadaParaExportar, montar_cbz, nome_de_arquivo, preparar
 
 JA_NO_APP = "Já no app"
 INTERVALO = 4.0  # segundos entre uma olhada e outra
@@ -294,11 +296,44 @@ def guardar_copia(capitulo_id: int) -> None:
     try:
         with _trava, SessionLocal() as db:
             capitulo = db.get(Capitulo, capitulo_id)
-            destino = _lugar_livre(pasta_da_obra(db, capitulo.obra), f"Capítulo {formatar_numero(capitulo.numero)}.cbz")
+            destino = _lugar_livre(pasta_da_obra(db, capitulo.obra), _nome_da_copia(capitulo))
             destino.parent.mkdir(exist_ok=True)
             destino.write_bytes(montar_cbz(preparar(capitulo)))
     except OSError:  # no app ele já está
         _log.exception("Não consegui guardar a cópia de um capítulo na pasta da obra")
+
+
+def _nome_da_copia(capitulo: Capitulo) -> str:
+    return f"Capítulo {formatar_numero(capitulo.numero)}.cbz"
+
+
+def trocar_copia(capitulo_id: int) -> None:
+    """Um capítulo que o app trouxe perdeu os anúncios: a cópia que está na pasta da obra também perde. O arquivo que ela mesma
+    pôs lá não muda."""
+    try:
+        with _trava, SessionLocal() as db:
+            capitulo = db.get(Capitulo, capitulo_id)
+            if capitulo is None or not any(p.arquivo_limpo or p.propaganda for p in capitulo.paginas):
+                return
+            pasta, nome = pasta_da_obra(db, capitulo.obra) / JA_NO_APP, Path(_nome_da_copia(capitulo))
+            for copia in [pasta / nome, *pasta.glob(f"{nome.stem} (*{nome.suffix}")]:
+                if copia.is_file() and _o_app_guardou(copia, capitulo):
+                    nova = copia.with_suffix(".nova")
+                    try:
+                        nova.write_bytes(montar_cbz(preparar(capitulo)))
+                        por_no_lugar(nova, copia)
+                    finally:
+                        nova.unlink(missing_ok=True)
+    except (OSError, zipfile.BadZipFile, NadaParaExportar):
+        _log.exception("Não consegui trocar a cópia de um capítulo na pasta da obra")
+
+
+def _o_app_guardou(copia: Path, capitulo: Capitulo) -> bool:
+    """Tem a ficha que o app põe, e as páginas como vieram."""
+    vieram = {p.hash_imagem for p in capitulo.paginas}
+    with zipfile.ZipFile(copia) as cbz:
+        paginas = [nome for nome in cbz.namelist() if nome != FICHA]
+        return FICHA in cbz.namelist() and all(hashlib.sha1(cbz.read(nome)).hexdigest() in vieram for nome in paginas)
 
 
 # ---------- Para a tela ----------

@@ -116,7 +116,7 @@ def desligar(obra: Obra) -> None:
 
 
 def _mudou_o_catalogo(obra: Obra) -> None:
-    if lista.para_traduzir(obra)[1] != "site":  # quando é o site que conta, nada mudou
+    if lista.sem_a_busca(obra)[1] != "site":  # quando é o site que conta, nada mudou
         lista.nada_e_novidade(obra)
 
 

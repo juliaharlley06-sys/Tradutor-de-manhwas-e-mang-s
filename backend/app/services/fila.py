@@ -5,6 +5,7 @@ Um de cada vez de propósito: os modelos (leitura, tradutor, limpeza) ocupam mui
 máquina tem 8 GB. A ordem fica no banco (`Capitulo.fila_ordem`), então a fila continua quando o
 app abre de novo (`retomar`). Cada capítulo usa o idioma da obra.
 
+Os que já estão em português passam na frente: só perdem os anúncios (ver ja_em_portugues.py), em um ou dois minutos.
 Capítulo que falha volta sozinho para o fim da fila (`TENTATIVAS`). O que o próprio app manda refazer
 (um tradutor melhor chegou) entra "sem pressa": espera tudo o que a usuária pediu.
 """
@@ -19,12 +20,14 @@ from sqlalchemy.orm import Session
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo
 from app.services import tarefas, tempo
+from app.services.lista import pronto
 
 ESPERA_SE_OCUPADO = 2.0  # segundos, quando o capítulo está ocupado por outra tarefa
 SEM_PRESSA = 1_000_000  # `fila_ordem` daqui para cima: trabalho que o próprio app pediu
 TENTATIVAS = 3  # por capítulo (a internet caiu no meio de um download, faltou memória…)
 ESPERA_DEPOIS_DE_FALHAR = 20.0  # segundos
 VALIDADE_DA_ESTIMATIVA = 300.0  # segundos, para os capítulos que só esperam
+_ORDEM = (Capitulo.fila_ordem >= SEM_PRESSA, Capitulo.em_portugues.is_not(True), Capitulo.fila_ordem)
 _trava = threading.Lock()
 _rodando = False
 _atual: dict | None = None  # {"capitulo_id", "tarefa_id"} do capítulo em processamento
@@ -46,7 +49,7 @@ def adicionar(capitulo_ids: list[int], sem_pressa: bool = False) -> int:
         proxima = _fim_da_fila(db, sem_pressa)
         for capitulo_id in capitulo_ids:
             capitulo = db.get(Capitulo, capitulo_id)
-            if capitulo is None or capitulo.em_portugues:
+            if capitulo is None or (capitulo.em_portugues and pronto(capitulo)):
                 continue
             if capitulo.fila_ordem is not None and (sem_pressa or capitulo.fila_ordem < SEM_PRESSA):
                 continue
@@ -60,7 +63,10 @@ def adicionar(capitulo_ids: list[int], sem_pressa: bool = False) -> int:
 
 
 def remover(capitulo_id: int) -> bool:
-    """Tira da fila um capítulo que ainda está esperando (o que está em processamento continua)."""
+    """Tira da fila um capítulo que ainda está esperando (o que está em processamento continua). O que já está em português
+    fica pronto como veio, com os anúncios."""
+    from app.services.ja_em_portugues import deixar_pronto
+
     with _trava:
         if _atual and _atual["capitulo_id"] == capitulo_id:
             return False
@@ -69,7 +75,10 @@ def remover(capitulo_id: int) -> bool:
         if capitulo is None or capitulo.fila_ordem is None:
             return False
         capitulo.fila_ordem = None
+        em_portugues = capitulo.em_portugues
         db.commit()
+    if em_portugues:
+        deixar_pronto(capitulo_id)
     return True
 
 
@@ -83,9 +92,7 @@ def estado() -> dict:
         atual = dict(_atual) if _atual else None
         recentes = list(_recentes)
     with SessionLocal() as db:
-        capitulos = db.scalars(
-            select(Capitulo).where(Capitulo.fila_ordem.is_not(None)).order_by(Capitulo.fila_ordem)
-        ).all()
+        capitulos = db.scalars(select(Capitulo).where(Capitulo.fila_ordem.is_not(None)).order_by(*_ORDEM)).all()
         itens = []
         for capitulo in capitulos:
             processando = atual is not None and atual["capitulo_id"] == capitulo.id
@@ -133,9 +140,7 @@ def _garantir_trabalhador() -> None:
 
 def _proximo() -> int | None:
     with SessionLocal() as db:
-        return db.scalar(
-            select(Capitulo.id).where(Capitulo.fila_ordem.is_not(None)).order_by(Capitulo.fila_ordem).limit(1)
-        )
+        return db.scalar(select(Capitulo.id).where(Capitulo.fila_ordem.is_not(None)).order_by(*_ORDEM).limit(1))
 
 
 def _trabalhar() -> None:
@@ -187,13 +192,14 @@ def _registrar(descricao: dict, estado: str, mensagem: str, tarefa_id: str | Non
 
 def _processar_um(capitulo_id: int) -> float:
     """Processa o capítulo e o tira da fila. Devolve quantos segundos esperar antes do próximo."""
+    from app.services.ja_em_portugues import deixar_pronto, esta
     from app.services.processamento import processar_capitulo
 
     with SessionLocal() as db:
         capitulo = db.get(Capitulo, capitulo_id)
         descricao = _descricao(capitulo)
         idioma = capitulo.obra.idioma_original
-    if not idioma:
+    if not idioma and not esta(capitulo_id):
         _registrar(descricao, "erro", "Escolha o idioma original da obra antes de processar.", None)
         _sair_da_fila(capitulo_id)
         return 0.0
@@ -213,7 +219,11 @@ def _processar_um(capitulo_id: int) -> float:
     if resultado.get("estado") == "erro":
         if _tentar_de_novo(capitulo_id):
             return ESPERA_DEPOIS_DE_FALHAR
-        _registrar(descricao, "erro", resultado.get("erro") or "Não consegui processar.", tarefa_id)
+        if esta(capitulo_id):
+            deixar_pronto(capitulo_id)
+            _registrar(descricao, "concluida", "Não consegui procurar os anúncios: o capítulo ficou como veio.", tarefa_id)
+        else:
+            _registrar(descricao, "erro", resultado.get("erro") or "Não consegui processar.", tarefa_id)
     else:
         _falhas.pop(capitulo_id, None)
         _registrar(descricao, "concluida", resultado.get("etapa") or "Pronto!", tarefa_id)

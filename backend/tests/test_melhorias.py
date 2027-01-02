@@ -291,7 +291,7 @@ class LeitorFalso:
     def preparar(self, idioma):
         pass
 
-    def ler_pagina(self, caminho, idioma):
+    def ler_pagina(self, caminho, idioma, so_uma_vez=False):
         self.lidas += 1
         caixa = [[5, 5], [60, 5], [60, 20], [5, 20]]
         return [BlocoDetectado(5, 5, 56, 16, "HELLO THERE!", 0.97, False, [Linha("HELLO THERE!", 0.97, caixa)])]

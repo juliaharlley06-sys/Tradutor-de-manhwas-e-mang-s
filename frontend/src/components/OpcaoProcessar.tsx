@@ -1,6 +1,6 @@
-// O que fazer com o que ela importa: nada, se as páginas já estão em português, ou "Já processar depois de importar" (ou
-// "processar em fila"), com a pergunta do idioma quando a obra ainda não tem um e uma linha com o que será baixado na
-// primeira vez.
+// O que fazer com o que ela importa: só tirar os anúncios, se as páginas já estão em português, ou "Já processar depois de
+// importar" (ou "processar em fila"), com a pergunta do idioma quando a obra ainda não tem um e uma linha com o que será
+// baixado na primeira vez.
 import { useId } from "react";
 import { useModeloLimpeza, useTradutor } from "../api/consultas";
 import type { Idioma } from "../api/tipos";
@@ -55,7 +55,7 @@ export function OpcaoProcessar({
   rotulo = "Já processar depois de importar",
   dica = "Em seguida, eu leio o texto, traduzo, limpo as páginas e coloco a tradução. Você só acompanha.",
 }: {
-  /** Não há o que processar. */
+  /** Não há o que traduzir: o capítulo vai sozinho para a fila, só para perder os anúncios. */
   emPortugues: boolean;
   aoMarcarEmPortugues: (marcado: boolean) => void;
   marcado: boolean;
@@ -73,7 +73,7 @@ export function OpcaoProcessar({
         marcado={emPortugues}
         aoMarcar={aoMarcarEmPortugues}
         rotulo="Já está em português"
-        dica="Não precisa traduzir: fica pronto na hora."
+        dica="Não precisa traduzir: eu só tiro os anúncios do grupo de tradução."
       />
       {!emPortugues && (
         <div className="mt-3 border-t border-borda pt-3">

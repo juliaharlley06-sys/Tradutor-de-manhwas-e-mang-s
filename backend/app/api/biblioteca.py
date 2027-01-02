@@ -4,6 +4,7 @@ import io
 import json
 import shutil
 import sqlite3
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
@@ -28,7 +29,6 @@ from app.services import (
     catalogo,
     configuracoes,
     diario,
-    em_portugues,
     ja_em_portugues,
     lista,
     meus_sites,
@@ -38,6 +38,7 @@ from app.services import (
     pasta_automatica,
     tarefas,
     tempo,
+    trazer,
 )
 from app.services.exportacao import arquivo_da_pagina
 from app.services.capitulos import (
@@ -123,7 +124,7 @@ def pagina_out(pagina: Pagina, sites: frozenset[str] | None = None) -> schemas.P
 def alertas_visiveis(bloco: Bloco, sites: frozenset[str] = frozenset()) -> list[dict]:
     """Alertas "Conferir" que aparecem: nada se já conferido, sem tradução, se fica no desenho ou se
     é marca d'água (apagada e não traduzida)."""
-    if bloco.conferido or not bloco.traducao or not precisa_traduzir(bloco.texto_original, sites):
+    if bloco.conferido or not bloco.traducao or bloco.no_anuncio or not precisa_traduzir(bloco.texto_original, sites):
         return []
     if not sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado, sites):
         return []
@@ -153,7 +154,7 @@ def bloco_out(bloco: Bloco, sites: frozenset[str] | None = None) -> schemas.Bloc
         traducao_editada=bloco.traducao_editada,
         apagar=bloco.apagar,
         parece_desenho=parece_desenho(bloco.texto_original, bloco.confianca, bloco.editado),
-        marca_dagua=e_marca_dagua(bloco.texto_original, sites),
+        marca_dagua=bloco.no_anuncio or e_marca_dagua(bloco.texto_original, sites),
         sera_apagado=sera_apagado(bloco.apagar, bloco.texto_original, bloco.confianca, bloco.editado, sites),
         alertas=[schemas.AlertaOut(**a) for a in alertas_visiveis(bloco, sites)],
         conferido=bloco.conferido,
@@ -161,10 +162,11 @@ def bloco_out(bloco: Bloco, sites: frozenset[str] | None = None) -> schemas.Bloc
 
 
 def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
-    sites = sites_do_capitulo(capitulo)
     paginas = paginas_da_historia(capitulo)
     # Marcas d'água não contam como texto a traduzir (são apagadas e ficam sem tradução).
-    para_traduzir = [b for p in paginas for b in p.blocos if precisa_traduzir(b.texto_original, sites)]
+    sites = sites_do_capitulo(capitulo)
+    textos = [] if capitulo.em_portugues else [b for p in paginas for b in p.blocos]
+    para_traduzir = [b for b in textos if precisa_traduzir(b.texto_original, sites)]
     return schemas.CapituloResumo(
         id=capitulo.id,
         numero=capitulo.numero,
@@ -189,12 +191,13 @@ def _ordem(capitulo: Capitulo) -> schemas.OrdemOut | None:
     return schemas.OrdemOut(**json.loads(capitulo.ordem_json)) if capitulo.ordem_json else None
 
 
-def _versao_do_arquivo(relativo: str | None) -> int | None:
-    """Muda quando o arquivo muda (vai na URL, para o navegador não mostrar a capa antiga)."""
-    if not relativo:
+def _versao_do_arquivo(arquivo: str | Path | None) -> int | None:
+    """Muda quando o arquivo muda (vai na URL, para o navegador não mostrar a capa antiga). `arquivo`: inteiro ou relativo a
+    data/."""
+    if not arquivo:
         return None
     try:
-        return (DATA_DIR / relativo).stat().st_mtime_ns // 1_000_000
+        return (DATA_DIR / arquivo).stat().st_mtime_ns // 1_000_000
     except OSError:
         return None
 
@@ -209,16 +212,12 @@ def _capa_capitulo(capitulo: Capitulo, paginas: list[Pagina]) -> str | None:
 
 
 def capa_da_obra_url(obra: Obra) -> str | None:
-    versao = _versao_do_arquivo(obra.capa_arquivo)
+    """Enquanto nenhuma ficou pronta, a primeira página."""
+    versao = _versao_do_arquivo(capas.arquivo_da_obra(obra))
     if versao is not None:
         return f"/api/obras/{obra.id}/capa?v={versao}"
-    for capitulo in obra.capitulos:
-        paginas = paginas_da_historia(capitulo)
-        if paginas:
-            return _capa_capitulo(capitulo, paginas)
-    if catalogo.arquivo_da_capa(obra.catalogo_id):
-        return f"/api/catalogo/{obra.catalogo_id}/capa"
-    return None
+    primeira = next((paginas[0] for c in obra.capitulos if (paginas := paginas_da_historia(c))), None)
+    return None if primeira is None else _url_imagem(primeira)
 
 
 def _na_lista(capitulos: list[Capitulo]) -> schemas.CapitulosDaLista | None:
@@ -260,6 +259,7 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
         ultimo_de=leitura.ultimo_de,
         faltam_no_site=leitura.faltam_no_site,
         em_portugues=leitura.em_portugues,
+        para_trazer=leitura.para_trazer,
         trancados=leitura.trancados,
         faltam_ler=len(nao_lidos) + sum(ate - de + 1 for de, ate in leitura.faltando) + (leitura.faltam_no_site or 0),
         novidade=schemas.Faixa(de=leitura.novidade[0], ate=leitura.novidade[1]) if leitura.novidade else None,
@@ -278,11 +278,16 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
     )
 
 
-def _em_portugues(obra: Obra) -> schemas.OndeEmPortugues | None:
-    la = em_portugues.escolhida(obra)
-    if la is None or not suwayomi.instalado():
+def _onde_buscar(obra: Obra) -> schemas.OndeBuscar | None:
+    versoes = trazer.escolhida(obra)
+    if not versoes or not suwayomi.instalado():
         return None
-    return schemas.OndeEmPortugues(fonte=la["fonte"], olhado_em=la["em"], ultimo=max(la["capitulos"], default=None))
+    return schemas.OndeBuscar(
+        fonte=versoes[0].fonte,
+        olhado_em=trazer.olhou_em(obra),
+        em_portugues=max(lista.na_busca(obra, "pt"), default=None),
+        em_ingles=max(lista.na_busca(obra, "en"), default=None),
+    )
 
 
 def obra_resumo(obra: Obra) -> schemas.ObraResumo:
@@ -295,7 +300,7 @@ def obra_resumo(obra: Obra) -> schemas.ObraResumo:
         capa_url=capa_da_obra_url(obra),
         capa_personalizada=_versao_do_arquivo(obra.capa_arquivo) is not None,
         nota=obra.nota,
-        em_portugues=_em_portugues(obra),
+        onde_buscar=_onde_buscar(obra),
         leitura=_leitura(obra),
     )
 
@@ -396,8 +401,8 @@ FORMATOS_DE_CAPA = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp", "GIF": ".gif
 TAMANHO_MAXIMO_DA_CAPA = 25 * 1024 * 1024
 
 
-def _servir_imagem(relativo: str | None) -> FileResponse:
-    caminho = DATA_DIR / relativo if relativo else None
+def _servir_imagem(arquivo: str | Path | None) -> FileResponse:
+    caminho = DATA_DIR / arquivo if arquivo else None
     if caminho is None or not caminho.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esta capa não existe.")
     return FileResponse(
@@ -412,7 +417,7 @@ def capa_da_obra(obra_id: int, db: Session = Depends(get_db)):
     obra = db.get(Obra, obra_id)
     if obra is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Obra não encontrada.")
-    return _servir_imagem(obra.capa_arquivo)
+    return _servir_imagem(capas.arquivo_da_obra(obra))
 
 
 @router.post("/obras/{obra_id}/capa", response_model=schemas.ObraResumo)
@@ -447,8 +452,8 @@ def trocar_capa_da_obra(obra_id: int, arquivo: UploadFile = File(...), db: Sessi
 
 
 @router.delete("/obras/{obra_id}/capa", response_model=schemas.ObraResumo)
-def voltar_capa_automatica(obra_id: int, db: Session = Depends(get_db)):
-    """Tira a capa escolhida: volta a ser a automática (a do primeiro capítulo)."""
+def voltar_capa_original(obra_id: int, db: Session = Depends(get_db)):
+    """Tira a capa escolhida: volta a ser a original (ver services/capas.py)."""
     obra = _carregar_obra(db, obra_id)
     if obra.capa_arquivo:
         (DATA_DIR / obra.capa_arquivo).unlink(missing_ok=True)
@@ -477,7 +482,7 @@ def apagar_obra(obra_id: int, manter_na_lista: bool = False, db: Session = Depen
     lista.vao_sair(db, obra, obra.capitulos)
     if manter_na_lista:
         obra.lido_ate = lista.lido_ate(obra)  # o palpite vem dos capítulos
-        if not obra.capa_arquivo and capa is not None and capa != catalogo.arquivo_da_capa(obra.catalogo_id):
+        if not obra.capa_arquivo and capa is not None and capa != capas.original(obra):  # era a de um capítulo
             obra.capa_arquivo = shutil.copy2(capa, pasta_obra(obra_id) / capa.name).relative_to(DATA_DIR).as_posix()
         for capitulo in list(obra.capitulos):
             db.delete(capitulo)
@@ -508,7 +513,8 @@ def importar_capitulo(
     """Importa um capítulo a partir de um CBZ/ZIP/PDF ou de várias imagens (ou uma pasta).
 
     Para pastas, envie cada imagem com o caminho relativo como nome do arquivo,
-    para que a ordem das páginas seja preservada. O que já está em português (`em_portugues`) fica pronto na hora.
+    para que a ordem das páginas seja preservada. O que já está em português (`em_portugues`) vai sozinho para a fila, só para
+    perder os anúncios do grupo de tradução.
     """
     _carregar_obra(db, obra_id)
     try:

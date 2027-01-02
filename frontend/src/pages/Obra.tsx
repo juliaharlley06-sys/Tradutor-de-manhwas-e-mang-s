@@ -6,20 +6,19 @@ import {
   chaves,
   useAdicionarNaFila,
   useApagarCapitulo,
-  useEmPortugues,
   useFila,
   useGlossario,
   useObra,
   useOpcoes,
   useRenomearObra,
   useTarefa,
+  useTrazendo,
 } from "../api/consultas";
 import { erroDaInsercao, insercaoEmAndamento, insercaoTerminou, useInsercoes, type Insercao } from "../api/insercoes";
 import { erroDaLeitura, leituraEmAndamento, leituraTerminou, useLeituras, type Leitura } from "../api/leituras";
 import { erroDaLimpeza, limpezaEmAndamento, limpezaTerminou, useLimpezas, type Limpeza } from "../api/limpezas";
 import {
   erroDoProcessamento,
-  PASSOS_PROCESSAR,
   processamentoEmAndamento,
   processamentoTerminou,
   useProcessamentos,
@@ -37,7 +36,7 @@ import { ApagarObra } from "../components/ApagarObra";
 import { avisarApagado } from "../components/AvisoApagado";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
-import { BuscarEmPortugues } from "../components/BuscarEmPortugues";
+import { BuscarCapitulos } from "../components/BuscarCapitulos";
 import { Capa } from "../components/Capa";
 import { CapaDaObra } from "../components/CapaDaObra";
 import { ColocarTraducao, type PedidoColocar } from "../components/ColocarTraducao";
@@ -82,6 +81,7 @@ import { Parecidas } from "../components/Parecidas";
 import {
   capituloPronto,
   estadoDoCapitulo,
+  EXPLICACAO_EM_PORTUGUES,
   EXPLICACAO_PROCESSAR,
   ProcessarCapitulo,
   type EstadoCapitulo,
@@ -90,7 +90,7 @@ import {
 import { classesSelo } from "../components/SeloEstado";
 import { SuaLeitura } from "../components/SuaLeitura";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
-import { VindoEmPortugues } from "../components/VindoEmPortugues";
+import { VindoDaBusca } from "../components/VindoDaBusca";
 import { duracaoAmigavel, formatarNumero, plural, textoFalta } from "../utils/formatar";
 import { duvidaDasPaginas, ePalpite, maiuscula } from "../utils/leitura";
 import { useAvisoCurto } from "../utils/useAvisoCurto";
@@ -120,7 +120,7 @@ export function Obra() {
   // Do 1º ao último ou do último ao 1º (escolha guardada no navegador, vale para todas as obras).
   const [ordem, trocarOrdem] = useOrdemCapitulos();
   const [importando, setImportando] = useState(false);
-  const buscaEmPortugues = useEmPortugues().data?.instalado === true;
+  const podeTrazer = useTrazendo().data?.instalado === true;
   const [buscando, setBuscando] = useState(false);
   // Exportar: a obra (escolhe os capítulos) ou um capítulo só (pelo menu "⋯").
   const [exportando, setExportando] = useState<{ capitulo: CapituloResumo | null } | null>(null);
@@ -145,8 +145,7 @@ export function Obra() {
   useTituloDaAba(obra.data?.titulo);
 
   const atualizar = () => {
-    clienteQuery.invalidateQueries({ queryKey: chaves.obra(id) });
-    clienteQuery.invalidateQueries({ queryKey: chaves.obras });
+    for (const queryKey of [chaves.obra(id), chaves.obras, chaves.fila]) clienteQuery.invalidateQueries({ queryKey });
   };
 
   if (obra.isPending) {
@@ -320,14 +319,14 @@ export function Obra() {
               Exportar
             </Botao>
           )}
-          {buscaEmPortugues && capitulos.length > 0 && (
+          {podeTrazer && capitulos.length > 0 && (
             <Botao
               variante="secundario"
               onClick={() => setBuscando(true)}
-              title="Trazer os capítulos que já existem, sem precisar traduzir"
+              title="Eu trago os capítulos, sem você precisar baixar"
             >
               <IconeProcurar tamanho={18} />
-              Buscar em português
+              Buscar capítulos
             </Botao>
           )}
           <Botao variante="primario" onClick={() => setImportando(true)}>
@@ -428,7 +427,7 @@ export function Obra() {
 
         {processarFaltam.isError && <AvisoErro>{mensagemDeErro(processarFaltam.error)}</AvisoErro>}
 
-        <VindoEmPortugues obraId={id} />
+        <VindoDaBusca obraId={id} />
 
         {enfileirados !== null && (
           <div
@@ -460,13 +459,13 @@ export function Obra() {
               tamanhoMascote={108}
               acao={
                 <div className="flex flex-wrap justify-center gap-2">
-                  {buscaEmPortugues && (
-                    <Botao variante="secundario" onClick={() => setBuscando(true)}>
+                  {podeTrazer && (
+                    <Botao variante="primario" onClick={() => setBuscando(true)}>
                       <IconeProcurar tamanho={18} />
-                      Buscar em português
+                      Buscar capítulos
                     </Botao>
                   )}
-                  <Botao variante="primario" onClick={() => setImportando(true)}>
+                  <Botao variante={podeTrazer ? "secundario" : "primario"} onClick={() => setImportando(true)}>
                     <IconeMais tamanho={18} />
                     Importar capítulo
                   </Botao>
@@ -474,8 +473,8 @@ export function Obra() {
               }
             >
               <p>
-                {buscaEmPortugues && "Se ela já existe em português, não precisa traduzir. Se não, traga "}
-                {buscaEmPortugues ? "um" : "Traga um"} arquivo CBZ, ZIP ou PDF, uma pasta de imagens ou um link.
+                {podeTrazer ? "Eu procuro os capítulos para você. Se preferir, traga" : "Traga"} um arquivo CBZ, ZIP ou PDF,
+                uma pasta de imagens ou um link.
               </p>
             </EstadoComMascote>
           </div>
@@ -499,6 +498,7 @@ export function Obra() {
                     capituloId: capitulo.id,
                     numero: capitulo.numero,
                     feito: estadoDoCapitulo(capitulo),
+                    emPortugues: capitulo.em_portugues,
                   })
                 }
                 aoLerTexto={(refazer) =>
@@ -559,7 +559,7 @@ export function Obra() {
         }}
       />
 
-      <BuscarEmPortugues obra={dados} aberto={buscando} aoFechar={() => setBuscando(false)} />
+      <BuscarCapitulos obra={dados} aberto={buscando} aoFechar={() => setBuscando(false)} />
 
       <ExportarCapitulos
         aberto={exportando !== null}
@@ -913,7 +913,7 @@ function LinhaCapitulo({
           {temPaginas && (
             <div id={idStatus} className="mt-1.5">
               {capitulo.em_portugues ? (
-                <span className={`${classesSelo} bg-menta`}>já em português</span>
+                <span className={`${classesSelo} ${pronto ? "bg-menta" : "bg-baunilha"}`}>já em português</span>
               ) : (
                 <Trilha capitulo={capitulo} feito={feito} rodando={rodando} parou={parou} />
               )}
@@ -994,7 +994,7 @@ function LinhaCapitulo({
                     ? `Tentar de novo o capítulo ${numero}, continuando de onde parou`
                     : `${algoFeito(capitulo) ? "Continuar a processar" : "Processar"} o capítulo ${numero}`
                 }
-                title={EXPLICACAO_PROCESSAR}
+                title={capitulo.em_portugues ? EXPLICACAO_EM_PORTUGUES : EXPLICACAO_PROCESSAR}
               >
                 {parou ? <IconeRecomecar tamanho={17} /> : <IconeProcessar tamanho={17} />}
                 {parou ? "Tentar de novo" : algoFeito(capitulo) ? "Continuar" : "Processar"}
@@ -1116,7 +1116,7 @@ function LinhaAndamento({ rodando, segundos }: { rodando: NonNullable<Rodando>; 
   const baixando = /baixando|preparando/i.test(etapa);
   const fracao = !baixando && tarefa?.total ? tarefa.feito / tarefa.total : null;
   const texto =
-    (rodando.tipo === "processar" || rodando.tipo === "fila") && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos ?? PASSOS_PROCESSAR.length} · ${etapa}` : etapa;
+    (rodando.tipo === "processar" || rodando.tipo === "fila") && tarefa?.passo ? `Passo ${tarefa.passo} de ${tarefa.total_passos} · ${etapa}` : etapa;
   // O tempo que falta vale para o "Processar capítulo" inteiro (não para uma etapa avulsa).
   const comTempo = rodando.tipo === "processar" || rodando.tipo === "fila";
   return (

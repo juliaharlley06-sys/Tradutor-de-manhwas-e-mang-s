@@ -171,8 +171,8 @@ function Parte({ obra }: { obra: ObraResumo }) {
 }
 
 /**
- * O site (e o que o app viu nele), de onde vêm os capítulos em português, quem publica no original, a light novel de onde a
- * obra veio, a pasta automática e o iPad.
+ * O site (e o que o app viu nele), de onde o app traz os capítulos, quem publica no original, a light novel de onde a obra
+ * veio, a pasta automática e o iPad.
  */
 function OndePegar({
   obra,
@@ -185,13 +185,13 @@ function OndePegar({
   aoAbrir: (janela: Janela) => void;
 }) {
   const { site_url, site_nome, catalogo, situacao } = obra.leitura;
-  const emPortugues = obra.em_portugues;
+  const busca = obra.onde_buscar;
   const pastaLigada = useOpcoes().data?.pasta_automatica === true;
   const abrirPasta = useAbrirPasta();
   const originais = catalogo?.originais ?? [];
   const novel = catalogo?.novel;
   const doIpad = useDoIpad(obra.leitura, () => aoAbrir("li"));
-  if (semLink && !emPortugues && originais.length === 0 && !novel && !pastaLigada && !doIpad) return null;
+  if (semLink && !busca && originais.length === 0 && !novel && !pastaLigada && !doIpad) return null;
 
   return (
     <ul className="grid content-start gap-3.5 lg:border-l lg:border-borda lg:pl-8">
@@ -220,15 +220,13 @@ function OndePegar({
           </Item>
         )
       )}
-      {emPortugues && (
+      {busca && (
         <Item icone={<IconeProcurar tamanho={17} />}>
-          Já em português: <strong className="font-medium text-espresso">{emPortugues.fonte}</strong>.
+          De onde eu trago: <strong className="font-medium text-espresso">{busca.fonte}</strong>.
           <p className="mt-0.5">
-            Olhei {diaEHora(emPortugues.olhado_em)}:{" "}
-            {emPortugues.ultimo === null ? "não tinha nenhum" : `tem até o\u00a0${formatarNumero(emPortugues.ultimo)}`}. Só olho
-            de novo quando você clica em{" "}
-            <button type="button" onClick={() => aoAbrir("portugues")} className={classesLink}>
-              Buscar em português
+            Olhei {diaEHora(busca.olhado_em)}: {oQueHaNaBusca(busca)}. Só olho de novo quando você clica em{" "}
+            <button type="button" onClick={() => aoAbrir("trazer")} className={classesLink}>
+              Buscar capítulos
             </button>
             .
           </p>
@@ -273,6 +271,15 @@ function OndePegar({
       {doIpad && <Item icone={<IconeIpad tamanho={17} />}>No iPad: {doIpad}</Item>}
     </ul>
   );
+}
+
+/** "tem até o 30 em português e até o 52 em inglês". */
+function oQueHaNaBusca({ em_portugues, em_ingles }: NonNullable<ObraResumo["onde_buscar"]>): string {
+  const tem = [
+    ...(em_portugues === null ? [] : [`até o\u00a0${formatarNumero(em_portugues)} em português`]),
+    ...(em_ingles === null ? [] : [`até o\u00a0${formatarNumero(em_ingles)} em inglês`]),
+  ];
+  return tem.length === 0 ? "não tinha nenhum capítulo" : `tem ${juntar(tem)}`;
 }
 
 /** Onde achar os capítulos no iPad e, se há prontos que não foram, o motivo. null = nada a dizer. */

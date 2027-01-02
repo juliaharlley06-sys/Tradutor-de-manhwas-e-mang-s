@@ -1,9 +1,9 @@
 // Capa da obra no painel dela: mostra a capa atual e deixa trocar por uma imagem do computador
 // (clicando ou arrastando a imagem para cima da capa). Com uma capa escolhida, dá para voltar à
-// automática (a do 1º capítulo).
+// original (a que o app achou no catálogo ou na busca de capítulos).
 import { useRef, useState, type DragEvent } from "react";
 import { mensagemDeErro } from "../api/cliente";
-import { useTrocarCapa, useVoltarCapaAutomatica } from "../api/consultas";
+import { useTrocarCapa, useVoltarCapaOriginal } from "../api/consultas";
 import type { ObraResumo } from "../api/tipos";
 import { Capa } from "./Capa";
 import { IconeImagem, IconeRecomecar } from "./Icones";
@@ -16,7 +16,7 @@ const temArquivo = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("
 
 export function CapaDaObra({ obra, aoErro }: { obra: ObraResumo; aoErro: (mensagem: string | null) => void }) {
   const trocar = useTrocarCapa(obra.id);
-  const voltar = useVoltarCapaAutomatica(obra.id);
+  const voltar = useVoltarCapaOriginal(obra.id);
   const entrada = useRef<HTMLInputElement>(null);
   const [arrastando, setArrastando] = useState(false);
   const [recado, setRecado] = useState("");
@@ -44,11 +44,11 @@ export function CapaDaObra({ obra, aoErro }: { obra: ObraResumo; aoErro: (mensag
     });
   }
 
-  function voltarAutomatica() {
+  function voltarOriginal() {
     aoErro(null);
     setRecado("");
     voltar.mutate(undefined, {
-      onSuccess: () => setRecado("A capa voltou a ser a automática."),
+      onSuccess: () => setRecado("A capa voltou a ser a original."),
       onError: (erro) => aoErro(mensagemDeErro(erro)),
     });
   }
@@ -143,13 +143,13 @@ export function CapaDaObra({ obra, aoErro }: { obra: ObraResumo; aoErro: (mensag
       {obra.capa_personalizada && (
         <button
           type="button"
-          onClick={voltarAutomatica}
+          onClick={voltarOriginal}
           disabled={ocupado}
-          title="Usar de novo a capa feita sozinha a partir do 1º capítulo"
+          title="Usar de novo a capa original da obra (se eu não a tiver, a do 1º capítulo)"
           className="inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-center text-[0.72rem] leading-tight text-rosa-escuro underline-offset-2 transition-colors hover:bg-rosa-bebe hover:underline disabled:cursor-not-allowed disabled:opacity-55"
         >
           <IconeRecomecar tamanho={13} className="shrink-0" />
-          {voltar.isPending ? "Voltando…" : "Voltar à capa automática"}
+          {voltar.isPending ? "Voltando…" : "Voltar à original"}
         </button>
       )}
       <span role="status" className="sr-only">

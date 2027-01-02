@@ -752,12 +752,13 @@ class LeitorDeTexto:
             return linha
         return Linha(lida.txts[0].strip(), float(lida.scores[0]), caixa)
 
-    def ler_pagina(self, caminho: Path, idioma: str) -> list[BlocoDetectado]:
-        """Lê uma página inteira. Chamar com a trava adquirida."""
+    def ler_pagina(self, caminho: Path, idioma: str, so_uma_vez: bool = False) -> list[BlocoDetectado]:
+        """Lê uma página inteira. Chamar com a trava adquirida. `so_uma_vez`: sem ampliar a letra miúda, o que leva um terço do
+        tempo e já acha o que é do grupo de tradução."""
         with Image.open(caminho) as original:
             imagem = original.convert("RGB")
         linhas = self._ler_inteira(imagem, idioma)
-        if not e_tira(*imagem.size):
+        if not so_uma_vez and not e_tira(*imagem.size):
             escala = ampliacao(linhas)
             if escala > 1:
                 linhas = juntar_leituras(linhas, self._ler_inteira(imagem, idioma, escala), idioma)

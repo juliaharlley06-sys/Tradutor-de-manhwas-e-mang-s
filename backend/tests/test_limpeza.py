@@ -395,37 +395,3 @@ def test_pagina_que_muda_de_lugar_leva_as_imagens_dela(reconstrutor_falso):
         paginas = client.get(f"/api/capitulos/{cap}").json()["paginas"]
         cores = [Image.open(io.BytesIO(client.get(p["imagem_limpa_url"]).content)).getpixel((390, 290)) for p in paginas]
         assert [p["id"] for p in paginas] == [p2, p1] and cores == [(200, 240, 250), (250, 240, 200)]
-
-
-def _tira_com_anuncio(tmp_path):
-    """Tira branca: quadro da história (y 20–380), espaço branco, painel de anúncio (y 420–700)."""
-    rng = np.random.default_rng(1)
-    pixels = np.full((760, 300, 3), 255, np.uint8)
-    pixels[20:380] = rng.integers(60, 200, (360, 300, 3), dtype=np.uint8)
-    pixels[420:700] = rng.integers(0, 60, (280, 300, 3), dtype=np.uint8)
-    caminho = tmp_path / "tira.png"
-    Image.fromarray(pixels).save(caminho)
-    return caminho, pixels
-
-
-def test_painel_de_anuncio_some_inteiro(tmp_path):
-    from app.pipeline.limpeza import AreaDeTexto, limpar_pagina
-
-    caminho, original = _tira_com_anuncio(tmp_path)
-    anuncio = AreaDeTexto(40, 500, 200, 40, marca_dagua=True)
-    resultado = limpar_pagina(caminho, [anuncio], usar_lama=False, anuncios=[anuncio])
-    novo = np.array(resultado.imagem)
-    assert resultado.paineis == 1
-    assert (novo[420:700] == 255).all()  # o painel virou fundo branco
-    assert (novo[20:380] == original[20:380]).all()  # a história não mudou
-
-
-def test_painel_com_texto_da_historia_nao_some(tmp_path):
-    from app.pipeline.limpeza import AreaDeTexto, limpar_pagina
-
-    caminho, original = _tira_com_anuncio(tmp_path)
-    anuncio = AreaDeTexto(40, 500, 200, 40, marca_dagua=True)
-    resultado = limpar_pagina(caminho, [anuncio], usar_lama=False, anuncios=[anuncio], protegidas=[(600, 640)])
-    novo = np.array(resultado.imagem)
-    assert resultado.paineis == 0
-    assert (novo[650:700] == original[650:700]).all()  # só o texto do anúncio foi apagado

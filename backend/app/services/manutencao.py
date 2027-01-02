@@ -3,15 +3,17 @@
 import logging
 import os
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, Pagina
-from app.pipeline.limpeza import REGRA_LIMPEZA, sera_apagado
+from app.pipeline.limpeza import REGRA_LIMPEZA, anuncios_apagados_como_hoje, sera_apagado
 from app.pipeline.marcas import e_marca_dagua, sem_marca
-from app.services.capitulos import sites_do_capitulo
+from app.services.capitulos import paginas_da_historia, sites_do_capitulo
 from app.services.leitura import marcar_limpeza_desatualizada
 
 
@@ -291,6 +293,53 @@ def rever_creditos() -> list[int]:
     return sorted(refazer)
 
 
+# Sobe quando melhora o jeito de achar o anúncio que o grupo de tradução pôs na página (pipeline/anuncios.py).
+# 1 = a faixa colada some inteira, mesmo grudada num quadro; do quadro com o anúncio escrito por cima some só o texto
+# (antes, sumia o quadro). Os capítulos que já vieram em português também perdem os anúncios.
+REGRA_ANUNCIOS = 1
+
+
+def rever_anuncios() -> list[int]:
+    """Uma vez por `REGRA_ANUNCIOS`: as páginas já limpas em que a regra de hoje apagaria outra coisa ficam para limpar de
+    novo, e os capítulos que já vieram em português, para ler de novo. Devolve os capítulos a pôr na fila."""
+    from app.services import configuracoes, ja_em_portugues
+    from app.services.limpeza import o_que_apagar
+
+    if configuracoes.versao_feita("anuncios") >= REGRA_ANUNCIOS:
+        return []
+    with SessionLocal() as db:
+        em_portugues = Capitulo.em_portugues.is_(True)
+        refazer = set(db.scalars(select(Capitulo.id).where(em_portugues)))
+        limpos = db.scalars(
+            select(Capitulo.id).where(~em_portugues, Capitulo.paginas.any(Pagina.arquivo_limpo.is_not(None)))
+        ).all()
+    for capitulo_id in refazer:
+        ja_em_portugues.preparar(capitulo_id)
+    a_conferir = []
+    for capitulo_id in limpos:
+        with SessionLocal() as db:
+            capitulo = db.scalar(
+                select(Capitulo)
+                .where(Capitulo.id == capitulo_id)
+                .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
+            )
+            sites = sites_do_capitulo(capitulo)
+            for pagina in paginas_da_historia(capitulo):
+                areas, _ = o_que_apagar(pagina, sites)
+                if pagina.arquivo_limpo and any(area.anuncio for area in areas):
+                    a_conferir.append((pagina.id, DATA_DIR / pagina.arquivo, DATA_DIR / pagina.arquivo_limpo, areas))
+    with ThreadPoolExecutor(3) as juntas:  # abrir as imagens é o que demora
+        como_hoje = juntas.map(lambda pagina: anuncios_apagados_como_hoje(*pagina[1:]), a_conferir)
+        mudaram = [pagina[0] for pagina, igual in zip(a_conferir, como_hoje) if not igual]
+    with SessionLocal() as db:
+        for pagina in db.scalars(select(Pagina).where(Pagina.id.in_(mudaram))):
+            marcar_limpeza_desatualizada(pagina)
+            refazer.add(pagina.capitulo_id)
+        db.commit()
+    configuracoes.marcar_versao_feita("anuncios", REGRA_ANUNCIOS)
+    return sorted(refazer)
+
+
 # Sobe quando melhora o jeito de conferir a ordem das páginas ou de achar as imagens que não são da história.
 REGRA_PAGINAS = 1
 
@@ -360,7 +409,7 @@ def capitulos_a_refazer() -> list[int]:
     from app.models.tabelas import Bloco
     from app.pipeline import ia_local
     from app.pipeline.ocr import REGRA_LEITURA
-    from app.services.capitulos import falta_ler, falta_traduzir, leitura_antiga, paginas_da_historia, precisa_traduzir
+    from app.services.capitulos import falta_ler, falta_traduzir, leitura_antiga, precisa_traduzir
 
     refazer = []
     with SessionLocal() as db:
@@ -410,7 +459,7 @@ def ajustes_em_segundo_plano() -> None:
             ajustar(rever_paginas)
             # O glossário vem antes: um termo ruim faz a lista pronta de sons não valer ("Click" → "Clique em").
             ajustar(rever_glossario_automatico)
-            for ajuste in (rever_textos_lidos, rever_traducoes_antigas, rever_insercao_antiga):
+            for ajuste in (rever_textos_lidos, rever_traducoes_antigas, rever_insercao_antiga, rever_anuncios):
                 mudaram += ajustar(ajuste)
             refazer = ajustar(capitulos_a_refazer)
         ajustar(lambda: fila.adicionar([*refazer, *mudaram], sem_pressa=True))

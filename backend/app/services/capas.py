@@ -1,24 +1,28 @@
-"""Capas: a automática de cada capítulo (gerada em segundo plano) e a escolhida para a obra."""
+"""Capas: a automática de cada capítulo (gerada em segundo plano) e a da obra, que é a que ela escolheu ou a original."""
 
+import io
 import logging
 import os
 import threading
 from collections import Counter
 from pathlib import Path
 
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core.arquivos import por_no_lugar
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, Obra, Pagina
 from app.pipeline.capas import escolher_capa, gravar_capa
 from app.services import catalogo
-from app.services.capitulos import paginas_da_historia, pasta_capitulo
+from app.services.capitulos import paginas_da_historia, pasta_capitulo, pasta_obra
 
 # Sobe quando o jeito de escolher a capa melhora: as capas antigas são feitas de novo ao abrir o app.
 REGRA_CAPA = 1
 REPETICOES_DE_PROPAGANDA = 3  # o mesmo arquivo em 3+ capítulos é propaganda (ver services/propaganda.py)
+MAIOR_CAPA = 1200  # pixels no lado maior da capa original
 
 _trava = threading.Lock()  # uma capa por vez (o detector usa CPU e memória)
 _log = logging.getLogger(__name__)
@@ -47,7 +51,8 @@ def gerar_capa(capitulo_id: int) -> bool:
             if not p.hash_imagem or repeticoes[p.hash_imagem] < REPETICOES_DE_PROPAGANDA
         ]
         candidatas = [
-            (p.id, DATA_DIR / p.arquivo, [(b.x, b.y, b.x + b.largura, b.y + b.altura) for b in p.blocos])
+            # A limpa, se já há: nela não estão os personagens dos anúncios do grupo de tradução.
+            (p.id, DATA_DIR / (p.arquivo_limpo or p.arquivo), [(b.x, b.y, b.x + b.largura, b.y + b.altura) for b in p.blocos])
             for p in paginas
         ]
         destino = pasta_capitulo(capitulo.obra_id, capitulo.id) / "capa.jpg"
@@ -72,11 +77,41 @@ def gerar_capa(capitulo_id: int) -> bool:
     return escolha is not None
 
 
+def original(obra: Obra) -> Path | None:
+    """A capa com que a obra foi publicada: a do catálogo ou a do lugar de onde vêm os capítulos."""
+    return catalogo.arquivo_da_capa(obra.catalogo_id) or _no_disco(_do_lugar_dela(obra))
+
+
 def arquivo_da_obra(obra: Obra) -> Path | None:
-    """A capa que ela vê na obra: a que escolheu, a do primeiro capítulo ou a do catálogo."""
-    guardadas = [obra.capa_arquivo, *(c.capa_arquivo for c in obra.capitulos[:1])]
-    caminhos = [*(DATA_DIR / c for c in guardadas if c), catalogo.arquivo_da_capa(obra.catalogo_id)]
-    return next((c for c in caminhos if c is not None and c.is_file()), None)
+    """A capa que ela vê na obra: a que escolheu ou a original. Só se não há nenhuma, a do primeiro capítulo."""
+    return (
+        _no_disco(obra.capa_arquivo) or original(obra) or _no_disco(next((c.capa_arquivo for c in obra.capitulos), None))
+    )
+
+
+def guardar_original(obra: Obra, dados: bytes) -> None:
+    """A do lugar de onde vêm os capítulos. Se não for uma imagem, a obra fica como estava."""
+    destino = _do_lugar_dela(obra)
+    try:
+        with Image.open(io.BytesIO(dados)) as imagem:
+            capa = imagem.convert("RGB")
+    except Exception:  # noqa: BLE001
+        _log.warning("A capa original não abriu", exc_info=True)
+        return
+    capa.thumbnail((MAIOR_CAPA, MAIOR_CAPA))
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    nova = destino.with_suffix(".nova")
+    capa.save(nova, format="JPEG", quality=90)
+    por_no_lugar(nova, destino)
+
+
+def _do_lugar_dela(obra: Obra) -> Path:
+    return pasta_obra(obra.id) / "capa-original.jpg"
+
+
+def _no_disco(arquivo: str | Path | None) -> Path | None:
+    """`arquivo`: inteiro ou relativo a data/."""
+    return DATA_DIR / arquivo if arquivo and (DATA_DIR / arquivo).is_file() else None
 
 
 def capitulos_sem_capa() -> list[int]:
@@ -92,7 +127,10 @@ def capitulos_sem_capa() -> list[int]:
         ]
 
 
-def _gerar_varias(capitulos: list[int]) -> None:
+def gerar(capitulos: list[int]) -> None:
+    """Desligado nos testes, como as outras: o detector de rostos seria baixado."""
+    if os.environ.get("TRADUTOR_SEM_AJUSTES"):
+        return
     with _trava:
         for capitulo_id in capitulos:
             try:
@@ -102,14 +140,10 @@ def _gerar_varias(capitulos: list[int]) -> None:
 
 
 def gerar_em_segundo_plano(capitulos: list[int]) -> None:
-    """Gera as capas numa thread, sem atrasar quem chamou. Desligado nos testes."""
-    if os.environ.get("TRADUTOR_SEM_AJUSTES") or not capitulos:
-        return
-    threading.Thread(target=_gerar_varias, args=(list(capitulos),), daemon=True).start()
+    """Gera as capas numa thread, sem atrasar quem chamou."""
+    threading.Thread(target=gerar, args=(list(capitulos),), daemon=True).start()
 
 
 def gerar_as_que_faltam() -> None:
     """Ao abrir o app: as capas que faltam ou estão desatualizadas (numa thread)."""
-    if os.environ.get("TRADUTOR_SEM_AJUSTES"):
-        return
-    threading.Thread(target=lambda: _gerar_varias(capitulos_sem_capa()), daemon=True).start()
+    threading.Thread(target=lambda: gerar(capitulos_sem_capa()), daemon=True).start()

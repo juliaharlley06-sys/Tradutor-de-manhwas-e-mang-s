@@ -248,7 +248,7 @@ class LeitorFalso:
     def preparar(self, idioma):
         pass
 
-    def ler_pagina(self, caminho, idioma):
+    def ler_pagina(self, caminho, idioma, so_uma_vez=False):
         self.paginas_lidas += 1
         return [
             BlocoDetectado(10, 10, 100, 40, f"fala {self.paginas_lidas}", 0.95, False, [_linha("x", 10, 10, 110, 50)]),

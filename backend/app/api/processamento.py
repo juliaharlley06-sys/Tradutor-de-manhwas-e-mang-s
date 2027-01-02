@@ -3,10 +3,11 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.comum import iniciar_tarefa_do_capitulo
+from app.api.comum import iniciar_tarefa_do_capitulo, nao_ha_o_que_fazer
 from app.core.db import get_db
 from app.models import schemas
 from app.models.tabelas import Capitulo
+from app.services.lista import pronto
 from app.services.processamento import processar_na_frente
 
 router = APIRouter(prefix="/api")
@@ -19,7 +20,8 @@ router = APIRouter(prefix="/api")
 )
 def processar(capitulo_id: int, dados: schemas.Processar, db: Session = Depends(get_db)):
     """Lê o texto, traduz, limpa e coloca a tradução nas páginas, numa tarefa só. Acompanhe por
-    GET /api/tarefas/{id} (campos passo, total_passos e nome_passo). Cada etapa pula o que já está feito.
+    GET /api/tarefas/{id} (campos passo, total_passos e nome_passo). Cada etapa pula o que já está feito. O capítulo que já
+    está em português só perde os anúncios do grupo de tradução.
 
     `idioma` vazio usa o da obra (se vier, passa a ser o da obra).
     """
@@ -30,7 +32,9 @@ def processar(capitulo_id: int, dados: schemas.Processar, db: Session = Depends(
     if dados.idioma:
         obra.idioma_original = dados.idioma
         db.commit()
-    if not obra.idioma_original:
+    if capitulo.em_portugues and pronto(capitulo):
+        raise nao_ha_o_que_fazer()
+    if not obra.idioma_original and not capitulo.em_portugues:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "Escolha o idioma original da obra antes de processar."
         )

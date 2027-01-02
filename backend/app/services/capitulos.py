@@ -15,6 +15,7 @@ from app.models.tabelas import Bloco, Capitulo, Diario, Obra, Pagina
 from app.pipeline import ia_local
 from app.pipeline.importacao import CapituloExtraido
 from app.pipeline.marcas import (
+    EM_PORTUGUES,
     ContextoDoCapitulo,
     de_outra_escrita,
     e_marca_dagua,
@@ -35,15 +36,17 @@ def formatar_numero(numero: float) -> str:
 
 
 def sites_do_capitulo(capitulo: Capitulo) -> frozenset[str]:
-    """Nomes de sites citados no capítulo ("ezmanga") ou que a obra já aprendeu, para reconhecer pedaços soltos
-    de marca d'água, junto com o idioma da obra (para o texto de outra escrita, ver `marcas.de_outra_escrita`) e
+    """Nomes de sites citados no capítulo ("exemplo") ou que a obra já aprendeu, para reconhecer pedaços soltos
+    de marca d'água, junto com o idioma das páginas (para o texto de outra escrita, ver `marcas.de_outra_escrita`) e
     os nomes do grupo de tradução (ver `propaganda.aprender_grupo`)."""
-    sites = sites_nos_textos(b.texto_original for p in capitulo.paginas for b in p.blocos)
+    em_portugues = bool(capitulo.em_portugues)
+    sites = sites_nos_textos((b.texto_original for p in capitulo.paginas for b in p.blocos), em_portugues)
     obra = capitulo.obra
     if obra is None:
         return ContextoDoCapitulo(sites)
     grupo = json.loads(obra.grupo_json)
-    return ContextoDoCapitulo(sites.union(grupo.get("sites", [])), obra.idioma_original, grupo.get("nomes", []))
+    idioma = EM_PORTUGUES if em_portugues else obra.idioma_original
+    return ContextoDoCapitulo(sites.union(grupo.get("sites", [])), idioma, grupo.get("nomes", []))
 
 
 def precisa_traduzir(texto: str, sites: frozenset[str]) -> bool:
@@ -149,10 +152,11 @@ def salvar_capitulo(
 ) -> int:
     """Cria o capítulo, grava as imagens originais e devolve o id do capítulo.
 
-    Sem número, usa o próximo depois do maior capítulo da obra. `em_portugues`: já veio assim, e fica pronto na hora.
+    Sem número, usa o próximo depois do maior capítulo da obra. `em_portugues`: já veio assim, e vai sozinho para a fila, só
+    para perder os anúncios do grupo de tradução (ver ja_em_portugues.py).
     `substituir`: o que já há com esse número dá lugar a este (e fica guardado, ver apagados.py).
     """
-    from app.services import apagados, capas, ja_em_portugues
+    from app.services import apagados, capas, fila
 
     if numero is None:
         numeros = db.scalars(select(Capitulo.numero).where(Capitulo.obra_id == obra_id)).all()
@@ -171,6 +175,7 @@ def salvar_capitulo(
         numero=numero,
         titulo=(titulo or "").strip() or None,
         ordem_json=json.dumps(ordem) if ordem else None,
+        em_portugues=em_portugues or None,
     )
     pasta = pasta_capitulo(obra_id, capitulo.id) / "originais"
     try:
@@ -198,7 +203,7 @@ def salvar_capitulo(
         db.rollback()
         shutil.rmtree(pasta_capitulo(obra_id, capitulo.id), ignore_errors=True)
         raise
-    if em_portugues:
-        ja_em_portugues.deixar_pronto(capitulo.id)
     capas.gerar_em_segundo_plano([capitulo.id])  # a capa automática do capítulo
+    if em_portugues:
+        fila.adicionar([capitulo.id])
     return capitulo.id

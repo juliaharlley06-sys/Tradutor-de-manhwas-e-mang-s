@@ -48,6 +48,7 @@ COLUNAS_NOVAS = {
         "nota": "INTEGER",
         "pasta_nome": "VARCHAR(120)",
         "portugues_json": "TEXT",
+        "ingles_json": "TEXT",
     },
     "termos": {"criado_em": "DATETIME"},
     "capitulos": {
@@ -73,6 +74,7 @@ COLUNAS_NOVAS = {
         "hash_imagem": "VARCHAR(64)",
         "propaganda": "BOOLEAN NOT NULL DEFAULT 0",
     },
+    "a_trazer": {"idioma": "VARCHAR(5) NOT NULL DEFAULT 'pt'"},
     "blocos": {
         "traducao": "TEXT",
         "traducao_editada": "BOOLEAN NOT NULL DEFAULT 0",
@@ -80,6 +82,7 @@ COLUNAS_NOVAS = {
         "alertas_json": "TEXT NOT NULL DEFAULT '[]'",
         "conferido": "BOOLEAN NOT NULL DEFAULT 0",
         "motor_traducao": "VARCHAR(10)",
+        "no_anuncio": "BOOLEAN NOT NULL DEFAULT 0",
     },
 }
 

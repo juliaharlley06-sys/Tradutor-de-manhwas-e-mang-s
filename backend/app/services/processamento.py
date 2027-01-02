@@ -1,8 +1,8 @@
 """O botão único "Processar capítulo": ler o texto → traduzir → limpar → colocar a tradução,
 numa tarefa só. (Exportar é um botão separado.)
 
-Cada etapa pula o que já está feito, então rodar de novo continua de onde parou. Se a leitura descobre que o capítulo já
-está em português, ele fica pronto ali mesmo.
+Cada etapa pula o que já está feito, então rodar de novo continua de onde parou. O capítulo que já está em português tem só
+duas etapas, ler e tirar os anúncios (ver ja_em_portugues.py), também quando é a leitura que descobre isso.
 
 Uma etapa por vez no computador inteiro: cada uma carrega um modelo grande, e a máquina tem 8 GB. O capítulo que a
 usuária manda processar na hora (ou acabou de importar) passa na frente da fila assim que a etapa atual termina.
@@ -17,13 +17,14 @@ from sqlalchemy.orm import selectinload
 
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, Pagina
-from app.services import tarefas, tempo
+from app.services import ja_em_portugues, tarefas, tempo
 from app.services.insercao import colocar_traducao
 from app.services.leitura import ler_capitulo
 from app.services.limpeza import limpar_capitulo
 from app.services.traducao import traduzir_capitulo
 
-PASSOS = ["Ler o texto", "Traduzir", "Limpar as páginas", "Colocar a tradução"]
+# (nome, o que o tempo dela mede, o que faz). Sem medida: limpar só os anúncios não diz quanto leva limpar uma página.
+Etapa = tuple[str, str | None, Callable[[], bool | None]]
 
 _vez = threading.Condition()
 _etapa_rodando = False
@@ -74,10 +75,10 @@ def processar_na_frente(tarefa_id: str, capitulo_id: int, idioma: str) -> None:
         processar_capitulo(tarefa_id, capitulo_id, idioma, na_frente=True)
 
 
-def so_uma_etapa(tarefa_id: str, etapa: Callable[[str], None]) -> None:
-    """A etapa que ela pediu sozinha, no menu do capítulo."""
+def so_uma_etapa(tarefa_id: str, etapa: Callable[[str], bool | None]) -> bool:
+    """A etapa que ela pediu sozinha, no menu do capítulo. Devolve se a leitura descobriu que ele já está em português."""
     with _na_frente_da_fila(), minha_vez(tarefa_id, na_frente=True):
-        etapa(tarefa_id)
+        return bool(etapa(tarefa_id))
 
 
 def _pendente(capitulo_id: int) -> dict[str, float]:
@@ -102,25 +103,20 @@ def _medir_textos_por_megapixel(capitulo_id: int, antes: dict[str, float]) -> No
 
 
 def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, na_frente: bool = False) -> None:
-    tarefas.atualizar(tarefa_id, encadeada=True, total_passos=len(PASSOS), capitulo_id=capitulo_id)
-    etapas = [
-        lambda: ler_capitulo(tarefa_id, capitulo_id, idioma, refazer=False),
-        lambda: traduzir_capitulo(tarefa_id, capitulo_id, refazer=False),
-        lambda: limpar_capitulo(tarefa_id, capitulo_id, refazer=False),
-        lambda: colocar_traducao(tarefa_id, capitulo_id, refazer=False),
+    traduzir: list[Etapa] = [
+        ("Ler o texto", "leitura", lambda: ler_capitulo(tarefa_id, capitulo_id, idioma, refazer=False)),
+        ("Traduzir", "traducao", lambda: traduzir_capitulo(tarefa_id, capitulo_id, refazer=False)),
+        ("Limpar as páginas", "limpeza", lambda: limpar_capitulo(tarefa_id, capitulo_id, refazer=False)),
+        ("Colocar a tradução", "insercao", lambda: colocar_traducao(tarefa_id, capitulo_id, refazer=False)),
+    ]
+    so_os_anuncios: list[Etapa] = [
+        ("Ler o texto", "leitura", lambda: ler_capitulo(tarefa_id, capitulo_id, ja_em_portugues.LEITOR, refazer=False)),
+        ("Tirar os anúncios", None, lambda: _tirar_os_anuncios(tarefa_id, capitulo_id)),
     ]
     fim = "Pronto! O capítulo foi processado."
-    for numero, (nome, qual, etapa) in enumerate(zip(PASSOS, tempo.ETAPAS, etapas, strict=True), start=1):
-        tarefas.atualizar(tarefa_id, passo=numero, nome_passo=nome, etapa="Começando…", feito=0, total=None)
-        with minha_vez(tarefa_id, na_frente):
-            antes = _pendente(capitulo_id)
-            # Mede quanto a etapa levou, para o tempo estimado ficar certo neste computador.
-            ja_em_portugues = tempo.medir(qual, antes[qual], etapa)
-        if ja_em_portugues:
-            fim = "Pronto! Este capítulo já estava em português."
-            break
-        if qual == "leitura":
-            _medir_textos_por_megapixel(capitulo_id, antes)
+    if ja_em_portugues.esta(capitulo_id) or _uma_por_uma(tarefa_id, capitulo_id, traduzir, na_frente):
+        fim = "Pronto! Este capítulo já está em português."
+        _uma_por_uma(tarefa_id, capitulo_id, so_os_anuncios, na_frente)
 
     tarefas.atualizar(tarefa_id, encadeada=False)  # antes do fim, senão o fim seria guardado como etapa
     andamento = tarefas.obter(tarefa_id)
@@ -131,6 +127,29 @@ def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, na_frente:
         etapa=fim,
         aviso=" ".join(andamento["avisos"]) or None,
         resultados=resumo,
-        feito=len(PASSOS),
-        total=len(PASSOS),
+        feito=andamento["total_passos"],
+        total=andamento["total_passos"],
     )
+
+
+def _uma_por_uma(tarefa_id: str, capitulo_id: int, etapas: list[Etapa], na_frente: bool) -> bool:
+    """Devolve True se a leitura descobriu que o capítulo já está em português, e parou ali."""
+    tarefas.atualizar(tarefa_id, encadeada=True, total_passos=len(etapas), capitulo_id=capitulo_id)
+    for numero, (nome, qual, etapa) in enumerate(etapas, start=1):
+        tarefas.atualizar(tarefa_id, passo=numero, nome_passo=nome, etapa="Começando…", feito=0, total=None)
+        with minha_vez(tarefa_id, na_frente):
+            if qual is None:
+                etapa()
+                continue
+            antes = _pendente(capitulo_id)
+            # Mede quanto a etapa levou, para o tempo estimado ficar certo neste computador.
+            if tempo.medir(qual, antes[qual], etapa):
+                return True
+        if qual == "leitura":
+            _medir_textos_por_megapixel(capitulo_id, antes)
+    return False
+
+
+def _tirar_os_anuncios(tarefa_id: str, capitulo_id: int) -> None:
+    limpar_capitulo(tarefa_id, capitulo_id, refazer=False)
+    ja_em_portugues.terminar(capitulo_id)

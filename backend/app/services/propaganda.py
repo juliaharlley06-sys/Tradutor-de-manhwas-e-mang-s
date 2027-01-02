@@ -2,8 +2,8 @@
 
 - **propaganda repetida**: capas de outras obras, créditos e anúncios que vêm IGUAIS (mesmo arquivo, byte por
   byte) em `MINIMO_DE_CAPITULOS` capítulos ou mais. Numa obra real eram 9 por capítulo, quase metade de todas;
-- **páginas feitas só pelo grupo de tradução**, achadas pelo texto lido (`marcas.e_pagina_do_grupo`): créditos,
-  convite para o Discord, piada da equipe;
+- **páginas feitas só pelo grupo de tradução**, achadas pelo texto lido (`marcas.e_pagina_do_grupo` e, nos capítulos que já
+  vêm em português, `marcas.creditos_da_pagina`): créditos, convite para o Discord, piada da equipe;
 - **página que já apareceu no mesmo capítulo** (pasta salva do navegador, com cada imagem duas vezes) e ícones;
 - **imagens estranhas nas pontas de um capítulo de mangá** (`tirar_as_das_pontas`): capas de outras obras que estavam na
   página do site, desenhos e piadas da equipe depois da última página, a faixa com o nome do site.
@@ -26,7 +26,7 @@ from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline.importacao import e_icone
-from app.pipeline.marcas import e_pagina_do_grupo, nomes_do_grupo, sites_nos_textos
+from app.pipeline.marcas import creditos_da_pagina, e_marca_dagua, e_pagina_do_grupo, junto, nomes_do_grupo, sites_nos_textos
 from app.pipeline.ordem_leitura import POUCA_COR, e_manga, quanta_cor
 from app.pipeline.ordem_paginas import mesma_forma
 from app.services import ordem_paginas, tarefas
@@ -35,6 +35,7 @@ from app.services.capitulos import paginas_da_historia, sites_do_capitulo, usuar
 MINIMO_DE_CAPITULOS = 3
 MUITA_COR = 0.15  # numa página do tamanho das outras: as da história às vezes têm um pouco de cor
 FAIXA = 0.2  # uma imagem com menos que essa parte da área de uma página é uma faixa do site
+CREDITOS = 0.3  # da altura da página: escritos num canto dela, a página é da história
 
 
 def impressao_digital(dados: bytes) -> str:
@@ -89,21 +90,23 @@ def _repetidas_no_capitulo(db: Session, obra_id: int) -> set[int]:
     return tirar
 
 
-def deixar_como_veio(db: Session, pagina: Pagina) -> None:
-    """A página perde os textos lidos e as versões limpa/traduzida (o original nunca muda) e passa a contar como pronta."""
+def desfazer(db: Session, pagina: Pagina) -> None:
+    """A página perde os textos lidos e as versões limpa e traduzida (o original nunca muda), como se tivesse acabado de
+    chegar."""
     for bloco in list(pagina.blocos):
         db.delete(bloco)
     for arquivo in (pagina.arquivo_limpo, pagina.arquivo_traduzido):
         if arquivo:
             (DATA_DIR / arquivo).unlink(missing_ok=True)
-    agora = datetime.now()
-    pagina.arquivo_limpo = None
-    pagina.arquivo_traduzido = None
-    pagina.ocr_feito_em = pagina.ocr_feito_em or agora
-    pagina.limpeza_feita_em = agora
-    pagina.insercao_feita_em = agora
-    pagina.limpeza_desatualizada = False
-    pagina.insercao_desatualizada = False
+    pagina.arquivo_limpo = pagina.arquivo_traduzido = None
+    pagina.ocr_feito_em = pagina.limpeza_feita_em = pagina.insercao_feita_em = None
+    pagina.limpeza_desatualizada = pagina.insercao_desatualizada = False
+
+
+def deixar_como_veio(db: Session, pagina: Pagina) -> None:
+    """A página original, que já conta como pronta."""
+    desfazer(db, pagina)
+    pagina.ocr_feito_em = pagina.limpeza_feita_em = pagina.insercao_feita_em = datetime.now()
 
 
 def _tirar(db: Session, pagina: Pagina) -> None:
@@ -143,10 +146,11 @@ def aprender_grupo(obra_id: int) -> None:
     aprendidos ficam (as páginas de onde vieram já foram tiradas)."""
     with SessionLocal() as db:
         obra = db.get(Obra, obra_id)
-        textos = db.scalars(select(Bloco.texto_original).join(Pagina).join(Capitulo).where(Capitulo.obra_id == obra_id)).all()
+        lidos = select(Bloco.texto_original, Capitulo.em_portugues).join(Pagina, Bloco.pagina_id == Pagina.id).join(Capitulo)
+        textos = db.execute(lidos.where(Capitulo.obra_id == obra_id)).all()
         grupo = json.loads(obra.grupo_json)
-        nomes = nomes_do_grupo(textos).union(grupo.get("nomes", []))
-        vezes = Counter(site for texto in textos for site in sites_nos_textos([texto]))
+        nomes = nomes_do_grupo(texto for texto, _ in textos).union(grupo.get("nomes", []))
+        vezes = Counter(site for texto, em_portugues in textos for site in sites_nos_textos([texto], bool(em_portugues)))
         sites = {s for s, n in vezes.items() if n >= 3 and len(s) >= 6}  # o resto é o nome mal lido ("manga.org")
         obra.grupo_json = json.dumps({"nomes": sorted(nomes), "sites": sorted(sites.union(grupo.get("sites", [])))})
         db.commit()
@@ -164,11 +168,24 @@ def tirar_paginas_do_grupo(capitulo_id: int) -> int:
         sites = sites_do_capitulo(capitulo)
         for pagina in paginas_da_historia(capitulo):
             textos = [b.texto_original for b in pagina.blocos]
-            if e_pagina_do_grupo(textos, pagina.largura, pagina.altura, sites) and not usuaria_mexeu(pagina):
+            do_grupo = e_pagina_do_grupo(textos, pagina.largura, pagina.altura, sites) or _so_de_creditos(pagina, sites)
+            if do_grupo and not usuaria_mexeu(pagina):
                 _tirar(db, pagina)
                 tiradas += 1
         db.commit()
     return tiradas
+
+
+def _so_de_creditos(pagina: Pagina, sites: frozenset[str]) -> bool:
+    """A página de créditos de um grupo brasileiro: a função de cada um espalhada por ela, e quase nenhum outro texto."""
+    textos = [b.texto_original for b in pagina.blocos]
+    quais = creditos_da_pagina(textos, sites)
+    if not quais:
+        return False
+    creditos = [pagina.blocos[i] for i in quais]
+    espalhados = max(b.y + b.altura for b in creditos) - min(b.y for b in creditos) >= CREDITOS * pagina.altura
+    do_grupo = sum(len(junto(t)) for i, t in enumerate(textos) if i in quais or e_marca_dagua(t, sites))
+    return espalhados and 2 * do_grupo >= sum(len(junto(t)) for t in textos)
 
 
 def tirar_as_das_pontas(capitulo_id: int) -> int:

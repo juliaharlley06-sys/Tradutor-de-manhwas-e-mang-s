@@ -34,7 +34,7 @@ class LeitorFalso:
     def preparar(self, idioma):
         pass
 
-    def ler_pagina(self, caminho, idioma):
+    def ler_pagina(self, caminho, idioma, so_uma_vez=False):
         self.paginas_lidas += 1
         caixa = [[20, 20], [200, 20], [200, 50], [20, 50]]
         return [BlocoDetectado(20, 20, 181, 31, "HELLO, MY FRIEND!", 0.97, False, [Linha("HELLO, MY FRIEND!", 0.97, caixa)])]
@@ -310,6 +310,7 @@ def test_ajustes_ao_abrir_nao_rodam_junto_com_um_capitulo_nem_param_no_primeiro_
     monkeypatch.setattr(manutencao, "rever_textos_lidos", ajuste("textos", falhas=1, devolve=[4]))
     monkeypatch.setattr(manutencao, "rever_traducoes_antigas", ajuste("portugues"))
     monkeypatch.setattr(manutencao, "rever_insercao_antiga", ajuste("insercao", devolve=[5]))
+    monkeypatch.setattr(manutencao, "rever_anuncios", ajuste("anuncios", devolve=[6]))
     monkeypatch.setattr(manutencao, "capitulos_a_refazer", ajuste("refazer", devolve=[9, 8]))
     monkeypatch.setattr(fila, "adicionar", lambda ids, sem_pressa=False: na_fila.append((ids, sem_pressa)))
     monkeypatch.setattr(fila, "retomar", retomou.set)
@@ -329,6 +330,6 @@ def test_ajustes_ao_abrir_nao_rodam_junto_com_um_capitulo_nem_param_no_primeiro_
     while tarefas.obter(dela)["estado"] == "em_andamento" and time.time() < limite:
         time.sleep(0.01)
     assert feitos == ["repetidas", "creditos", "glossario", "glossario", "textos", "textos", "portugues", "insercao",
-                      "refazer", "ler"]
-    assert na_fila == [([9, 8, 3, 4, 5], True)]
+                      "anuncios", "refazer", "ler"]
+    assert na_fila == [([9, 8, 3, 4, 5, 6], True)]
     assert tarefas.obter(dela)["estado"] == "concluida"

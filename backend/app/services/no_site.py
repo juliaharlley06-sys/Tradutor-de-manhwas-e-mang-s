@@ -77,7 +77,7 @@ def _olhar_um_site(obras: list[tuple[int, str, str | None, frozenset[float]]]) -
 
 
 def _guardar(obra: Obra, achado: no_site.NoSite) -> None:
-    quem_contava = lista.para_traduzir(obra)[1]
+    quem_contava = lista.sem_a_busca(obra)[1]
     visto = {"url": obra.site_url, "estado": achado.estado, "em": datetime.now().isoformat(timespec="seconds")}
     if achado.estado == "ok":
         visto |= {"capitulos": achado.capitulos, "trancados": achado.trancados, "visto_em": visto["em"]}
@@ -85,7 +85,7 @@ def _guardar(obra: Obra, achado: no_site.NoSite) -> None:
         antes = lista.no_site(obra) or {"capitulos": [], "trancados": [], "visto_em": None}
         visto |= {nome: antes[nome] for nome in ("capitulos", "trancados", "visto_em")}
     obra.site_json = json.dumps(visto)
-    if lista.para_traduzir(obra)[1] != quem_contava:
+    if lista.sem_a_busca(obra)[1] != quem_contava:
         lista.nada_e_novidade(obra)
 
 

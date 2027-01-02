@@ -1,4 +1,4 @@
-"""Capas: a automática de cada capítulo (rosto ou parte mais desenhada) e a escolhida para a obra."""
+"""Capas: a automática de cada capítulo (rosto ou parte mais desenhada) e a da obra (a escolhida ou a original)."""
 
 import io
 
@@ -10,9 +10,10 @@ from PIL import Image, ImageDraw
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.main import app
-from app.models.tabelas import Capitulo
+from app.models.tabelas import Capitulo, Obra
 from app.pipeline import capas as pipeline_capas
-from app.services import capas
+from app.pipeline.capas import Medidas
+from app.services import capas, catalogo
 
 
 @pytest.fixture(autouse=True)
@@ -37,16 +38,29 @@ def _tira() -> np.ndarray:
 
 
 def test_quadro_em_volta_acha_as_calhas():
-    tira = _tira()
-    x0, y0, x1, y1 = pipeline_capas.quadro_em_volta(tira, (250, 1400, 330, 1480))
+    x0, y0, x1, y1 = pipeline_capas.quadro_em_volta(Medidas(_tira()), (250, 1400, 330, 1480))
     assert abs(y0 - 1100) <= 2 and abs(y1 - 1901) <= 2
     assert abs(x0 - 20) <= 2 and abs(x1 - 581) <= 2
 
 
+def test_num_manga_o_quadrinho_termina_nas_bordas_mesmo_inclinadas():
+    """Os quadrinhos encostam uns nos outros, sem uma calha de um lado ao outro da página."""
+    imagem = Image.new("RGB", (900, 1300), (225, 225, 225))
+    desenho = ImageDraw.Draw(imagem)
+    desenho.line((0, 420, 899, 500), fill=(10, 10, 10), width=5)  # o quadro de cima termina inclinado
+    desenho.line((560, 470, 600, 1299), fill=(10, 10, 10), width=5)  # e o do lado, também
+    desenho.line((60, 900, 160, 905), fill=(10, 10, 10), width=3)  # um traço do desenho, curto
+    rosto = (250, 600, 430, 780)
+    x0, y0, x1, y1 = pipeline_capas.quadro_em_volta(Medidas(np.asarray(imagem)), rosto)
+    assert 440 <= y0 <= 470 and 560 <= x1 <= 585, "até onde as bordas passam ao longo do rosto"
+    assert (x0, y1) == (0, 1300)
+
+
 def test_recorte_do_rosto_fica_no_quadrinho_e_foge_do_texto():
-    tira = _tira()
+    tira = Medidas(_tira())
     rosto = (260, 1300, 340, 1380)
-    caixa, texto, dentro = pipeline_capas.recorte_do_rosto(rosto, tira, [])
+    quadro = pipeline_capas.quadro_em_volta(tira, rosto)
+    caixa, texto, dentro = pipeline_capas.recorte_do_rosto(rosto, tira, quadro, [])
     x0, y0, x1, y1 = caixa
     assert x0 <= rosto[0] and y0 <= rosto[1] and x1 >= rosto[2] and y1 >= rosto[3]  # o rosto inteiro
     assert abs((y1 - y0) / (x1 - x0) - 4 / 3) < 0.02  # formato 3:4
@@ -54,8 +68,18 @@ def test_recorte_do_rosto_fica_no_quadrinho_e_foge_do_texto():
 
     # Um balão logo acima do rosto: o recorte desce para fugir dele.
     balao = (20, 1100, 580, 1290)
-    com_balao, texto, _dentro = pipeline_capas.recorte_do_rosto(rosto, tira, [balao])
+    com_balao, texto, _dentro = pipeline_capas.recorte_do_rosto(rosto, tira, quadro, [balao])
     assert com_balao[1] > y0 and texto < pipeline_capas._sobreposicao(caixa, [balao])
+
+    # Mais perto, o recorte é menor e continua com o rosto inteiro.
+    x0, y0, x1, y1 = pipeline_capas.recorte_do_rosto(rosto, tira, quadro, [], vezes=1.9)[0]
+    assert x1 - x0 < caixa[2] - caixa[0] and x0 <= rosto[0] and y0 <= rosto[1] and x1 >= rosto[2] and y1 >= rosto[3]
+
+
+def _rostos_de_mentira(monkeypatch, *das_paginas):
+    """Para cada página, na ordem, os rostos que o detector acha: (caixa, certeza)."""
+    vez = iter(das_paginas)
+    monkeypatch.setattr(pipeline_capas, "rostos", lambda _rgb: next(vez))
 
 
 def test_escolhe_o_maior_rosto_e_sem_rosto_a_parte_mais_desenhada(tmp_path, monkeypatch):
@@ -72,15 +96,27 @@ def test_escolhe_o_maior_rosto_e_sem_rosto_a_parte_mais_desenhada(tmp_path, monk
     assert escolha is not None and not escolha.rosto and escolha.indice == 1
     assert escolha.caixa[3] > 900  # a parte desenhada, não o branco do alto
 
-    rostos = {id_: r for id_, r in enumerate([[(100, 100, 160, 160)], [(200, 1000, 400, 1200)]])}
-    chamadas = iter(range(2))
-    monkeypatch.setattr(pipeline_capas, "rostos", lambda _rgb: rostos[next(chamadas)])
+    _rostos_de_mentira(monkeypatch, [((100, 100, 160, 160), 0.8)], [((200, 1000, 400, 1200), 0.8)])
     escolha = pipeline_capas.escolher_capa(paginas)
     assert escolha.rosto and escolha.indice == 1  # o rosto maior
 
     pipeline_capas.gravar_capa(tmp_path / "2.png", escolha.caixa, tmp_path / "capa.jpg")
     with Image.open(tmp_path / "capa.jpg") as capa:
         assert capa.size == (pipeline_capas.LARGURA, pipeline_capas.ALTURA)
+
+
+def test_prefere_um_rosto_claro_e_certo_a_um_maior_na_sombra_ou_duvidoso(tmp_path, monkeypatch):
+    def pagina(nome, pele):
+        ruido = np.random.default_rng(1).integers(-25, 26, (1200, 900, 1))  # um desenho, e não uma cor lisa
+        imagem = Image.fromarray(np.clip(ruido + 120, 0, 255).astype(np.uint8).repeat(3, axis=2))
+        ImageDraw.Draw(imagem).rectangle((300, 400, 600, 700), fill=(pele,) * 3)
+        imagem.save(tmp_path / nome)
+        return tmp_path / nome, []
+
+    paginas = [pagina("1.png", 30), pagina("2.png", 200), pagina("3.png", 200)]
+    grande, menor = (300, 400, 600, 700), (350, 420, 550, 620)
+    _rostos_de_mentira(monkeypatch, [(grande, 0.9)], [(menor, 0.9)], [(grande, 0.55)])
+    assert pipeline_capas.escolher_capa(paginas).indice == 1
 
 
 def _png(cor, tamanho=(300, 400)) -> bytes:
@@ -113,9 +149,11 @@ def test_capa_automatica_do_capitulo_sem_propaganda(client):
     obra = client.get(f"/api/obras/{obra_id}").json()
     primeiro = obra["capitulos"][0]
     assert primeiro["capa_url"].startswith(f"/api/capitulos/{primeiro['id']}/capa?v=")
-    assert obra["capa_url"] == primeiro["capa_url"] and not obra["capa_personalizada"]
     resposta = client.get(primeiro["capa_url"])
     assert resposta.status_code == 200 and resposta.headers["content-type"] == "image/jpeg"
+    # Sem a original, a obra fica com a do primeiro capítulo.
+    assert obra["capa_url"].startswith(f"/api/obras/{obra_id}/capa?v=") and not obra["capa_personalizada"]
+    assert client.get(obra["capa_url"]).content == resposta.content
     with Image.open(io.BytesIO(resposta.content)) as capa:
         r, g, _b = capa.convert("RGB").getpixel((capa.width // 2, capa.height // 2))
         assert r > 150 and g < 100  # a página da história, não a propaganda verde
@@ -147,3 +185,42 @@ def test_capa_escolhida_para_a_obra(client):
     obra = client.delete(f"/api/obras/{obra_id}/capa").json()
     assert not obra["capa_personalizada"] and obra["capa_url"] == automatica
     assert client.get(f"/api/obras/{obra_id}/capa").status_code == 404
+
+
+def test_a_capa_da_obra_e_a_original_mesmo_com_capitulos(client, monkeypatch, tmp_path):
+    obra_id = client.post("/api/obras", json={"titulo": "Com a original"}).json()["id"]
+    capitulo = _importar(client, obra_id, 1, [_png((200, 60, 90))])
+    assert capas.gerar_capa(capitulo["id"])
+
+    def capa():
+        return client.get(client.get(f"/api/obras/{obra_id}").json()["capa_url"]).content
+
+    do_capitulo = capa()
+    assert do_capitulo == client.get(f"/api/capitulos/{capitulo['id']}/capa").content
+
+    with SessionLocal() as db:
+        obra = db.get(Obra, obra_id)
+        capas.guardar_original(obra, b"isto nao e uma imagem")
+        assert capas.original(obra) is None and capa() == do_capitulo
+        capas.guardar_original(obra, _png((20, 90, 200), (1500, 2000)))  # a do lugar de onde vêm os capítulos
+        with Image.open(capas.original(obra)) as imagem:
+            assert imagem.size == (900, 1200)
+        do_lugar = capa()
+        assert do_lugar == capas.original(obra).read_bytes()
+
+    monkeypatch.setattr(catalogo, "CAPAS", tmp_path)
+    (tmp_path / "77.jpg").write_bytes(b"a do catalogo")
+    with SessionLocal() as db:
+        db.get(Obra, obra_id).catalogo_id = 77
+        db.commit()
+    assert capa() == b"a do catalogo"
+
+    dela = _png((250, 180, 200), (600, 800))
+    client.post(f"/api/obras/{obra_id}/capa", files={"arquivo": ("capa.png", dela, "image/png")})
+    assert capa() == dela, "a que ela escolheu vale mais do que todas"
+    client.delete(f"/api/obras/{obra_id}/capa")
+    assert capa() == b"a do catalogo"
+
+    # Sem os capítulos, a obra continua com a original (sem guardar outra cópia dela).
+    client.delete(f"/api/obras/{obra_id}", params={"manter_na_lista": True})
+    assert capa() == b"a do catalogo" and not client.get(f"/api/obras/{obra_id}").json()["capa_personalizada"]

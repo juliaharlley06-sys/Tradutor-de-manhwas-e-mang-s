@@ -1,5 +1,5 @@
 // As palavras da lista de leitura: onde ela está em cada obra, o que falta e o que dá para fazer agora.
-// O que o app viu no site dela, ou já em português, é certo; o que vem do catálogo é aproximado, e a frase sempre diz isso
+// O que o app viu no site dela, ou na busca, é certo; o que vem do catálogo é aproximado, e a frase sempre diz isso
 // ("uns 27"). O que o app não sabe não aparece.
 import type {
   CapitulosDaLista,
@@ -49,14 +49,15 @@ export function nomeDoEstado(l: LeituraDaObra): string | null {
 }
 
 /** Onde está o último que ela consegue pegar. */
-const onde = ({ ultimo_de }: LeituraDaObra) => (ultimo_de === "portugues" ? "em português" : "no site");
+const onde = ({ ultimo_de }: LeituraDaObra) =>
+  ultimo_de === "portugues" ? "em português" : ultimo_de === "ingles" ? "em inglês" : "no site";
 
 /** Quantos capítulos há no original e ainda não chegaram para ela. null = nada a dizer. */
 export function noOriginal(l: LeituraDaObra): string | null {
   if (!l.total_no_original) return null;
   const total = uns(l.total_no_original);
   const la = l.ultimo_lancado ? oUltimo(l) : null;
-  const ali = l.ultimo_de === "site" || l.ultimo_de === "portugues" ? onde(l) : "em inglês";
+  const ali = l.ultimo_de === "ela" || l.ultimo_de === "catalogo" ? "em inglês" : onde(l);
   if (!l.completa) return `No original já saíram ${total}${la ? `; ${ali}, ${la}` : ""}.`;
   const sairam = la ? ` ${maiuscula(ali)}, por enquanto, ${la}.` : "";
   return `No original ela já ${estadoDaObra(l) === "cancelada" ? "parou" : "terminou"}, com ${total} capítulos.${sairam}`;
@@ -167,14 +168,17 @@ export function oQueTem(l: LeituraDaObra, naFila = 0): string[] {
   if (l.em_preparo > preparando) pedacos.push(`${l.em_preparo - preparando} ainda sem tradução`);
   const faltando = buracos(l.faltando);
   if (faltando) pedacos.push(faltando);
+  // Pela busca, uns podem vir em português, e os outros, só em inglês: o total é dos dois.
+  const doisIdiomas = l.em_portugues > 0 && l.para_trazer > l.em_portugues;
   if (l.faltam_no_site) {
     const quantos = l.ultimo_de === "catalogo" ? uns(l.faltam_no_site) : formatarNumero(l.faltam_no_site);
     const umSo = l.faltam_no_site === 1;
+    const ali = doisIdiomas && (l.ultimo_de === "portugues" || l.ultimo_de === "ingles") ? "" : ` ${onde(l)}`;
     if (l.lido_ate === null && l.ultimo_no_app === null) {
-      pedacos.push(`${quantos} ${umSo ? "capítulo" : "capítulos"} ${onde(l)}`);
-    } else pedacos.push(`${umSo ? "falta" : "faltam"} ${quantos} ${onde(l)}`);
+      pedacos.push(`${quantos} ${umSo ? "capítulo" : "capítulos"}${ali}`);
+    } else pedacos.push(`${umSo ? "falta" : "faltam"} ${quantos}${ali}`);
   }
-  if (l.em_portugues > 0 && !(l.faltam_no_site && l.ultimo_de === "portugues")) {
+  if (l.em_portugues > 0 && (doisIdiomas || !l.faltam_no_site || l.ultimo_de !== "portugues")) {
     pedacos.push(`${l.em_portugues} já em português`);
   }
   return pedacos;
@@ -234,17 +238,18 @@ export function oQueBuscar(l: LeituraDaObra): string {
 }
 
 /** A única ação que faz sentido agora para a obra (o resto fica no menu). null = nada a fazer. */
-export type AcaoDaObra = "baixar" | "li" | "preparar" | "portugues" | "buscar" | "link" | "parecidas" | null;
+export type AcaoDaObra = "baixar" | "li" | "preparar" | "trazer" | "buscar" | "link" | "parecidas" | null;
 
-export function acaoDaObra({ leitura: l, em_portugues }: ObraResumo): AcaoDaObra {
+export function acaoDaObra({ leitura: l, onde_buscar }: ObraResumo): AcaoDaObra {
   if (l.situacao === "terminei") return l.catalogo ? "parecidas" : null;
   if (ePalpite(l)) return "li";
   // Se o próximo que ela ia ler falta aqui, antes dos seguintes vale ir buscar.
-  const buscarAntes = (l.site_url !== null || em_portugues !== null) && faltaAntes(l);
+  const buscarAntes = (l.site_url !== null || onde_buscar !== null) && faltaAntes(l);
   if (l.para_baixar && !l.vao_sozinhos && !buscarAntes) return "baixar";
   if (l.com_ela || l.a_caminho) return "li";
   if (l.em_preparo > 0) return "preparar";
-  // Se já existe em português, não precisa traduzir.
-  if (em_portugues && (l.em_portugues > 0 || l.ultimo_de === "portugues" || !l.site_url)) return "portugues";
+  // O que o app traz sozinho, ela não precisa baixar.
+  const pelaBusca = l.para_trazer > 0 || l.ultimo_de === "portugues" || l.ultimo_de === "ingles" || !l.site_url;
+  if (onde_buscar && pelaBusca) return "trazer";
   return l.site_url ? "buscar" : "link";
 }

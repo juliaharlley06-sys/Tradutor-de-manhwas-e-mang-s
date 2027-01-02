@@ -5,8 +5,8 @@ escolher. Ordem:
 
 1. **Rosto de personagem:** um detector de rostos de anime/mangá (`deepghs/anime_face_detection`,
    YOLOv8 nano em ONNX, licença MIT, revisão fixa, 12 MB baixados na primeira vez para
-   `data/modelos/`) procura rostos nas páginas; fica o maior. O recorte mostra cabeça e ombros,
-   com o rosto um pouco acima do meio.
+   `data/modelos/`) procura rostos nas páginas; fica o grande, claro e inteiro, longe dos balões (`_nota`). O recorte
+   mostra cabeça e ombros, com o rosto um pouco acima do meio, sem sair do quadrinho; se ele é apertado, só o rosto.
 2. **Sem rosto** (ou sem o detector, por exemplo sem internet na primeira vez): a parte mais
    desenhada e colorida das páginas (muitas linhas e cor, pouco fundo liso), evitando os balões
    de texto quando a leitura já foi feita.
@@ -24,6 +24,7 @@ import numpy as np
 from PIL import Image
 
 from app.core.config import MODELOS_DIR
+from app.pipeline.ordem_leitura import e_tira
 
 REPOSITORIO = "deepghs/anime_face_detection"
 REVISAO = "784dc4c0bb692351ddcdbe6131a050b17d3025d5"  # versão fixa, conferida (licença MIT)
@@ -33,7 +34,10 @@ CONFIANCA = 0.4  # o modelo sugere 0,278; para capa, só rostos bem claros
 LADO_DO_MODELO = 640  # o pedaço da página é reduzido para esse lado maior
 
 LARGURA, ALTURA = 360, 480  # formato 3:4 das capas
-MAXIMO_DE_PAGINAS = 16  # páginas olhadas por capítulo (espalhadas), para não demorar
+MAXIMO_DE_PAGINAS = 40  # páginas olhadas por capítulo (espalhadas), para não demorar
+# Quantas vezes a altura do rosto cabe no recorte, e quanto cada tamanho agrada: mais perto só se de longe entra um balão
+# ou o quadrinho vizinho.
+TAMANHOS = ((3.0, 1.0), (2.4, 0.95), (1.9, 0.88))
 
 Caixa = tuple[int, int, int, int]  # x0, y0, x1, y1
 
@@ -90,8 +94,8 @@ def _rostos_no_pedaco(sessao, pedaco: np.ndarray) -> list[tuple[float, float, fl
     ]
 
 
-def rostos(rgb: np.ndarray) -> list[Caixa]:
-    """Rostos de personagens de anime/mangá na imagem, em pixels da imagem (vazio sem o detector).
+def rostos(rgb: np.ndarray) -> list[tuple[Caixa, float]]:
+    """Rostos de personagens de anime/mangá na imagem, em pixels dela, com a certeza de cada um (vazio sem o detector).
     Tiras altas de manhwa são olhadas em pedaços quase quadrados, senão os rostos ficam minúsculos."""
     sessao = _detector()
     if sessao is None:
@@ -108,8 +112,8 @@ def rostos(rgb: np.ndarray) -> list[Caixa]:
         return []
     ficam = cv2.dnn.NMSBoxes(caixas, notas, CONFIANCA, 0.4)
     return [
-        (max(0, x), max(0, y), min(largura, x + w), min(altura, y + h))
-        for x, y, w, h in (caixas[i] for i in np.array(ficam).flatten())
+        ((max(0, x), max(0, y), min(largura, x + w), min(altura, y + h)), nota)
+        for (x, y, w, h), nota in ((caixas[i], notas[i]) for i in np.array(ficam).flatten())
     ]
 
 
@@ -135,58 +139,85 @@ def _primeira_faixa_lisa(lisa: np.ndarray, inicio: int, passo: int, faixa: int) 
     return 0 if passo < 0 else len(lisa)
 
 
-# (id da imagem, cinza, cor do fundo da página, linhas que são calha, soma acumulada do branco liso)
-_ultima_pagina: tuple[int, np.ndarray, float, np.ndarray, np.ndarray] | None = None
-
-
 def _calha(faixas: np.ndarray, fundo: float, eixo: int) -> np.ndarray:
     """Linhas (ou colunas) lisas e da cor do fundo da página: a calha entre os quadrinhos. Um céu
     liso de outra cor dentro do quadrinho não conta."""
     return (faixas.std(axis=eixo) < 4) & (np.abs(faixas.mean(axis=eixo) - fundo) < 12)
 
 
-def _pagina(rgb: np.ndarray) -> tuple[np.ndarray, float, np.ndarray, np.ndarray]:
-    """Calculado uma vez por página (vários rostos na mesma página usam o mesmo)."""
-    global _ultima_pagina
-    if _ultima_pagina is None or _ultima_pagina[0] != id(rgb) or _ultima_pagina[1].shape != rgb.shape[:2]:
-        cinza = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
-        fundo = float(np.median(np.concatenate([cinza[:, :3].ravel(), cinza[:, -3:].ravel()])))
+def _bordas(cinza: np.ndarray) -> list[list[float]]:
+    """As linhas retas e compridas da página (x0, y0, x1, y1). Num mangá são quase sempre as bordas dos quadrinhos, que
+    podem ser inclinadas e não ter uma calha de um lado ao outro da página."""
+    escala = min(1.0, 700 / cinza.shape[1])
+    pequena = cv2.resize(cinza.astype(np.uint8), None, fx=escala, fy=escala, interpolation=cv2.INTER_AREA)
+    achadas = cv2.createLineSegmentDetector().detect(pequena)[0]
+    if achadas is None:
+        return []
+    linhas = achadas.reshape(-1, 4) / escala
+    return linhas[np.hypot(linhas[:, 2] - linhas[:, 0], linhas[:, 3] - linhas[:, 1]) > 0.16 * cinza.shape[1]].tolist()
+
+
+class Medidas:
+    """O que se mede uma vez por página, para todos os rostos dela."""
+
+    def __init__(self, rgb: np.ndarray):
+        self.altura, self.largura = rgb.shape[:2]
+        self.cinza = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        self.fundo = float(np.median(np.concatenate([self.cinza[:, :3].ravel(), self.cinza[:, -3:].ravel()])))
+        self.calhas = _calha(self.cinza, self.fundo, 1)
         # Branco puro e liso: balões de fala e calhas (a pele e o cabelo claro quase nunca chegam a isso).
-        branco = (rgb.min(axis=2) >= 248).astype(np.float32)
-        _ultima_pagina = (id(rgb), cinza, fundo, _calha(cinza, fundo, 1), cv2.integral(branco))
-    return _ultima_pagina[1], _ultima_pagina[2], _ultima_pagina[3], _ultima_pagina[4]
+        self.branco = cv2.integral((rgb.min(axis=2) >= 248).astype(np.float32))
+        self.bordas = [] if e_tira(self.largura, self.altura) else _bordas(self.cinza)
+
+    def fracao_branca(self, caixa: Caixa) -> float:
+        x0, y0, x1, y1 = caixa
+        soma = self.branco[y1, x1] - self.branco[y0, x1] - self.branco[y1, x0] + self.branco[y0, x0]
+        return float(soma) / max(1, (x1 - x0) * (y1 - y0))
 
 
-def _fracao_branca(integral: np.ndarray, caixa: Caixa) -> float:
-    x0, y0, x1, y1 = caixa
-    soma = integral[y1, x1] - integral[y0, x1] - integral[y1, x0] + integral[y0, x0]
-    return float(soma) / max(1, (x1 - x0) * (y1 - y0))
+def _entre_as_bordas(bordas: list[list[float]], rosto: Caixa, quadro: Caixa) -> Caixa:
+    """O quadrinho, sem o que fica depois das linhas que passam ao longo do rosto: acima, abaixo ou de um lado dele."""
+    limites = list(quadro)
+    for borda in bordas:
+        eixo = 0 if abs(borda[2] - borda[0]) >= abs(borda[3] - borda[1]) else 1  # deitada ou em pé
+        (a0, b0), (a1, b1) = sorted([(borda[eixo], borda[1 - eixo]), (borda[2 + eixo], borda[3 - eixo])])
+        comeco, fim = max(a0, rosto[eixo]), min(a1, rosto[2 + eixo])
+        if fim - comeco < 0.6 * (rosto[2 + eixo] - rosto[eixo]):
+            continue
+        onde = [b0 + (b1 - b0) * (a - a0) / (a1 - a0) for a in (comeco, fim)]
+        antes, depois = rosto[1 - eixo], rosto[3 - eixo]
+        folga = 0.1 * (depois - antes)  # o cabelo às vezes passa da borda
+        if max(onde) <= antes + folga:
+            limites[1 - eixo] = max(limites[1 - eixo], round(max(onde)))
+        elif min(onde) >= depois - folga:
+            limites[3 - eixo] = min(limites[3 - eixo], round(min(onde)))
+    return tuple(limites)
 
 
-def quadro_em_volta(rgb: np.ndarray, caixa: Caixa) -> Caixa:
+def quadro_em_volta(pagina: Medidas, caixa: Caixa) -> Caixa:
     """Os limites do quadrinho em volta da caixa: as calhas (faixas lisas da cor do fundo da
-    página) mais próximas acima, abaixo e dos lados."""
-    largura = rgb.shape[1]
-    cinza, fundo, linhas_lisas, _branco = _pagina(rgb)
+    página) mais próximas acima, abaixo e dos lados e, no mangá, as bordas."""
     x0, y0, x1, y1 = caixa
-    faixa = max(4, round(largura * 0.012))
-    topo = _primeira_faixa_lisa(linhas_lisas, y0, -1, faixa)
-    pe = _primeira_faixa_lisa(linhas_lisas, y1, 1, faixa)
-    colunas_lisas = _calha(cinza[topo:pe], fundo, 0)
+    faixa = max(4, round(pagina.largura * 0.012))
+    topo = _primeira_faixa_lisa(pagina.calhas, y0, -1, faixa)
+    pe = _primeira_faixa_lisa(pagina.calhas, y1, 1, faixa)
+    colunas_lisas = _calha(pagina.cinza[topo:pe], pagina.fundo, 0)
     esquerda = _primeira_faixa_lisa(colunas_lisas, x0, -1, faixa)
     direita = _primeira_faixa_lisa(colunas_lisas, x1, 1, faixa)
-    return esquerda, topo, direita, pe
+    return _entre_as_bordas(pagina.bordas, caixa, (esquerda, topo, direita, pe))
 
 
-def recorte_do_rosto(rosto: Caixa, rgb: np.ndarray, textos: list[Caixa]) -> tuple[Caixa, float, float]:
-    """Cabeça e ombros: o recorte tem ~3× a altura do rosto, com o rosto um pouco acima do meio,
+def recorte_do_rosto(
+    rosto: Caixa, pagina: Medidas, quadro: Caixa, textos: list[Caixa], vezes: float = TAMANHOS[0][0]
+) -> tuple[Caixa, float, float]:
+    """O recorte tem `vezes` a altura do rosto (com 3, cabeça e ombros), com o rosto um pouco acima do meio,
     dentro do quadrinho do personagem e fugindo dos balões (pelas caixas de texto da leitura e, sem
     ela, pelo branco liso). Devolve (recorte, fração do recorte que é balão ou texto, fração do
     recorte dentro do quadrinho)."""
-    altura, largura = rgb.shape[:2]
+    altura, largura = pagina.altura, pagina.largura
     x0, y0, x1, y1 = rosto
-    qx0, qy0, qx1, qy1 = quadro_em_volta(rgb, rosto)
-    desejada = max((y1 - y0) * 3.0 * 3 / 4, (x1 - x0) * 1.9)
+    qx0, qy0, qx1, qy1 = quadro
+    desejada = vezes * max((y1 - y0) * 3 / 4, (x1 - x0) * 0.63)
     minima = (x1 - x0) * 1.3  # o rosto inteiro precisa caber
     cabe_no_quadro = min(qx1 - qx0, (qy1 - qy0) * 3 / 4)
     largura_recorte = min(desejada, max(cabe_no_quadro, minima), largura, altura * 3 / 4)
@@ -206,13 +237,44 @@ def recorte_do_rosto(rosto: Caixa, rgb: np.ndarray, textos: list[Caixa]) -> tupl
         for y in np.linspace(ys[0], ys[1], 9):
             caixa = (round(x), round(y), round(x + largura_recorte), round(y + altura_recorte))
             # balão: a caixa de texto lida ou, sem leitura, o branco liso (vale a metade)
-            texto = max(_sobreposicao(caixa, textos), 0.5 * _fracao_branca(_pagina(rgb)[3], caixa))
+            texto = max(_sobreposicao(caixa, textos), 0.5 * pagina.fracao_branca(caixa))
             distancia = abs(x - preferido_x) / largura_recorte + abs(y - preferido_y) / altura_recorte
             custo = 3 * texto + 0.5 * distancia
             if melhor is None or custo < melhor[0]:
                 melhor = (custo, caixa, texto)
     caixa = melhor[1]
-    return caixa, melhor[2], _sobreposicao(caixa, [(qx0, qy0, qx1, qy1)])
+    return caixa, melhor[2], _sobreposicao(caixa, [quadro])
+
+
+def _de_0_a_1(valor: float, comeca: float, termina: float) -> float:
+    return min(1.0, max(0.0, (valor - comeca) / (termina - comeca)))
+
+
+def _claro(pagina: Medidas, rosto: Caixa) -> float:
+    """De 0,15 (a pele quase some na sombra) a 1."""
+    x0, y0, x1, y1 = rosto
+    w, h = x1 - x0, y1 - y0
+    pele = pagina.cinza[y0 + round(0.25 * h) : y0 + round(0.9 * h), x0 + round(0.2 * w) : x0 + round(0.8 * w)] / 255
+    if not pele.size:
+        return 0.0
+    meio, claro = np.percentile(pele, (50, 75))
+    return 0.15 + 0.85 * _de_0_a_1(max(meio, 0.8 * claro), 0.25, 0.55)
+
+
+def _vazio(pagina: Medidas, caixa: Caixa) -> float:
+    """Fração do recorte que é um fundo liso, preto ou branco."""
+    x0, y0, x1, y1 = caixa
+    cinza = cv2.resize(pagina.cinza[y0:y1, x0:x1], (240, 320), interpolation=cv2.INTER_AREA)
+    liso = cv2.blur(cv2.absdiff(cinza, cv2.blur(cinza, (9, 9))), (9, 9)) < 2
+    return float((liso & ((cinza < 20) | (cinza > 248))).mean())
+
+
+def _nota(pagina: Medidas, rosto: Caixa, certeza: float, caixa: Caixa, texto: float, dentro: float) -> float:
+    """O rosto grande é melhor, até um limite (close demais corta). Tiram nota: balão no recorte, sair do quadrinho (pega a
+    calha, o quadro vizinho), rosto na sombra ou que mal parece um rosto, e fundo vazio."""
+    tamanho = min(0.4, (rosto[2] - rosto[0]) / pagina.largura)
+    parece = 0.2 + 0.8 * _de_0_a_1(certeza, 0.6, 0.85)
+    return tamanho * max(0.0, 1 - 3 * texto) * dentro**3 * _claro(pagina, rosto) * parece * (1 - _vazio(pagina, caixa))
 
 
 def _sobreposicao(caixa: Caixa, outras: list[Caixa]) -> float:
@@ -263,34 +325,29 @@ def _amostra(total: int) -> list[int]:
 
 def escolher_capa(paginas: list[tuple[Path, list[Caixa]]]) -> Escolha | None:
     """Escolhe o recorte da capa entre as páginas: (caminho, caixas dos textos da página)."""
-    melhor_rosto: tuple[float, Escolha] | None = None
-    melhor_desenho: tuple[float, Escolha] | None = None
+    melhor_rosto: tuple[float, Escolha | None] = (0.0, None)
+    melhor_desenho: tuple[float, Escolha | None] = (-1e9, None)
     for indice in _amostra(len(paginas)):
         caminho, textos = paginas[indice]
         try:
             rgb = _abrir(caminho)
         except (OSError, ValueError):
             continue
-        largura = rgb.shape[1]
-        for rosto in rostos(rgb):
-            # Rosto que é quase só texto (o detector às vezes confunde letras) não conta.
-            if _sobreposicao(rosto, textos) > 0.3:
-                continue
-            caixa, texto, dentro = recorte_do_rosto(rosto, rgb, textos)
-            tamanho = (rosto[2] - rosto[0]) / largura
-            # Rosto grande é melhor, até um limite (close demais corta). Balão na capa e recorte
-            # que escapa do quadrinho (pega a calha, o quadro vizinho, balões) tiram nota.
-            nota = min(tamanho, 0.45) * (1 - min(1.0, 2 * texto)) * dentro ** 3
-            if melhor_rosto is None or nota > melhor_rosto[0]:
-                melhor_rosto = (nota, Escolha(indice, caixa, True))
-        if melhor_rosto is None:
+        # Rosto que é quase só texto (o detector às vezes confunde letras) não conta.
+        achados = [(rosto, certeza) for rosto, certeza in rostos(rgb) if _sobreposicao(rosto, textos) <= 0.3]
+        pagina = Medidas(rgb) if achados else None
+        for rosto, certeza in achados:
+            quadro = quadro_em_volta(pagina, rosto)
+            for vezes, agrada in TAMANHOS:
+                caixa, texto, dentro = recorte_do_rosto(rosto, pagina, quadro, textos, vezes)
+                nota = agrada * _nota(pagina, rosto, certeza, caixa, texto, dentro)
+                if nota > melhor_rosto[0]:
+                    melhor_rosto = (nota, Escolha(indice, caixa, True))
+        if melhor_rosto[1] is None:
             nota, caixa = parte_mais_desenhada(rgb, textos)
-            if melhor_desenho is None or nota > melhor_desenho[0]:
+            if nota > melhor_desenho[0]:
                 melhor_desenho = (nota, Escolha(indice, caixa, False))
-    global _ultima_pagina
-    _ultima_pagina = None  # libera a memória da última página
-    escolhida = melhor_rosto or melhor_desenho
-    return escolhida[1] if escolhida else None
+    return melhor_rosto[1] or melhor_desenho[1]
 
 
 def gravar_capa(caminho_pagina: Path, caixa: Caixa, destino: Path) -> None:

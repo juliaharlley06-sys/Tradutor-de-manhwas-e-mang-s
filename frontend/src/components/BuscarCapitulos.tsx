@@ -1,15 +1,11 @@
-// "Buscar em português": os capítulos que já existem no idioma dela. Ela escolhe a obra uma vez, pela capa, e marca os
-// capítulos; o app traz um de cada vez, e cada um chega pronto.
+// "Buscar capítulos": os que já existem em português e, para o app traduzir, os que só existem em inglês. Ela escolhe a obra
+// uma vez, pela capa, e marca os capítulos; o app traz um de cada vez.
 import { useId, useState } from "react";
 import { mensagemDeErro } from "../api/cliente";
-import {
-  useEscolherEmPortugues,
-  useObraEmPortugues,
-  useProcurarEmPortugues,
-  useTrazerEmPortugues,
-} from "../api/consultas";
-import type { ObraEmPortugues, ObraResumo } from "../api/tipos";
+import { useEscolherObraLa, useObraParaTrazer, useProcurarParaTrazer, useTrazerCapitulos } from "../api/consultas";
+import type { CapituloLa, IdiomaDaBusca, ObraParaTrazer, ObraResumo } from "../api/tipos";
 import { formatarNumero, plural } from "../utils/formatar";
+import { juntar } from "../utils/leitura";
 import { avisarMudanca } from "./AvisoApagado";
 import { Botao } from "./Botao";
 import { CampoTexto } from "./Campo";
@@ -21,27 +17,32 @@ import { ListaParaMarcar } from "./ListaParaMarcar";
 import { CapaNaPrateleira, Prateleira, PrateleiraEsqueleto } from "./Prateleira";
 import { classesSelo } from "./SeloEstado";
 
-interface PropsBuscarEmPortugues {
+/** Traduzir leva tempo: destes, só os primeiros já vêm marcados. */
+const PARA_TRADUZIR_DE_CADA_VEZ = 10;
+
+const IDIOMAS: Record<IdiomaDaBusca, string> = { pt: "português", en: "inglês" };
+
+interface PropsBuscarCapitulos {
   obra: ObraResumo;
   aberto: boolean;
   aoFechar: () => void;
 }
 
-export function BuscarEmPortugues({ obra, aberto, aoFechar }: PropsBuscarEmPortugues) {
+export function BuscarCapitulos({ obra, aberto, aoFechar }: PropsBuscarCapitulos) {
   return (
-    <Dialogo aberto={aberto} aoFechar={aoFechar} titulo="Buscar em português" descricao={obra.titulo} largura="medio">
+    <Dialogo aberto={aberto} aoFechar={aoFechar} titulo="Buscar capítulos" descricao={obra.titulo} largura="medio">
       <Conteudo obra={obra} aoFechar={aoFechar} />
     </Dialogo>
   );
 }
 
 function Conteudo({ obra, aoFechar }: { obra: ObraResumo; aoFechar: () => void }) {
-  const la = useObraEmPortugues(obra.id);
+  const la = useObraParaTrazer(obra.id);
   const [procurando, setProcurando] = useState(false);
 
   // Os capítulos já vêm marcados: só aparecem quando são os de agora.
   if (la.isFetching) {
-    return <Carregando texto={obra.em_portugues ? "Vendo os capítulos que já saíram…" : "Procurando…"} />;
+    return <Carregando texto={obra.onde_buscar ? "Vendo os capítulos que já saíram…" : "Procurando…"} />;
   }
   if (la.isError && !procurando) {
     return (
@@ -63,6 +64,7 @@ function Conteudo({ obra, aoFechar }: { obra: ObraResumo; aoFechar: () => void }
       <Procurar
         obraId={obra.id}
         nome={la.data?.nome ?? obra.leitura.catalogo?.titulo ?? obra.titulo}
+        soEmPortugues={la.data?.idiomas.length === 1}
         aoEscolher={() => setProcurando(false)}
       />
     );
@@ -77,11 +79,22 @@ const Recado = ({ children }: { children: string }) => (
 );
 
 /** Já abre procurando o nome que o app conhece: é só clicar na capa. */
-function Procurar({ obraId, nome, aoEscolher }: { obraId: number; nome: string; aoEscolher: () => void }) {
+function Procurar({
+  obraId,
+  nome,
+  soEmPortugues,
+  aoEscolher,
+}: {
+  obraId: number;
+  nome: string;
+  /** O app não traduz esta obra do inglês: em inglês, ele não procura. */
+  soEmPortugues: boolean;
+  aoEscolher: () => void;
+}) {
   const [texto, setTexto] = useState(nome);
   const [procurado, setProcurado] = useState(nome);
-  const busca = useProcurarEmPortugues(procurado);
-  const escolher = useEscolherEmPortugues(obraId);
+  const busca = useProcurarParaTrazer(obraId, procurado);
+  const escolher = useEscolherObraLa(obraId);
   const id = useId();
   const limpo = texto.trim();
 
@@ -126,7 +139,9 @@ function Procurar({ obraId, nome, aoEscolher }: { obraId: number; nome: string; 
         ) : busca.isError ? (
           <Recado>{mensagemDeErro(busca.error)}</Recado>
         ) : busca.data!.length === 0 ? (
-          <Recado>{`Não achei “${procurado}” em português. Tente com outro nome dela, em inglês ou no original.`}</Recado>
+          <Recado>
+            {`Não achei “${procurado}”${soEmPortugues ? " em português" : ""}. Tente com outro nome dela, em inglês ou no original.`}
+          </Recado>
         ) : (
           <>
             <p role="status" className="mb-3 text-sm text-cacau">
@@ -135,13 +150,16 @@ function Procurar({ obraId, nome, aoEscolher }: { obraId: number; nome: string; 
             <Prateleira>
               {busca.data!.map((achada) => (
                 <CapaNaPrateleira
-                  key={achada.id}
+                  key={achada.ids[0]}
                   titulo={achada.titulo}
                   capaUrl={achada.capa_url}
                   ocupado={escolher.isPending}
-                  aoEscolher={() => escolher.mutate(achada.id, { onSuccess: aoEscolher })}
+                  aoEscolher={() => escolher.mutate(achada.ids, { onSuccess: aoEscolher })}
                 >
-                  <span className="mt-0.5 block text-xs text-cacau">{achada.fonte}</span>
+                  <span className="mt-0.5 block text-xs text-espresso">
+                    em {juntar(achada.idiomas.map((idioma) => IDIOMAS[idioma]))}
+                  </span>
+                  <span className="block text-xs text-cacau">{achada.fonte}</span>
                 </CapaNaPrateleira>
               ))}
             </Prateleira>
@@ -153,6 +171,28 @@ function Procurar({ obraId, nome, aoEscolher }: { obraId: number; nome: string; 
   );
 }
 
+const numerosDe = (capitulos: CapituloLa[]) => capitulos.map((c) => c.numero);
+
+/** "12 capítulos em português e 40 só em inglês". */
+function quantos(capitulos: CapituloLa[]): string {
+  const emPortugues = capitulos.filter((c) => c.em_portugues).length;
+  const emIngles = capitulos.length - emPortugues;
+  if (emPortugues === 0) return `${plural(emIngles, "capítulo", "capítulos")} em inglês`;
+  return `${plural(emPortugues, "capítulo", "capítulos")} em português${emIngles > 0 ? ` e ${emIngles} só em inglês` : ""}`;
+}
+
+/** O que o app faz com os marcados. */
+function oQueAcontece(capitulos: CapituloLa[]): string {
+  const emPortugues = capitulos.some((c) => c.em_portugues);
+  const emIngles = capitulos.some((c) => !c.em_portugues);
+  if (emPortugues && emIngles) {
+    return "Dos em português, eu só tiro os anúncios do grupo de tradução. Os em inglês vão para a fila, e eu traduzo.";
+  }
+  return emIngles
+    ? "Eu trago, ponho na fila e traduzo sozinho."
+    : "Eu só tiro os anúncios do grupo de tradução, e uma cópia fica na pasta da obra.";
+}
+
 /** Os que há lá, já marcados os que ela não tem nem leu. */
 function Capitulos({
   obra,
@@ -161,16 +201,22 @@ function Capitulos({
   aoFechar,
 }: {
   obra: ObraResumo;
-  la: ObraEmPortugues;
+  la: ObraParaTrazer;
   aoProcurar: () => void;
   aoFechar: () => void;
 }) {
-  const trazer = useTrazerEmPortugues(obra.id);
+  const trazer = useTrazerCapitulos(obra.id);
   const escolhida = la.escolhida!;
-  const faltam = la.capitulos.filter((c) => !c.no_app && !c.pedido).map((c) => c.numero);
-  const novos = faltam.filter((numero) => numero > (obra.leitura.lido_ate ?? -1));
-  const [marcados, setMarcados] = useState(() => new Set(novos));
-  const trocados = la.capitulos.filter((c) => c.no_app && marcados.has(c.numero)).length;
+  const faltam = la.capitulos.filter((c) => !c.no_app && !c.pedido);
+  const novos = faltam.filter((c) => c.numero > (obra.leitura.lido_ate ?? -1));
+  const emPortugues = novos.filter((c) => c.em_portugues);
+  const [marcados, setMarcados] = useState(() => {
+    const fica = novos.filter((c) => !c.em_portugues)[PARA_TRADUZIR_DE_CADA_VEZ];
+    return new Set(numerosDe(fica ? novos.filter((c) => c.numero < fica.numero) : novos));
+  });
+  const osMarcados = la.capitulos.filter((c) => marcados.has(c.numero));
+  const trocados = osMarcados.filter((c) => c.no_app).length;
+  const doisIdiomas = new Set(la.capitulos.map((c) => c.em_portugues)).size === 2;
 
   return (
     <>
@@ -181,7 +227,8 @@ function Capitulos({
         <div className="min-w-44 flex-1">
           <p className="font-medium break-words text-espresso">{escolhida.titulo}</p>
           <p className="mt-0.5 text-[0.8rem] text-cacau">
-            {escolhida.fonte} · {plural(la.capitulos.length, "capítulo", "capítulos")} em português
+            {escolhida.fonte}
+            {la.capitulos.length > 0 && ` · ${quantos(la.capitulos)}`}
           </p>
         </div>
         <Botao variante="secundario" tamanho="sm" onClick={aoProcurar}>
@@ -191,9 +238,14 @@ function Capitulos({
 
       {la.capitulos.length > 0 && (
         <ListaParaMarcar
-          itens={la.capitulos.map(({ numero, no_app, pedido }) => ({
+          itens={la.capitulos.map(({ numero, em_portugues, no_app, pedido }) => ({
             chave: numero,
-            conteudo: <span className="font-medium">Capítulo {formatarNumero(numero)}</span>,
+            conteudo: (
+              <>
+                <span className="font-medium">Capítulo {formatarNumero(numero)}</span>
+                {doisIdiomas && <span className="text-cacau"> · {em_portugues ? "em português" : "em inglês"}</span>}
+              </>
+            ),
             selo: pedido ? (
               <span className={`${classesSelo} bg-lavanda`}>a caminho</span>
             ) : (
@@ -204,21 +256,26 @@ function Capitulos({
           marcados={marcados}
           aoMarcar={setMarcados}
           atalhos={[
-            ...(novos.length > 10 ? [{ rotulo: "Os próximos 10", chaves: novos.slice(0, 10) }] : []),
-            ...(novos.length > 0 && novos.length < faltam.length ? [{ rotulo: "Os que não li", chaves: novos }] : []),
-            ...(faltam.length > 0 ? [{ rotulo: "Todos os que faltam", chaves: faltam }] : []),
+            ...(novos.length > 10 ? [{ rotulo: "Os próximos 10", chaves: numerosDe(novos.slice(0, 10)) }] : []),
+            ...(emPortugues.length > 0 && emPortugues.length < novos.length
+              ? [{ rotulo: "Só em português", chaves: numerosDe(emPortugues) }]
+              : []),
+            ...(novos.length > 0 && novos.length < faltam.length
+              ? [{ rotulo: "Os que não li", chaves: numerosDe(novos) }]
+              : []),
+            ...(faltam.length > 0 ? [{ rotulo: "Todos os que faltam", chaves: numerosDe(faltam) }] : []),
           ]}
         />
       )}
 
       <p className="mt-3 text-[0.85rem] leading-relaxed text-cacau">
         {la.capitulos.length === 0
-          ? "Por enquanto, não há nenhum capítulo desta obra em português lá."
+          ? "Por enquanto, não há nenhum capítulo desta obra lá."
           : trocados > 0
             ? `${trocados === 1 ? "Um dos marcados já está no app. O que vem entra no lugar dele, e o de antes fica guardado" : `${trocados} dos marcados já estão no app. Os que vêm entram no lugar deles, e os de antes ficam guardados`} por 30 dias.`
             : faltam.length === 0
-              ? "Você já tem todos os que existem em português ♡"
-              : "Eles chegam prontos para ler, um de cada vez, e uma cópia fica na pasta da obra."}
+              ? "Você já tem todos os que existem lá ♡"
+              : oQueAcontece(osMarcados.length > 0 ? osMarcados : faltam)}
       </p>
       {trazer.isError && <AvisoErro>{mensagemDeErro(trazer.error)}</AvisoErro>}
 

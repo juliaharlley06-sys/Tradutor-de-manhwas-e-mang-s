@@ -10,14 +10,14 @@ export interface ObraResumo {
   idioma_original: Idioma | null;
   criado_em: string;
   total_capitulos: number;
-  /** A capa escolhida pela usuária ou, sem ela, a automática do 1º capítulo. Muda quando a capa muda. */
+  /** A que ela escolheu ou a original da obra; se o app não tem a original, a do 1º capítulo. Muda quando a capa muda. */
   capa_url: string | null;
-  /** true = a usuária escolheu a capa (dá para voltar à automática). */
+  /** true = a usuária escolheu a capa (dá para voltar à original). */
   capa_personalizada: boolean;
   /** As estrelas dela, de 0 a 5. null = ainda não deu. */
   nota: number | null;
-  /** De onde vêm os capítulos já em português, e até onde iam quando ela olhou. null = ela ainda não escolheu onde. */
-  em_portugues: { fonte: string; olhado_em: string; ultimo: number | null } | null;
+  /** De onde o app traz os capítulos, e o último que havia lá quando ela olhou. null = ela ainda não a escolheu na busca. */
+  onde_buscar: { fonte: string; olhado_em: string; em_portugues: number | null; em_ingles: number | null } | null;
   leitura: LeituraDaObra;
 }
 
@@ -71,17 +71,19 @@ export interface LeituraDaObra {
   completa: boolean | null;
   /** Quantos capítulos são no original, só quando ainda há os que não chegaram para ela. null = nada a dizer. */
   total_no_original: number | null;
-  /** O último capítulo que ela consegue pegar, traduzindo ou já em português. null = não dá para saber. */
+  /** O último capítulo que ela consegue pegar, no site ou pela busca. null = não dá para saber. */
   ultimo_lancado: number | null;
   /**
-   * Quem disse o último: o site dela ou o lugar onde a obra já existe em português (certos), ela mesma ou o catálogo
-   * (aproximado: costuma estar atrasado).
+   * Quem disse o último: o site dela ou a busca, em português ou em inglês (certos), ela mesma ou o catálogo (aproximado:
+   * costuma estar atrasado).
    */
-  ultimo_de: "site" | "portugues" | "ela" | "catalogo" | null;
+  ultimo_de: "site" | "portugues" | "ingles" | "ela" | "catalogo" | null;
   /** Quantos já saíram depois do último que o app tem. null = não dá para saber. */
   faltam_no_site: number | null;
   /** Dos que ela não leu e o app não tem, quantos já existem em português. */
   em_portugues: number;
+  /** E quantos a busca achou, também em inglês. */
+  para_trazer: number;
   /** Os que já estão no site, mas ele cobra (só os de depois do último que o app tem). */
   trancados: number[];
   /** Quantos já saíram e ela ainda não leu (os do app e os que faltam). */
@@ -329,7 +331,7 @@ export interface CapituloResumo {
    * enquanto ela não fica pronta, a primeira página.
    */
   capa_url: string | null;
-  /** Já veio em português: não tem etapas, e as páginas ficam como vieram. */
+  /** Já veio em português: só perde os anúncios do grupo de tradução. */
   em_portugues: boolean;
   /** O app o mandou para o iPad, ele chegou, e ela ainda não o apagou de lá. */
   no_ipad: boolean;
@@ -343,7 +345,7 @@ export interface EdicaoCapitulo {
   numero?: number;
   /** Vazio ou null tira o título. */
   titulo?: string | null;
-  /** false = não está, e ele vai para a fila. */
+  /** Se mudou, ele vai para a fila: para perder os anúncios ou, com false, para ser traduzido. */
   em_portugues?: boolean;
 }
 
@@ -561,29 +563,46 @@ export interface AdicionadosNaFila {
   adicionados: number;
 }
 
-// ---------- Capítulos que já existem em português ----------
+// ---------- A busca de capítulos ----------
 
-/** Uma obra que existe em português, no lugar de onde os capítulos vêm. */
+/** Os em português chegam quase prontos; os em inglês, o app traduz. */
+export type IdiomaDaBusca = "pt" | "en";
+
+/** Uma obra que a busca achou. */
 export interface ObraLa {
-  id: number;
+  /** O da versão de cada idioma. */
+  ids: number[];
   titulo: string;
   fonte: string;
+  /** Em que há capítulos; o português vem primeiro. */
+  idiomas: IdiomaDaBusca[];
   capa_url: string;
 }
 
-/** GET /api/obras/{id}/em-portugues */
-export interface ObraEmPortugues {
+export interface CapituloLa {
+  numero: number;
+  em_portugues: boolean;
+  no_app: boolean;
+  /** Está a caminho. */
+  pedido: boolean;
+}
+
+/** GET /api/obras/{id}/trazer */
+export interface ObraParaTrazer {
   /** O melhor palpite do nome, para já vir escrito na busca. */
   nome: string;
+  /** Em que o app procura: em inglês, só se é de lá que ele traduz a obra. */
+  idiomas: IdiomaDaBusca[];
   /** null = ela ainda não escolheu qual é. */
   escolhida: ObraLa | null;
-  /** Os que há lá agora, em ordem. `pedido` = está a caminho. */
-  capitulos: { numero: number; no_app: boolean; pedido: boolean }[];
+  /** Os que há lá agora, em ordem. Um que existe nos dois idiomas vem em português. */
+  capitulos: CapituloLa[];
 }
 
 export interface CapituloVindo {
   obra_id: number;
   numero: number;
+  em_portugues: boolean;
   estado: "esperando" | "vindo" | "erro";
   /** Páginas. */
   feitas: number;
@@ -597,11 +616,12 @@ export interface CapituloQueChegou {
   obra_id: number;
   obra_titulo: string;
   numero: number;
+  em_portugues: boolean;
   quando: string;
 }
 
-/** GET /api/em-portugues */
-export interface EmPortugues {
+/** GET /api/trazer */
+export interface Trazendo {
   /** false = falta o programa que busca: nada disto aparece. */
   instalado: boolean;
   /** Na ordem em que vão chegar. */

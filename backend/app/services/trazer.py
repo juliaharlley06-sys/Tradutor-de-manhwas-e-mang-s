@@ -1,5 +1,8 @@
-"""Os capítulos que já existem em português (pipeline/suwayomi.py). Ela escolhe a obra uma vez, pela capa, e marca os capítulos;
-o app traz um de cada vez, em segundo plano. Cada um chega pronto na biblioteca, com uma cópia em CBZ na pasta da obra.
+"""A busca de capítulos (pipeline/suwayomi.py). Ela escolhe a obra uma vez, pela capa, e marca os capítulos; o app traz um de
+cada vez, em segundo plano.
+
+O que já existe em português só perde os anúncios do grupo de tradução (ja_em_portugues.py) e deixa uma cópia em CBZ na pasta
+da obra. O que só existe em inglês entra na fila, para o app traduzir.
 
 O que falta trazer fica no banco (`ATrazer`) e continua quando o app abre de novo. O site só é procurado quando ela pede: o
 app não fica olhando lá sozinho. O que havia lá na última vez fica guardado, e a lista de leitura conta com isso.
@@ -12,7 +15,7 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
@@ -22,14 +25,15 @@ from app.core.db import SessionLocal
 from app.models.tabelas import ATrazer, Capitulo, Obra
 from app.pipeline import sites, suwayomi
 from app.pipeline.importacao import CapituloExtraido, PaginaExtraida, ler_imagem
-from app.pipeline.suwayomi import CapituloLa, NaoAdiantaInsistir, SuwayomiFora
-from app.services import apagados, fila, lista, pasta_automatica, tarefas
+from app.pipeline.suwayomi import CapituloLa, NaoAdiantaInsistir, ObraLa, SuwayomiFora
+from app.services import apagados, capas, catalogo, fila, lista, pasta_automatica, tarefas
 from app.services.capitulos import salvar_capitulo
 
 TENTATIVAS = 3  # por capítulo
 ESPERA_DEPOIS_DE_FALHAR = 20.0  # segundos
 ENTRE_CAPITULOS = 2.0  # segundos, para não pesar no site
 ESPERA_SE_OCUPADO = 2.0  # segundos
+OUTRO_IDIOMA = timedelta(days=7)  # de quanto em quanto tempo ver se a obra chegou ao idioma que faltava
 
 _trava = threading.Lock()
 _rodando = False
@@ -48,27 +52,86 @@ def nome_para_procurar(obra: Obra) -> str:
     return no_catalogo or (sites.nome_no_link(obra.site_url) if obra.site_url else None) or obra.titulo
 
 
-def escolhida(obra: Obra) -> dict | None:
-    """{"id", "endereco", "titulo", "fonte", "capitulos": os números que havia lá, "em": quando ela olhou}"""
-    return json.loads(obra.portugues_json) if obra.portugues_json else None
+def procurar(obra: Obra, nome: str) -> list[list[ObraLa]]:
+    """Cada obra com a versão de cada idioma, a em português primeiro. A que mais parece com o nome vem antes."""
+    versoes: dict[tuple[str, str], list[tuple[int, ObraLa]]] = {}
+    for idioma in lista.idiomas_da_busca(obra):
+        for lugar, la in enumerate(suwayomi.procurar(nome, idioma)):
+            versoes.setdefault((la.fonte, la.endereco), []).append((lugar, la))
+    em_ordem = sorted(versoes.values(), key=lambda achadas: min(lugar for lugar, _la in achadas))
+    return [[la for _lugar, la in achadas] for achadas in em_ordem]
 
 
-def escolher(obra: Obra, id_la: int) -> list[CapituloLa]:
-    la, achados = suwayomi.capitulos(id_la)
-    return _ver(obra, {"id": la.id, "endereco": la.endereco, "titulo": la.titulo, "fonte": la.fonte}, achados)
+def _guardado(obra: Obra, idioma: str) -> dict:
+    """{"id", "endereco", "titulo", "fonte", "capitulos": os números que havia lá, "em": quando ela olhou}. Se a obra não existe
+    nesse idioma, só o `em`."""
+    return json.loads(getattr(obra, lista.BUSCA[idioma]) or "{}")
+
+
+def _guardar(obra: Obra, idioma: str, la: ObraLa | None, achados: Iterable[CapituloLa] = ()) -> None:
+    dados = {"em": datetime.now().isoformat(timespec="seconds")}
+    if la is not None:
+        dados |= {"id": la.id, "endereco": la.endereco, "titulo": la.titulo, "fonte": la.fonte}
+        dados["capitulos"] = [c.numero for c in achados]
+    setattr(obra, lista.BUSCA[idioma], json.dumps(dados, ensure_ascii=False))
+
+
+def escolhida(obra: Obra) -> list[ObraLa]:
+    """A versão de cada idioma, a em português primeiro. Vazia: ela ainda não escolheu."""
+    return [
+        ObraLa(la["id"], la["titulo"], la["endereco"], la["fonte"], idioma)
+        for idioma in lista.idiomas_da_busca(obra)
+        if (la := _guardado(obra, idioma)).get("id") is not None
+    ]
+
+
+def olhou_em(obra: Obra) -> datetime:
+    return max(datetime.fromisoformat(_guardado(obra, la.idioma)["em"]) for la in escolhida(obra))
+
+
+def escolher(obra: Obra, ids: Iterable[int]) -> list[CapituloLa]:
+    """`ids`: o da versão de cada idioma."""
+    versoes = [suwayomi.capitulos(id_) for id_ in ids]
+    for idioma in lista.BUSCA:
+        _guardar(obra, idioma, None)
+    if catalogo.arquivo_da_capa(obra.catalogo_id) is None:
+        try:
+            capas.guardar_original(obra, suwayomi.capa(versoes[0][0].id))
+        except SuwayomiFora:
+            pass
+    return _ver(obra, versoes)
 
 
 def capitulos(obra: Obra) -> list[CapituloLa]:
     """Os que há no site agora."""
-    la = escolhida(obra)
-    return _ver(obra, la, suwayomi.capitulos(la["id"], la["endereco"])[1])
+    _procurar_o_outro_idioma(obra)
+    return _ver(obra, [suwayomi.capitulos(la.id, la.endereco) for la in escolhida(obra)])
 
 
-def _ver(obra: Obra, la: dict, achados: list[CapituloLa]) -> list[CapituloLa]:
-    _vistos[obra.id] = vistos = _um_de_cada(achados)
-    agora = {"capitulos": [c.numero for c in vistos], "em": datetime.now().isoformat(timespec="seconds")}
-    obra.portugues_json = json.dumps(la | agora, ensure_ascii=False)
-    lista.viu_em_portugues(obra)
+def _procurar_o_outro_idioma(obra: Obra) -> None:
+    """Depois que ela a escolheu, a obra pode ter ganhado capítulos no idioma que faltava."""
+    versoes = escolhida(obra)
+    for idioma in set(lista.idiomas_da_busca(obra)) - {la.idioma for la in versoes}:
+        olhado = _guardado(obra, idioma).get("em")
+        if olhado and datetime.now() - datetime.fromisoformat(olhado) < OUTRO_IDIOMA:
+            continue
+        try:
+            achadas = suwayomi.procurar(versoes[0].titulo, idioma)
+        except SuwayomiFora:
+            continue  # fica para a próxima vez
+        mesma = (versoes[0].fonte, versoes[0].endereco)
+        _guardar(obra, idioma, next((la for la in achadas if (la.fonte, la.endereco) == mesma), None))
+
+
+def _ver(obra: Obra, versoes: list[tuple[ObraLa, list[CapituloLa]]]) -> list[CapituloLa]:
+    """Um capítulo que existe nos dois idiomas vem em português: não precisa traduzir."""
+    juntos: dict[float, CapituloLa] = {}
+    for la, achados in sorted(versoes, key=lambda versao: versao[0].idioma == "pt"):
+        um_de_cada = _um_de_cada(achados)
+        _guardar(obra, la.idioma, la, um_de_cada)
+        juntos |= {c.numero: c for c in um_de_cada}
+    _vistos[obra.id] = vistos = [juntos[numero] for numero in sorted(juntos)]
+    lista.viu_na_busca(obra)
     return vistos
 
 
@@ -95,12 +158,12 @@ def pedir(db: Session, obra: Obra, numeros: set[float]) -> int:
         if pedido is None:
             pedido = ATrazer(obra_id=obra.id, numero=c.numero)
             db.add(pedido)
-        pedido.id_la, pedido.endereco, pedido.erro = c.id, c.endereco, None
+        pedido.id_la, pedido.endereco, pedido.idioma, pedido.erro = c.id, c.endereco, c.idioma, None
         quantos += 1
     db.commit()
     for capitulo in obra.capitulos:
         if capitulo.numero in numeros and capitulo.fila_ordem is not None:
-            fila.remover(capitulo.id)  # não precisa mais traduzir
+            fila.remover(capitulo.id)  # o que vem entra no lugar dele
     _garantir_trabalhador()
     return quantos
 
@@ -128,6 +191,7 @@ def estado() -> dict:
             {
                 "obra_id": p.obra_id,
                 "numero": p.numero,
+                "em_portugues": p.idioma == "pt",
                 "estado": "erro" if p.erro else "vindo" if p.id == atual["pedido_id"] else "esperando",
                 "feitas": atual["feitas"] if p.id == atual["pedido_id"] else 0,
                 "paginas": atual["paginas"] if p.id == atual["pedido_id"] else 0,
@@ -174,7 +238,7 @@ def _trabalhar() -> None:
         except SuwayomiFora as erro:
             esperar = _falhou(pedido.id, str(erro))
         except Exception:  # noqa: BLE001  (um capítulo com problema não para os outros)
-            _log.exception("Não consegui trazer um capítulo em português")
+            _log.exception("Não consegui trazer um capítulo")
             esperar = _falhou(pedido.id, "Aconteceu um erro inesperado.")
         finally:
             with _trava:
@@ -214,15 +278,23 @@ def _trazer(pedido: ATrazer) -> None:
         return
     while _ocupado(pedido):
         time.sleep(ESPERA_SE_OCUPADO)
+    em_portugues = pedido.idioma == "pt"
     with SessionLocal() as db:
+        if not em_portugues:
+            db.execute(update(Obra).where(Obra.id == pedido.obra_id, Obra.idioma_original.is_(None)).values(idioma_original="en"))
         capitulo_id = salvar_capitulo(
-            db, pedido.obra_id, pedido.numero, None, CapituloExtraido(paginas, {"estado": "certa"}), em_portugues=True,
+            db, pedido.obra_id, pedido.numero, None, CapituloExtraido(paginas, {"estado": "certa"}), em_portugues,
             substituir=True,
         )
+        if not em_portugues:
+            fila.adicionar([capitulo_id])
         db.execute(delete(ATrazer).where(ATrazer.id == pedido.id))
         db.commit()
-    _chegaram.appendleft({"obra_id": pedido.obra_id, "numero": pedido.numero, "quando": datetime.now()})
-    pasta_automatica.guardar_copia(capitulo_id)
+    _chegaram.appendleft(
+        {"obra_id": pedido.obra_id, "numero": pedido.numero, "em_portugues": em_portugues, "quando": datetime.now()}
+    )
+    if em_portugues:
+        pasta_automatica.guardar_copia(capitulo_id)
 
 
 def _pegar_paginas(pedido: ATrazer) -> list[PaginaExtraida] | None:
