@@ -20,7 +20,6 @@ import os
 import re
 import secrets
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -34,6 +33,7 @@ from typing import TypeVar
 import httpx
 
 from app.core.config import DATA_DIR, MODELOS_DIR
+from app.core.programas import porta_livre, prender_ao_app, soltar
 from app.pipeline.importacao import ErroImportacao
 
 MARCA = "ia2"  # quem traduziu (Bloco.motor_traducao). Muda quando entra um modelo melhor: o app refaz o antigo.
@@ -244,51 +244,6 @@ def apagar_modelos_antigos() -> None:
             registro.info("Apaguei o modelo antigo %s", nome)
 
 
-def _prender_ao_app(processo: subprocess.Popen):
-    """Windows: o programa do modelo fecha junto com o app, mesmo se o app cair (senão ele ficaria
-    escondido, segurando a memória da placa). Devolve o "job", que precisa ficar vivo."""
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        class Basico(ctypes.Structure):
-            _fields_ = [
-                ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
-                ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
-                ("SchedulingClass", wintypes.DWORD),
-            ]
-
-        class Estendido(ctypes.Structure):
-            _fields_ = [
-                ("Basico", Basico), ("Io", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
-                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
-                ("PeakJobMemoryUsed", ctypes.c_size_t),
-            ]
-
-        k = ctypes.WinDLL("kernel32", use_last_error=True)
-        k.CreateJobObjectW.restype = wintypes.HANDLE
-        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-        k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        job = k.CreateJobObjectW(None, None)
-        limites = Estendido()
-        limites.Basico.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        k.SetInformationJobObject(job, 9, ctypes.byref(limites), ctypes.sizeof(limites))
-        k.AssignProcessToJobObject(job, wintypes.HANDLE(int(processo._handle)))
-        return job
-    except Exception:  # noqa: BLE001 — é só uma garantia a mais; `descarregar` fecha o programa
-        registro.exception("Não consegui prender o tradutor ao app")
-        return None
-
-
-def _porta_livre() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 _FALHAS = (httpx.HTTPError, json.JSONDecodeError, KeyError, IndexError, TypeError)
 
 
@@ -362,7 +317,7 @@ class TradutorIA:
         self._ligar_ate_conseguir(_na_placa(self._camadas - MENOS_CAMADAS))
 
     def _ligar(self, placa: str | None, camadas: int) -> bool:
-        porta, senha = _porta_livre(), secrets.token_hex(16)
+        porta, senha = porta_livre(), secrets.token_hex(16)
         comando = [
             str(MOTOR), "-m", str(MODELO), "--host", "127.0.0.1", "--port", str(porta),
             "-c", str(CONTEXTO), "-np", "1", "--jinja", "--skip-chat-parsing", "--offline",
@@ -386,7 +341,7 @@ class TradutorIA:
             except OSError:
                 registro.exception("O tradutor não abriu")
                 return False
-        self._job = _prender_ao_app(self._processo)
+        self._job = prender_ao_app(self._processo)
         # trust_env=False: um proxy do sistema não pode ficar no meio de uma conversa local.
         self._cliente = httpx.Client(
             base_url=f"http://127.0.0.1:{porta}", headers={"Authorization": f"Bearer {senha}"}, timeout=600,
@@ -412,11 +367,7 @@ class TradutorIA:
                 self._processo.wait(10)
             except subprocess.TimeoutExpired:
                 self._processo.kill()
-        if self._job:
-            import ctypes
-            from ctypes import wintypes
-
-            ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(self._job))
+        soltar(self._job)
         self._processo = self._job = self._cliente = None
 
     def traduzir_juntas(self, textos: Sequence[str], antes: Sequence[tuple[str, str]] = ()) -> list[str]:

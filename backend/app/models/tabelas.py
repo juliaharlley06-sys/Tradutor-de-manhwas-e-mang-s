@@ -50,6 +50,7 @@ class Obra(Base):
     nota: Mapped[int | None] = mapped_column(Integer, nullable=True)  # as estrelas dela, de 0 a 5
     # A pasta da obra na pasta automática (ver services/pasta_automatica.py).
     pasta_nome: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    portugues_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # ver services/em_portugues.py
 
     capitulos: Mapped[list["Capitulo"]] = relationship(
         back_populates="obra",
@@ -116,6 +117,7 @@ class Capitulo(Base):
     # Quando ela o baixou para ler, ou o app o pôs no iPad dela.
     baixado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ordem_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # ver services/ordem_paginas.py
+    em_portugues: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # ver services/ja_em_portugues.py
 
     obra: Mapped[Obra] = relationship(back_populates="capitulos")
     paginas: Mapped[list["Pagina"]] = relationship(
@@ -139,6 +141,20 @@ class NoIpad(Base):
     tamanho: Mapped[int] = mapped_column(Integer)
     versao: Mapped[str] = mapped_column(String(40))
     sumiu: Mapped[bool] = mapped_column(Boolean, default=False)  # ela o apagou no iPad
+
+
+class ATrazer(Base):
+    """Um capítulo em português que ela pediu e ainda não chegou (ver services/em_portugues.py)."""
+
+    __tablename__ = "a_trazer"
+    __table_args__ = (UniqueConstraint("obra_id", "numero"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id", ondelete="CASCADE"))
+    numero: Mapped[float] = mapped_column(Float)
+    id_la: Mapped[int] = mapped_column(Integer)  # no Suwayomi
+    endereco: Mapped[str] = mapped_column(String(1000))  # no site: confere se ainda é o mesmo capítulo
+    erro: Mapped[str | None] = mapped_column(String(300), nullable=True)  # None = ainda vai ser trazido
 
 
 class Pagina(Base):

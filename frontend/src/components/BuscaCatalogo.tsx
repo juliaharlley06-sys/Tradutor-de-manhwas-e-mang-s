@@ -5,10 +5,8 @@ import { useObras, useProcurarNoCatalogo } from "../api/consultas";
 import type { ObraDoCatalogo } from "../api/tipos";
 import { useParouDeEscrever } from "../utils/useParouDeEscrever";
 import { Botao } from "./Botao";
-import { Capa } from "./Capa";
 import { IconeSair } from "./Icones";
-
-const PRATELEIRA = "grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-6";
+import { CapaNaPrateleira, Prateleira, PrateleiraEsqueleto } from "./Prateleira";
 
 /** "Manhwa · 2022" */
 export const tipoEAno = (obra: ObraDoCatalogo) => [obra.tipo, obra.ano].filter(Boolean).join(" · ");
@@ -59,15 +57,7 @@ function Resultado({
         <p role="status" className="sr-only">
           Procurando {limpo}…
         </p>
-        <ul aria-hidden="true" className={PRATELEIRA}>
-          {Array.from({ length: 6 }, (_, i) => (
-            <li key={i}>
-              <div className="aspect-[3/4] rounded-miniatura bg-rosa-bebe motion-safe:animate-brilho" />
-              <div className="mt-2 h-3 w-4/5 rounded-full bg-rosa-bebe motion-safe:animate-brilho" />
-              <div className="mt-1.5 mb-5 h-2.5 w-3/5 rounded-full bg-rosa-bebe/80 motion-safe:animate-brilho" />
-            </li>
-          ))}
-        </ul>
+        <PrateleiraEsqueleto />
       </>
     );
   }
@@ -105,33 +95,21 @@ function Resultado({
       <p role="status" className="sr-only">
         {achadas.length === 1 ? "Achei 1 obra." : `Achei ${achadas.length} obras.`}
       </p>
-      <ul className={PRATELEIRA}>
+      <Prateleira>
         {achadas.map((obra) => (
-          <li key={obra.serie_id}>
-            <button
-              type="button"
-              onClick={() => aoEscolher(obra)}
-              disabled={ocupado}
-              title={obra.titulo}
-              className="group block w-full rounded-miniatura text-left disabled:cursor-wait disabled:opacity-60"
-            >
-              <span className="relative block aspect-[3/4] overflow-hidden rounded-miniatura border border-borda bg-rosa-bebe shadow-suave transition-[transform,box-shadow,border-color] duration-200 group-enabled:group-hover:-translate-y-1 group-enabled:group-hover:border-rosa-escuro group-enabled:group-hover:shadow-elevada">
-                <Capa url={obra.capa_url} alt="" className="size-full" enquadramento="centro" tamanhoIcone={22} />
-                {obra.adulta && (
-                  <span className="absolute top-1.5 right-1.5 rounded-full bg-white/90 px-1.5 py-px text-[0.68rem] font-medium text-espresso">
-                    18+
-                  </span>
-                )}
-              </span>
-              <span className="mt-2 line-clamp-3 text-[0.82rem] leading-snug font-medium text-espresso group-enabled:group-hover:text-rosa-escuro-forte">
-                {obra.titulo}
-              </span>
-              <span className="mt-0.5 block text-xs text-cacau">{tipoEAno(obra)}</span>
-              {naLista.has(obra.url) && <span className="mt-0.5 block text-xs text-rosa-escuro">já na sua lista</span>}
-            </button>
-          </li>
+          <CapaNaPrateleira
+            key={obra.serie_id}
+            titulo={obra.titulo}
+            capaUrl={obra.capa_url}
+            selo={obra.adulta ? "18+" : undefined}
+            ocupado={ocupado}
+            aoEscolher={() => aoEscolher(obra)}
+          >
+            <span className="mt-0.5 block text-xs text-cacau">{tipoEAno(obra)}</span>
+            {naLista.has(obra.url) && <span className="mt-0.5 block text-xs text-rosa-escuro">já na sua lista</span>}
+          </CapaNaPrateleira>
         ))}
-      </ul>
+      </Prateleira>
     </>
   );
 }

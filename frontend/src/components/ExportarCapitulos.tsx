@@ -13,6 +13,7 @@ import { Botao } from "./Botao";
 import { Dialogo, RodapeDialogo } from "./Dialogo";
 import { Carregando } from "./Estados";
 import { IconeBaixar } from "./Icones";
+import { ListaParaMarcar } from "./ListaParaMarcar";
 import { Mascote } from "./Mascote";
 
 /** Todas as páginas da história têm a tradução colocada. */
@@ -311,7 +312,7 @@ function ResumoCapitulo({ capitulo }: { capitulo: CapituloResumo }) {
   );
 }
 
-/** Lista de capítulos com caixinhas, e os atalhos "Só os novos", "Todos", "Só os prontos" e "Nenhum". */
+/** Os capítulos para marcar, com os atalhos "Só os novos", "Todos", "Só os prontos" e "Nenhum". */
 function EscolhaCapitulos({
   capitulos,
   marcados,
@@ -326,87 +327,34 @@ function EscolhaCapitulos({
   novos: Set<number>;
   prontos: number[];
 }) {
-  const idTitulo = useId();
-  // Numa obra comprida, os marcados podem estar lá embaixo: a lista já abre neles.
-  const lista = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    const primeiro = lista.current?.querySelector<HTMLElement>("li:has(:checked)");
-    if (lista.current && primeiro) lista.current.scrollTop = primeiro.offsetTop - 4;
-  }, []);
-  const quantos = capitulos.filter((c) => marcados.has(c.id)).length;
-  const alternar = (id: number, marcar: boolean) => {
-    const novos = new Set(marcados);
-    if (marcar) novos.add(id);
-    else novos.delete(id);
-    aoMarcar(novos);
-  };
-  const atalho =
-    "rounded-full px-2.5 py-1 text-xs font-medium text-rosa-escuro transition-colors hover:bg-rosa-bebe disabled:cursor-not-allowed disabled:text-cacau/50 disabled:hover:bg-transparent";
-
   return (
-    <div className="mt-5 min-w-0" role="group" aria-labelledby={idTitulo}>
-      <div className="mb-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-        <p id={idTitulo} className="text-sm font-medium text-espresso">
-          Capítulos{" "}
-          <span className="font-normal text-cacau tabular-nums">
-            ({quantos} de {capitulos.length})
-          </span>
-        </p>
-        <div className="flex flex-wrap items-center gap-0.5" role="group" aria-label="Marcar capítulos">
-          {novos.size > 0 && (
-            <button type="button" className={atalho} onClick={() => aoMarcar(new Set(novos))}>
-              Só os novos
-            </button>
-          )}
-          <button type="button" className={atalho} onClick={() => aoMarcar(new Set(capitulos.map((c) => c.id)))}>
-            Todos
-          </button>
-          <button
-            type="button"
-            className={atalho}
-            disabled={prontos.length === 0}
-            title={prontos.length === 0 ? "Nenhum capítulo está todo traduzido ainda." : undefined}
-            onClick={() => aoMarcar(new Set(prontos))}
-          >
-            Só os prontos
-          </button>
-          <button type="button" className={atalho} onClick={() => aoMarcar(new Set())}>
-            Nenhum
-          </button>
-        </div>
-      </div>
-
-      {prontos.length === 0 && quantos === 0 && (
+    <ListaParaMarcar
+      itens={capitulos.map((capitulo) => ({
+        chave: capitulo.id,
+        conteudo: (
+          <>
+            <span className="font-medium">Capítulo {formatarNumero(capitulo.numero)}</span>
+            {capitulo.titulo && <span className="text-cacau"> · {capitulo.titulo}</span>}
+            <span className="ml-2 text-xs text-cacau">{plural(capitulo.total_paginas, "página", "páginas")}</span>
+            {novos.has(capitulo.id) && <span className="ml-2 text-xs font-medium text-rosa-escuro">novo</span>}
+          </>
+        ),
+        selo: <SeloTraducao capitulo={capitulo} />,
+      }))}
+      marcados={marcados}
+      aoMarcar={aoMarcar}
+      atalhos={[
+        ...(novos.size > 0 ? [{ rotulo: "Só os novos", chaves: [...novos] }] : []),
+        { rotulo: "Todos", chaves: capitulos.map((c) => c.id) },
+        { rotulo: "Só os prontos", chaves: prontos, semNenhum: "Nenhum capítulo está todo traduzido ainda." },
+      ]}
+    >
+      {prontos.length === 0 && marcados.size === 0 && (
         <p className="mb-2 text-[0.8rem] leading-relaxed text-cacau">
           Nenhum capítulo está todo traduzido ainda. Marque os que quiser baixar mesmo assim.
         </p>
       )}
-
-      <ul
-        ref={lista}
-        className="relative max-h-64 divide-y divide-borda overflow-y-auto rounded-2xl border border-borda bg-white"
-      >
-        {capitulos.map((capitulo) => (
-          <li key={capitulo.id}>
-            <label className="flex cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-rosa-bebe/40">
-              <input
-                type="checkbox"
-                checked={marcados.has(capitulo.id)}
-                onChange={(e) => alternar(capitulo.id, e.target.checked)}
-                className="size-[1.15rem] shrink-0 cursor-pointer accent-rosa-escuro"
-              />
-              <span className="min-w-0 flex-1 truncate text-sm text-espresso">
-                <span className="font-medium">Capítulo {formatarNumero(capitulo.numero)}</span>
-                {capitulo.titulo && <span className="text-cacau"> · {capitulo.titulo}</span>}
-                <span className="ml-2 text-xs text-cacau">{plural(capitulo.total_paginas, "página", "páginas")}</span>
-                {novos.has(capitulo.id) && <span className="ml-2 text-xs font-medium text-rosa-escuro">novo</span>}
-              </span>
-              <SeloTraducao capitulo={capitulo} />
-            </label>
-          </li>
-        ))}
-      </ul>
-    </div>
+    </ListaParaMarcar>
   );
 }
 

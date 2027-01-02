@@ -33,6 +33,7 @@ class CapituloAtualizar(BaseModel):
 
     numero: float | None = Field(default=None, ge=0, le=100000)
     titulo: str | None = Field(default=None, max_length=300)
+    em_portugues: bool | None = None  # as páginas já estão em português (False: não estão, e ele vai para a fila)
 
 
 # ---------- A lista de leitura ----------
@@ -113,10 +114,11 @@ class LeituraOut(BaseModel):
     ultimo_no_app: float | None
     faltando: list[Faixa]  # buracos no meio
     completa: bool | None  # no original; None = não dá para saber
-    total_no_original: float | None  # quantos são no original, só quando ainda faltam sair em inglês
-    ultimo_lancado: float | None  # no site dela ou, se o app não pode olhar lá, em inglês; None = não dá para saber
-    ultimo_de: Literal["site", "catalogo", "ela"] | None  # quem disse; o catálogo costuma atrasar
+    total_no_original: float | None  # quantos são no original, só quando ainda há os que não chegaram para ela
+    ultimo_lancado: float | None  # que ela consegue pegar, traduzindo ou já em português; None = não dá para saber
+    ultimo_de: Literal["site", "portugues", "catalogo", "ela"] | None  # quem disse; o catálogo costuma atrasar
     faltam_no_site: int | None  # os que já saíram, depois do último que o app tem
+    em_portugues: int  # dos que ela não leu e o app não tem, quantos já existem em português
     trancados: list[float]  # estão no site, que cobra por eles (só os de depois do último que o app tem)
     faltam_ler: int  # todos os que já saíram e ela não leu
     novidade: Faixa | None  # saíram e ela ainda não sabe
@@ -145,6 +147,14 @@ class ObraDoCatalogo(BaseModel):
     capa_url: str | None
 
 
+class OndeEmPortugues(BaseModel):
+    """De onde vêm os capítulos já em português de uma obra, e o que havia lá na última vez em que ela olhou."""
+
+    fonte: str
+    olhado_em: datetime
+    ultimo: float | None  # None = não havia nenhum
+
+
 class ObraResumo(BaseModel):
     """Obra como aparece na biblioteca."""
 
@@ -156,6 +166,7 @@ class ObraResumo(BaseModel):
     capa_url: str | None  # a capa escolhida; senão a automática do primeiro capítulo
     capa_personalizada: bool = False  # True = a usuária escolheu a capa (dá para voltar à automática)
     nota: int | None  # de 0 a 5 estrelas; None = ela ainda não deu
+    em_portugues: OndeEmPortugues | None  # None = ela ainda não a escolheu lá (ou falta o Suwayomi)
     leitura: LeituraOut
 
 
@@ -172,6 +183,7 @@ class CapituloResumo(BaseModel):
     textos_para_conferir: int  # traduções com alerta "Conferir" ainda não conferidas
     segundos_estimados: int = 0  # quanto falta para o capítulo ficar pronto (0 = pronto)
     capa_url: str | None
+    em_portugues: bool  # já veio assim: não tem textos, e as páginas ficam como vieram
     no_ipad: bool  # o app o mandou, ele chegou, e ela ainda não o apagou
     ordem: OrdemOut | None  # das páginas; None = nada diz se está certa
     criado_em: datetime
@@ -275,6 +287,7 @@ class ImportarPorLink(BaseModel):
     urls: list[str] = Field(min_length=1)
     numero: float | None = None
     titulo: str | None = None
+    em_portugues: bool = False  # False = o app vê sozinho, quando lê o texto
 
 
 class TarefaCriada(BaseModel):
@@ -579,3 +592,56 @@ class NoIpadOut(BaseModel):
 class NoIpadAtualizar(BaseModel):
     formato: Literal["cbz", "pdf"] | None = None
     espaco: int | None = Field(default=None, ge=100_000_000, le=1_000_000_000_000)
+
+
+# ---------- Capítulos que já existem em português ----------
+
+class ObraLa(BaseModel):
+    """Uma obra que existe em português, na fonte de onde ela vem (ver services/em_portugues.py)."""
+
+    id: int
+    titulo: str
+    fonte: str
+    capa_url: str
+
+
+class CapituloLa(BaseModel):
+    numero: float
+    no_app: bool  # traduzido pelo app ou já em português
+    pedido: bool  # está a caminho
+
+
+class ObraEmPortugues(BaseModel):
+    nome: str  # para procurar
+    escolhida: ObraLa | None
+    capitulos: list[CapituloLa]
+
+
+class EscolherEmPortugues(BaseModel):
+    id: int
+
+
+class TrazerEmPortugues(BaseModel):
+    numeros: list[float] = Field(min_length=1, max_length=5000)
+
+
+class CapituloVindo(BaseModel):
+    obra_id: int
+    numero: float
+    estado: Literal["esperando", "vindo", "erro"]
+    feitas: int  # páginas
+    paginas: int  # 0 = ainda não se sabe
+    mensagem: str | None  # do erro
+
+
+class CapituloQueChegou(BaseModel):
+    obra_id: int
+    obra_titulo: str
+    numero: float
+    quando: datetime
+
+
+class EmPortugues(BaseModel):
+    instalado: bool  # sem o Suwayomi, nada disto aparece na tela
+    pedidos: list[CapituloVindo]
+    chegaram: list[CapituloQueChegou]  # desde que o app abriu, do mais novo para o mais antigo

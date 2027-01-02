@@ -13,6 +13,7 @@ import type {
   Download,
   EdicaoCapitulo,
   EdicaoNota,
+  EmPortugues,
   Fila,
   FormatoExportacao,
   GlossarioDaObra,
@@ -22,6 +23,8 @@ import type {
   NotaDoDiario,
   ObraDetalhe,
   ObraDoCatalogo,
+  ObraEmPortugues,
+  ObraLa,
   ObraResumo,
   OlhadaNosSites,
   Opcoes,
@@ -267,6 +270,8 @@ export interface OpcoesImportacao {
   arquivos: ArquivoParaEnviar[];
   numero?: number;
   titulo?: string;
+  /** Fica pronto na hora, com as páginas como vieram. */
+  emPortugues?: boolean;
   /** Chamado durante o envio, com um valor de 0 a 1. */
   aoProgredir?: (fracao: number) => void;
   /** Chamado quando o envio termina e o servidor começa a organizar as páginas. */
@@ -280,7 +285,7 @@ export interface OpcoesImportacao {
  */
 export function importarCapitulo(
   obraId: number,
-  { arquivos, numero, titulo, aoProgredir, aoEnviar, sinal }: OpcoesImportacao,
+  { arquivos, numero, titulo, emPortugues, aoProgredir, aoEnviar, sinal }: OpcoesImportacao,
 ): Promise<CapituloResumo> {
   const formulario = new FormData();
   for (const { arquivo, caminho } of arquivos) {
@@ -288,6 +293,7 @@ export function importarCapitulo(
   }
   if (numero !== undefined) formulario.append("numero", String(numero));
   if (titulo) formulario.append("titulo", titulo);
+  if (emPortugues) formulario.append("em_portugues", "true");
 
   return new Promise((resolver, rejeitar) => {
     const xhr = new XMLHttpRequest();
@@ -390,6 +396,30 @@ export async function acompanharTarefa(
     await esperar(intervaloMs, sinal);
   }
 }
+
+// ---------- Capítulos que já existem em português ----------
+// 503 = não deu para procurar lá (a mensagem diz por quê).
+
+/** O que está vindo, o que não deu certo e o que chegou. */
+export const verEmPortugues = () => requisitar<EmPortugues>("/api/em-portugues");
+
+export const procurarEmPortugues = (nome: string) =>
+  requisitar<ObraLa[]>(`/api/em-portugues/procurar?${new URLSearchParams({ nome })}`);
+
+/** A que ela escolheu e os capítulos que há lá agora. Antes de escolher, só o nome para procurar. */
+export const buscarObraEmPortugues = (obraId: number) =>
+  requisitar<ObraEmPortugues>(`/api/obras/${obraId}/em-portugues`);
+
+export const escolherEmPortugues = (obraId: number, id: number) =>
+  enviarJson<ObraEmPortugues>(`/api/obras/${obraId}/em-portugues`, "PUT", { id });
+
+/** O servidor traz um de cada vez. Um que já está no app dá lugar ao que vem. */
+export const trazerEmPortugues = (obraId: number, numeros: number[]) =>
+  enviarJson<EmPortugues>(`/api/obras/${obraId}/em-portugues/trazer`, "POST", { numeros });
+
+/** Desiste dos que ainda não chegaram desta obra. */
+export const pararEmPortugues = (obraId: number) =>
+  requisitar<EmPortugues>(`/api/obras/${obraId}/em-portugues/trazer`, { method: "DELETE" });
 
 // ---------- Leitura do texto (OCR) ----------
 

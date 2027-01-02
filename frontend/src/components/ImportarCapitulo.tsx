@@ -21,7 +21,7 @@ import { Mascote } from "./Mascote";
 import { ImportarVarios } from "./ImportarVarios";
 import { OpcaoProcessar } from "./OpcaoProcessar";
 
-const ACCEPT = ".cbz,.zip,.pdf,.png,.jpg,.jpeg,.webp,.html,.htm";
+const ACCEPT = ".cbz,.zip,.pdf,.png,.jpg,.jpeg,.webp,.avif,.html,.htm";
 
 type Modo = "arquivo" | "link" | "lote";
 type Fase = "escolhendo" | "enviando" | "organizando" | "baixando" | "concluido";
@@ -77,8 +77,10 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, capitulos, aoImportar, a
   const [concluido, setConcluido] = useState<{ capituloId: number; aviso: string } | null>(null);
   const [erroNumero, setErroNumero] = useState<string | null>(null);
   const [erroLinks, setErroLinks] = useState<string | null>(null);
+  const [emPortugues, setEmPortugues] = useState(false);
   // "Já processar depois de importar" vem marcado; sem idioma na obra, pergunta junto.
-  const [processarDepois, setProcessarDepois] = useState(true);
+  const [processar, setProcessar] = useState(true);
+  const processarDepois = processar && !emPortugues;
   const [idiomaProcessar, setIdiomaProcessar] = useState<Idioma | null>(null);
   const [erroIdioma, setErroIdioma] = useState<string | null>(null);
   const controle = useRef<AbortController | null>(null);
@@ -149,6 +151,7 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, capitulos, aoImportar, a
         arquivos: selecao.arquivos,
         numero: valorNumero ?? undefined,
         titulo: titulo.trim() || undefined,
+        emPortugues,
         aoProgredir: setProgresso,
         aoEnviar: () => setFase("organizando"),
         sinal: ctrl.signal,
@@ -181,6 +184,7 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, capitulos, aoImportar, a
         urls,
         numero: valorNumero,
         titulo: titulo.trim() || null,
+        em_portugues: emPortugues,
       });
       if (ctrl.signal.aborted) {
         continuarSemJanela(tarefa_id);
@@ -338,9 +342,11 @@ function JanelaImportar({ aoFechar, obraId, idiomaObra, capitulos, aoImportar, a
             )}
 
             <OpcaoProcessar
-              marcado={processarDepois}
+              emPortugues={emPortugues}
+              aoMarcarEmPortugues={setEmPortugues}
+              marcado={processar}
               aoMarcar={(v) => {
-                setProcessarDepois(v);
+                setProcessar(v);
                 setErroIdioma(null);
               }}
               pedirIdioma={!idiomaObra}

@@ -1,7 +1,8 @@
 """O botão único "Processar capítulo": ler o texto → traduzir → limpar → colocar a tradução,
 numa tarefa só. (Exportar é um botão separado.)
 
-Cada etapa pula o que já está feito, então rodar de novo continua de onde parou.
+Cada etapa pula o que já está feito, então rodar de novo continua de onde parou. Se a leitura descobre que o capítulo já
+está em português, ele fica pronto ali mesmo.
 
 Uma etapa por vez no computador inteiro: cada uma carrega um modelo grande, e a máquina tem 8 GB. O capítulo que a
 usuária manda processar na hora (ou acabou de importar) passa na frente da fila assim que a etapa atual termina.
@@ -85,7 +86,7 @@ def _pendente(capitulo_id: int) -> dict[str, float]:
             select(Capitulo).where(Capitulo.id == capitulo_id)
             .options(selectinload(Capitulo.paginas).selectinload(Pagina.blocos))
         )
-        return tempo.pendente(capitulo) if capitulo else dict.fromkeys((*tempo.ETAPAS, "novas"), 0.0)
+        return tempo.pendente(capitulo) if capitulo else tempo.NADA
 
 
 def _medir_textos_por_megapixel(capitulo_id: int, antes: dict[str, float]) -> None:
@@ -108,12 +109,16 @@ def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, na_frente:
         lambda: limpar_capitulo(tarefa_id, capitulo_id, refazer=False),
         lambda: colocar_traducao(tarefa_id, capitulo_id, refazer=False),
     ]
+    fim = "Pronto! O capítulo foi processado."
     for numero, (nome, qual, etapa) in enumerate(zip(PASSOS, tempo.ETAPAS, etapas, strict=True), start=1):
         tarefas.atualizar(tarefa_id, passo=numero, nome_passo=nome, etapa="Começando…", feito=0, total=None)
         with minha_vez(tarefa_id, na_frente):
             antes = _pendente(capitulo_id)
             # Mede quanto a etapa levou, para o tempo estimado ficar certo neste computador.
-            tempo.medir(qual, antes[qual], etapa)
+            ja_em_portugues = tempo.medir(qual, antes[qual], etapa)
+        if ja_em_portugues:
+            fim = "Pronto! Este capítulo já estava em português."
+            break
         if qual == "leitura":
             _medir_textos_por_megapixel(capitulo_id, antes)
 
@@ -123,7 +128,7 @@ def processar_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, na_frente:
     tarefas.atualizar(
         tarefa_id,
         estado="concluida",
-        etapa="Pronto! O capítulo foi processado.",
+        etapa=fim,
         aviso=" ".join(andamento["avisos"]) or None,
         resultados=resumo,
         feito=len(PASSOS),

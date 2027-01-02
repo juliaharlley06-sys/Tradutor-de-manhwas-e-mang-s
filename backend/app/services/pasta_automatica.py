@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.arquivos import pasta_do_app
 from app.core.db import SessionLocal
-from app.models.tabelas import Obra
+from app.models.tabelas import Capitulo, Obra
 from app.pipeline import sites
 from app.pipeline.importacao import (
     EXTENSOES_ARQUIVO,
@@ -35,8 +35,8 @@ from app.pipeline.importacao import (
 )
 from app.pipeline.lote import planejar
 from app.services import configuracoes, fila, lista, meus_sites, tarefas
-from app.services.capitulos import NumeroRepetido, numeros_ocupados, salvar_capitulo
-from app.services.exportacao import nome_de_arquivo
+from app.services.capitulos import NumeroRepetido, formatar_numero, numeros_ocupados, salvar_capitulo
+from app.services.exportacao import montar_cbz, nome_de_arquivo, preparar
 
 JA_NO_APP = "Já no app"
 INTERVALO = 4.0  # segundos entre uma olhada e outra
@@ -260,10 +260,16 @@ def _importar(obra_id: int, item: Path, numero: float) -> int:
     return capitulo_id
 
 
-def _guardar_original(pasta: Path, item: Path) -> bool:
-    destino, vez = pasta / JA_NO_APP / item.name, 2
+def _lugar_livre(pasta: Path, nome: str) -> Path:
+    destino, vez = pasta / JA_NO_APP / nome, 2
+    primeiro = destino
     while destino.exists():
-        destino, vez = pasta / JA_NO_APP / f"{item.stem} ({vez}){item.suffix}", vez + 1
+        destino, vez = primeiro.with_name(f"{primeiro.stem} ({vez}){primeiro.suffix}"), vez + 1
+    return destino
+
+
+def _guardar_original(pasta: Path, item: Path) -> bool:
+    destino = _lugar_livre(pasta, item.name)
     salva = _pagina_salva(item)
     try:
         destino.parent.mkdir(exist_ok=True)
@@ -281,6 +287,18 @@ def _guardar_original(pasta: Path, item: Path) -> bool:
         except OSError:
             break
     return True
+
+
+def guardar_copia(capitulo_id: int) -> None:
+    """Um capítulo que o próprio app trouxe também fica na pasta da obra, como os que ela põe lá."""
+    try:
+        with _trava, SessionLocal() as db:
+            capitulo = db.get(Capitulo, capitulo_id)
+            destino = _lugar_livre(pasta_da_obra(db, capitulo.obra), f"Capítulo {formatar_numero(capitulo.numero)}.cbz")
+            destino.parent.mkdir(exist_ok=True)
+            destino.write_bytes(montar_cbz(preparar(capitulo)))
+    except OSError:  # no app ele já está
+        _log.exception("Não consegui guardar a cópia de um capítulo na pasta da obra")
 
 
 # ---------- Para a tela ----------

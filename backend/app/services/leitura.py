@@ -11,11 +11,12 @@ from app.core.texto import plural
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.models.tabelas import Bloco, Capitulo, Pagina
+from app.pipeline import ja_em_portugues
 from app.pipeline.importacao import ErroImportacao
 from app.pipeline.ocr import IDIOMAS, REGRA_LEITURA, BlocoDetectado, leitor
 from app.pipeline.ordem_leitura import e_manga, e_tira, ordenar
 from app.services import tarefas
-from app.services.capitulos import falta_ler
+from app.services.capitulos import falta_ler, usuaria_mexeu
 
 
 def _linhas_para_json(bloco: BlocoDetectado) -> str:
@@ -75,11 +76,14 @@ def renumerar_blocos(db: Session, pagina_id: int, idioma: str | None) -> None:
         bloco.ordem = posicao
 
 
-def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -> None:
+def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -> bool:
     """Lê o texto de todas as páginas do capítulo (pulando as já lidas, se refazer=False, e as
     páginas repetidas). As lidas antes de a leitura melhorar são lidas de novo. No fim, confere a ordem das páginas e tira
-    as que não são da história."""
+    as que não são da história.
+
+    Devolve se o capítulo já está em português: aí a leitura para no meio, e ele fica pronto como veio."""
     from app.services import ordem_paginas
+    from app.services.ja_em_portugues import deixar_pronto
     from app.services.propaganda import aprender_grupo, marcar_propaganda, tirar_as_das_pontas, tirar_paginas_do_grupo
 
     with SessionLocal() as db:
@@ -104,6 +108,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
         ]
         total = len(capitulo.paginas)
         propagandas = sum(1 for p in capitulo.paginas if p.propaganda)
+        pode_estar_em_portugues = capitulo.em_portugues is None and not any(usuaria_mexeu(p) for p in capitulo.paginas)
     pulei = (
         f" Pulei {plural(propagandas, 'página que não é da história', 'páginas que não são da história')}."
         if propagandas
@@ -118,7 +123,7 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
             feito=total,
             total=total,
         )
-        return
+        return False
 
     if not leitor.trava.acquire(blocking=False):
         tarefas.atualizar(tarefa_id, etapa="Esperando outra leitura terminar…")
@@ -129,7 +134,8 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
         )
         leitor.preparar(idioma)
 
-        textos_encontrados = 0
+        textos: list[str] = []
+        em_portugues = False
         for posicao, (pagina_id, arquivo) in enumerate(paginas, start=1):
             tarefas.atualizar(
                 tarefa_id,
@@ -151,9 +157,22 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
                 pagina.regra_leitura = REGRA_LEITURA
                 marcar_limpeza_desatualizada(pagina)
                 db.commit()
-            textos_encontrados += len(detectados)
+            textos += [detectado.texto for detectado in detectados]
+            if em_portugues := pode_estar_em_portugues and ja_em_portugues.parece(textos):
+                break
     finally:
         leitor.trava.release()
+    if em_portugues:
+        deixar_pronto(capitulo_id)
+        tarefas.atualizar(
+            tarefa_id,
+            estado="concluida",
+            etapa="Pronto! Este capítulo já está em português: as páginas ficam como vieram.",
+            feito=total,
+            total=total,
+            capitulo_id=capitulo_id,
+        )
+        return True
     tarefas.atualizar(tarefa_id, etapa="Conferindo a ordem das páginas…")
     aprender_grupo(obra_id)
     tiradas = tirar_paginas_do_grupo(capitulo_id)
@@ -165,9 +184,10 @@ def ler_capitulo(tarefa_id: str, capitulo_id: int, idioma: str, refazer: bool) -
     tarefas.atualizar(
         tarefa_id,
         estado="concluida",
-        etapa=f"Pronto! Encontrei {plural(textos_encontrados, 'texto', 'textos')} em "
+        etapa=f"Pronto! Encontrei {plural(len(textos), 'texto', 'textos')} em "
         f"{plural(len(paginas), 'página', 'páginas')}.{pulei}",
         feito=len(paginas),
         total=len(paginas),
         capitulo_id=capitulo_id,
     )
+    return False

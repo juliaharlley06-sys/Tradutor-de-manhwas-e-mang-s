@@ -89,9 +89,8 @@ def _repetidas_no_capitulo(db: Session, obra_id: int) -> set[int]:
     return tirar
 
 
-def _tirar(db: Session, pagina: Pagina) -> None:
-    """A página sai do capítulo: perde os textos lidos e as versões limpa/traduzida (o original nunca muda) e
-    passa a contar como pronta."""
+def deixar_como_veio(db: Session, pagina: Pagina) -> None:
+    """A página perde os textos lidos e as versões limpa/traduzida (o original nunca muda) e passa a contar como pronta."""
     for bloco in list(pagina.blocos):
         db.delete(bloco)
     for arquivo in (pagina.arquivo_limpo, pagina.arquivo_traduzido):
@@ -105,6 +104,11 @@ def _tirar(db: Session, pagina: Pagina) -> None:
     pagina.insercao_feita_em = agora
     pagina.limpeza_desatualizada = False
     pagina.insercao_desatualizada = False
+
+
+def _tirar(db: Session, pagina: Pagina) -> None:
+    """A página sai do capítulo."""
+    deixar_como_veio(db, pagina)
     pagina.propaganda = True
 
 

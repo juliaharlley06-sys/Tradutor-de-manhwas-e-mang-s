@@ -6,6 +6,7 @@ import {
   chaves,
   useAdicionarNaFila,
   useApagarCapitulo,
+  useEmPortugues,
   useFila,
   useGlossario,
   useObra,
@@ -36,6 +37,7 @@ import { ApagarObra } from "../components/ApagarObra";
 import { avisarApagado } from "../components/AvisoApagado";
 import { BarraProgresso } from "../components/BarraProgresso";
 import { Botao, BotaoIcone, classesBotao } from "../components/Botao";
+import { BuscarEmPortugues } from "../components/BuscarEmPortugues";
 import { Capa } from "../components/Capa";
 import { CapaDaObra } from "../components/CapaDaObra";
 import { ColocarTraducao, type PedidoColocar } from "../components/ColocarTraducao";
@@ -61,6 +63,7 @@ import {
   IconeOrdem,
   IconeOrganizar,
   IconeProcessar,
+  IconeProcurar,
   IconeRecomecar,
   IconeRelogio,
   IconeTraduzir,
@@ -87,6 +90,7 @@ import {
 import { classesSelo } from "../components/SeloEstado";
 import { SuaLeitura } from "../components/SuaLeitura";
 import { TraduzirCapitulo, type PedidoTraducao } from "../components/TraduzirCapitulo";
+import { VindoEmPortugues } from "../components/VindoEmPortugues";
 import { duracaoAmigavel, formatarNumero, plural, textoFalta } from "../utils/formatar";
 import { duvidaDasPaginas, ePalpite, maiuscula } from "../utils/leitura";
 import { useAvisoCurto } from "../utils/useAvisoCurto";
@@ -116,6 +120,8 @@ export function Obra() {
   // Do 1º ao último ou do último ao 1º (escolha guardada no navegador, vale para todas as obras).
   const [ordem, trocarOrdem] = useOrdemCapitulos();
   const [importando, setImportando] = useState(false);
+  const buscaEmPortugues = useEmPortugues().data?.instalado === true;
+  const [buscando, setBuscando] = useState(false);
   // Exportar: a obra (escolhe os capítulos) ou um capítulo só (pelo menu "⋯").
   const [exportando, setExportando] = useState<{ capitulo: CapituloResumo | null } | null>(null);
   const [importadoId, setImportadoId] = useState<number | null>(null);
@@ -231,6 +237,7 @@ export function Obra() {
       : { estado: "esperando", tarefa: null, segundos: item.segundos_estimados };
   };
   const importado = capitulos.find((c) => c.id === importadoId);
+  const soEmPortugues = capitulos.length > 0 && capitulos.every((c) => c.em_portugues);
   // A API manda do 1º ao último.
   const capitulosNaOrdem = ordem === "decrescente" ? [...capitulos].reverse() : capitulos;
 
@@ -244,42 +251,42 @@ export function Obra() {
         Biblioteca
       </Link>
 
-      {/* Cabeçalho da obra: capa, título e ações */}
-      {/* Lado a lado só em tela larga: no iPad, os botões ficam embaixo e o título tem espaço. */}
-      <div className="mt-4 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-        <div className="flex min-w-0 items-end gap-4 sm:gap-6">
+      {/* Cabeçalho da obra: capa, título e ações. Os botões ficam embaixo do título, que assim tem a linha inteira: em tela
+          larga, ao lado da capa; no iPad e no celular, embaixo dela. */}
+      <div className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] items-end gap-x-4 gap-y-5 sm:gap-x-6 xl:grid-rows-[1fr_auto] xl:gap-y-3">
+        <div className="xl:row-span-2">
           <CapaDaObra obra={dados} aoErro={setErroCapa} />
-          <div className="min-w-0 pb-1">
-            <div className="flex items-start gap-1">
-              <h1 className="font-titulo text-[1.9rem] leading-[1.1] font-semibold break-words text-espresso italic sm:text-[2.8rem]">
-                {dados.titulo}
-              </h1>
-              <BotaoIcone
-                aria-label="Renomear obra"
-                title="Renomear obra"
-                className="mt-1.5"
-                onClick={() => {
-                  renomear.reset();
-                  setRenomeando(true);
-                }}
-              >
-                <IconeLapis tamanho={18} />
-              </BotaoIcone>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-cacau">
-              <span>{plural(capitulos.length, "capítulo", "capítulos")}</span>
-              {dados.idioma_original && (
-                <>
-                  <span aria-hidden="true" className="text-peonia-forte">
-                    ·
-                  </span>
-                  <SeletorIdioma obraId={id} idioma={dados.idioma_original} />
-                </>
-              )}
-            </div>
+        </div>
+        <div className="min-w-0 pb-1">
+          <div className="flex items-start gap-1">
+            <h1 className="font-titulo text-[1.9rem] leading-[1.1] font-semibold break-words text-espresso italic sm:text-[2.8rem]">
+              {dados.titulo}
+            </h1>
+            <BotaoIcone
+              aria-label="Renomear obra"
+              title="Renomear obra"
+              className="mt-1.5"
+              onClick={() => {
+                renomear.reset();
+                setRenomeando(true);
+              }}
+            >
+              <IconeLapis tamanho={18} />
+            </BotaoIcone>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-cacau">
+            <span>{plural(capitulos.length, "capítulo", "capítulos")}</span>
+            {dados.idioma_original && (
+              <>
+                <span aria-hidden="true" className="text-peonia-forte">
+                  ·
+                </span>
+                <SeletorIdioma obraId={id} idioma={dados.idioma_original} />
+              </>
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2 xl:shrink-0 xl:flex-nowrap">
+        <div className="col-span-2 flex flex-wrap gap-2 xl:col-span-1 xl:col-start-2">
           <Link
             to={`/obras/${id}/glossario`}
             className={classesBotao("secundario")}
@@ -313,6 +320,16 @@ export function Obra() {
               Exportar
             </Botao>
           )}
+          {buscaEmPortugues && capitulos.length > 0 && (
+            <Botao
+              variante="secundario"
+              onClick={() => setBuscando(true)}
+              title="Trazer os capítulos que já existem, sem precisar traduzir"
+            >
+              <IconeProcurar tamanho={18} />
+              Buscar em português
+            </Botao>
+          )}
           <Botao variante="primario" onClick={() => setImportando(true)}>
             <IconeMais tamanho={18} />
             Importar capítulo
@@ -327,7 +344,7 @@ export function Obra() {
       )}
 
       {/* Convite para escolher o idioma (precisa dele para ler os textos) */}
-      {!dados.idioma_original && <ConviteIdioma obraId={id} />}
+      {!dados.idioma_original && !soEmPortugues && <ConviteIdioma obraId={id} />}
 
       {/* Aviso de sucesso depois de importar */}
       {importado && (
@@ -411,6 +428,8 @@ export function Obra() {
 
         {processarFaltam.isError && <AvisoErro>{mensagemDeErro(processarFaltam.error)}</AvisoErro>}
 
+        <VindoEmPortugues obraId={id} />
+
         {enfileirados !== null && (
           <div
             role="status"
@@ -440,13 +459,24 @@ export function Obra() {
               titulo="Nenhum capítulo por aqui ainda"
               tamanhoMascote={108}
               acao={
-                <Botao variante="primario" onClick={() => setImportando(true)}>
-                  <IconeMais tamanho={18} />
-                  Importar capítulo
-                </Botao>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {buscaEmPortugues && (
+                    <Botao variante="secundario" onClick={() => setBuscando(true)}>
+                      <IconeProcurar tamanho={18} />
+                      Buscar em português
+                    </Botao>
+                  )}
+                  <Botao variante="primario" onClick={() => setImportando(true)}>
+                    <IconeMais tamanho={18} />
+                    Importar capítulo
+                  </Botao>
+                </div>
               }
             >
-              <p>Traga um arquivo CBZ, ZIP ou PDF, uma pasta de imagens ou um link.</p>
+              <p>
+                {buscaEmPortugues && "Se ela já existe em português, não precisa traduzir. Se não, traga "}
+                {buscaEmPortugues ? "um" : "Traga um"} arquivo CBZ, ZIP ou PDF, uma pasta de imagens ou um link.
+              </p>
             </EstadoComMascote>
           </div>
         ) : (
@@ -528,6 +558,8 @@ export function Obra() {
           }
         }}
       />
+
+      <BuscarEmPortugues obra={dados} aberto={buscando} aoFechar={() => setBuscando(false)} />
 
       <ExportarCapitulos
         aberto={exportando !== null}
@@ -750,7 +782,7 @@ function LinhaCapitulo({
   const ocupado = rodando != null;
   const dicaOcupado = ocupado ? "Espere terminar o que está rodando." : undefined;
   const itensMenu: ItemMenu[] = [
-    ...(temPaginas
+    ...(temPaginas && !capitulo.em_portugues
       ? ([
           { tipo: "titulo", rotulo: "Fazer uma etapa só" },
           {
@@ -800,6 +832,10 @@ function LinhaCapitulo({
                       : "Escreve a tradução nos balões."),
           },
           { tipo: "separador" },
+        ] satisfies ItemMenu[])
+      : []),
+    ...(temPaginas
+      ? ([
           {
             rotulo: "Baixar este capítulo",
             icone: <IconeBaixar tamanho={17} />,
@@ -876,7 +912,11 @@ function LinhaCapitulo({
           </p>
           {temPaginas && (
             <div id={idStatus} className="mt-1.5">
-              <Trilha capitulo={capitulo} feito={feito} rodando={rodando} parou={parou} />
+              {capitulo.em_portugues ? (
+                <span className={`${classesSelo} bg-menta`}>já em português</span>
+              ) : (
+                <Trilha capitulo={capitulo} feito={feito} rodando={rodando} parou={parou} />
+              )}
               {rodando ? (
                 <LinhaAndamento
                   rodando={rodando}
@@ -963,7 +1003,7 @@ function LinhaCapitulo({
           ) : null)}
         <Menu
           rotulo={`Mais ações do capítulo ${numero}`}
-          title="Fazer uma etapa só, baixar, editar ou apagar"
+          title={capitulo.em_portugues ? "Baixar, editar ou apagar" : "Fazer uma etapa só, baixar, editar ou apagar"}
           conteudo={<IconeMaisAcoes tamanho={20} />}
           classeBotao="w-9"
           itens={itensMenu}

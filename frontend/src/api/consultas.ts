@@ -23,6 +23,7 @@ import {
   buscarModeloLimpeza,
   buscarNoIpad,
   buscarObra,
+  buscarObraEmPortugues,
   buscarOpcoes,
   buscarParecidas,
   buscarPastaAutomatica,
@@ -35,6 +36,7 @@ import {
   deixarNaOrdem,
   desligarDoCatalogo,
   devolverApagado,
+  escolherEmPortugues,
   liAte,
   ligarAoCatalogo,
   listarApagados,
@@ -51,11 +53,15 @@ import {
   novidadeVista,
   olharOsSites,
   ordenarPaginas,
+  pararEmPortugues,
+  procurarEmPortugues,
   procurarNoCatalogo,
   renomearObra,
   tirarDaFila,
   tirarSite,
+  trazerEmPortugues,
   trocarCapaObra,
+  verEmPortugues,
   verOlhada,
   voltarCapaAutomatica,
 } from "./cliente";
@@ -65,6 +71,7 @@ import type {
   CorrecaoTermo,
   EdicaoCapitulo,
   EdicaoNota,
+  EmPortugues,
   Fila,
   FormatoExportacao,
   Idioma,
@@ -103,6 +110,10 @@ export const chaves = {
   /** O app olhando os sites. */
   olhada: ["olhada"] as const,
   noIpad: ["no-ipad"] as const,
+  /** Os capítulos em português que estão vindo ou chegaram. */
+  emPortugues: ["em-portugues"] as const,
+  /** Uma obra já em português e os capítulos que há lá. */
+  obraEmPortugues: (obraId: number) => ["obra-em-portugues", obraId] as const,
 };
 
 /** Um número que o servidor aumenta quando algo muda sem ela fazer nada: quando ele muda, as telas se atualizam. */
@@ -631,6 +642,79 @@ export function useSincronizarIpad() {
   }, [faltaFormato, formato, mudar]);
   useQuandoMudar(estado?.mudancas, () => {
     for (const queryKey of [chaves.obras, ["obra"]]) cliente.invalidateQueries({ queryKey });
+  });
+}
+
+// ---------- Capítulos que já existem em português ----------
+// O site só é procurado quando ela pede: nada aqui busca lá de novo por conta própria.
+
+export function useEmPortugues() {
+  return useQuery({
+    queryKey: chaves.emPortugues,
+    queryFn: verEmPortugues,
+    staleTime: 1_000,
+    refetchInterval: (consulta) =>
+      consulta.state.data?.pedidos.some((pedido) => pedido.estado !== "erro") ? 2_000 : 30_000,
+  });
+}
+
+/** Mantém as telas em dia quando um capítulo em português chega (chame uma vez só, no App). */
+export function useSincronizarEmPortugues() {
+  const cliente = useQueryClient();
+  const ultimo = useEmPortugues().data?.chegaram[0];
+  useQuandoMudar(ultimo && Date.parse(ultimo.quando), () => {
+    for (const queryKey of [chaves.obras, ["obra"], chaves.fila, ["capitulo"]]) cliente.invalidateQueries({ queryKey });
+    cliente.invalidateQueries({ queryKey: ["obra-em-portugues"], refetchType: "none" });
+  });
+}
+
+/** As obras com esse nome que existem em português. */
+export function useProcurarEmPortugues(nome: string) {
+  return useQuery({
+    queryKey: ["procurar-em-portugues", nome.toLowerCase()],
+    queryFn: () => procurarEmPortugues(nome),
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+}
+
+/** A que ela escolheu e os capítulos que há lá. A lista de leitura conta com eles: por isso muda junto. */
+export function useObraEmPortugues(obraId: number) {
+  const cliente = useQueryClient();
+  return useQuery({
+    queryKey: chaves.obraEmPortugues(obraId),
+    queryFn: async () => {
+      const la = await buscarObraEmPortugues(obraId);
+      for (const queryKey of [chaves.obras, chaves.obra(obraId)]) cliente.invalidateQueries({ queryKey });
+      return la;
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+}
+
+export function useEscolherEmPortugues(obraId: number) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => escolherEmPortugues(obraId, id),
+    onSuccess: (obra) => {
+      cliente.setQueryData(chaves.obraEmPortugues(obraId), obra);
+      for (const queryKey of [chaves.obras, chaves.obra(obraId)]) cliente.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+/** Pede capítulos ou, com null, desiste dos que ainda não chegaram. */
+export function useTrazerEmPortugues(obraId: number) {
+  const cliente = useQueryClient();
+  return useMutation({
+    mutationFn: (numeros: number[] | null) =>
+      numeros ? trazerEmPortugues(obraId, numeros) : pararEmPortugues(obraId),
+    onSuccess: (estado) => {
+      cliente.setQueryData<EmPortugues>(chaves.emPortugues, estado);
+      cliente.invalidateQueries({ queryKey: chaves.obraEmPortugues(obraId), refetchType: "none" });
+      cliente.invalidateQueries({ queryKey: chaves.fila }); // um que ia ser traduzido pode ter saído dela
+    },
   });
 }
 

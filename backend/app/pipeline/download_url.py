@@ -26,7 +26,7 @@ from app.pipeline.importacao import (
     CapituloExtraido,
     ErroImportacao,
     PaginaExtraida,
-    _ler_imagem,
+    ler_imagem,
     extrair_paginas,
 )
 
@@ -141,7 +141,7 @@ def _baixar_imagens(
         nonlocal feitos
         try:
             resposta = _baixar(cliente, url, referer)
-            imagem = _ler_imagem(resposta.content)
+            imagem = ler_imagem(resposta.content)
             if imagem is None and estrito:
                 raise ErroImportacao(f"Este link não é uma imagem: {url[:80]}")
         except ErroImportacao:
@@ -203,7 +203,7 @@ def baixar_paginas(urls: list[str], ao_progredir: AoProgredir) -> tuple[Capitulo
                 ao_progredir("Organizando as páginas…", 0, None)
                 return extrair_paginas([(nome, io.BytesIO(resposta.content))]), None
 
-            imagem = _ler_imagem(resposta.content)
+            imagem = ler_imagem(resposta.content)
             if imagem is None:
                 raise ErroImportacao("O link não é uma página de capítulo, imagem, CBZ, ZIP nem PDF.")
             return CapituloExtraido([imagem]), None

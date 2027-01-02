@@ -67,7 +67,7 @@ export function ListaDeLeitura({ obras, jeito, aoAbrir, novaId }: PropsLista) {
 function DeOndeVem({ obras }: { obras: ObraResumo[] }) {
   const sites = new Map(
     obras
-      .filter(({ leitura }) => leitura.ultimo_de === "site")
+      .filter(({ leitura }) => leitura.no_site && leitura.no_site.ultimo !== null)
       .map(({ leitura }) => [leitura.site_nome!, new URL(leitura.site_url!).origin]),
   );
   const doCatalogo = obras.some((obra) => obra.leitura.catalogo);

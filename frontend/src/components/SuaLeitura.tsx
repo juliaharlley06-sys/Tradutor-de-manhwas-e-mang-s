@@ -37,7 +37,17 @@ import { BarraLeitura, LegendaBarra } from "./BarraLeitura";
 import { Botao } from "./Botao";
 import { CreditoCatalogo } from "./BuscaCatalogo";
 import { DarEstrelas } from "./Estrelas";
-import { IconeBaixar, IconeIpad, IconeLink, IconeLivro, IconeNovel, IconePasta, IconeSair, IconeSetaBaixo } from "./Icones";
+import {
+  IconeBaixar,
+  IconeIpad,
+  IconeLink,
+  IconeLivro,
+  IconeNovel,
+  IconePasta,
+  IconeProcurar,
+  IconeSair,
+  IconeSetaBaixo,
+} from "./Icones";
 import { JanelasDaObra, type Janela } from "./JanelasDaObra";
 import { FraseDaLeitura } from "./LinhaObra";
 import { Menu } from "./Menu";
@@ -160,7 +170,10 @@ function Parte({ obra }: { obra: ObraResumo }) {
   );
 }
 
-/** O site (e o que o app viu nele), quem publica no original, a light novel de onde a obra veio, a pasta automática e o iPad. */
+/**
+ * O site (e o que o app viu nele), de onde vêm os capítulos em português, quem publica no original, a light novel de onde a
+ * obra veio, a pasta automática e o iPad.
+ */
 function OndePegar({
   obra,
   semLink,
@@ -172,12 +185,13 @@ function OndePegar({
   aoAbrir: (janela: Janela) => void;
 }) {
   const { site_url, site_nome, catalogo, situacao } = obra.leitura;
+  const emPortugues = obra.em_portugues;
   const pastaLigada = useOpcoes().data?.pasta_automatica === true;
   const abrirPasta = useAbrirPasta();
   const originais = catalogo?.originais ?? [];
   const novel = catalogo?.novel;
   const doIpad = useDoIpad(obra.leitura, () => aoAbrir("li"));
-  if (semLink && originais.length === 0 && !novel && !pastaLigada && !doIpad) return null;
+  if (semLink && !emPortugues && originais.length === 0 && !novel && !pastaLigada && !doIpad) return null;
 
   return (
     <ul className="grid content-start gap-3.5 lg:border-l lg:border-borda lg:pl-8">
@@ -205,6 +219,20 @@ function OndePegar({
             Com ele, eu vejo quando sai capítulo novo.
           </Item>
         )
+      )}
+      {emPortugues && (
+        <Item icone={<IconeProcurar tamanho={17} />}>
+          Já em português: <strong className="font-medium text-espresso">{emPortugues.fonte}</strong>.
+          <p className="mt-0.5">
+            Olhei {diaEHora(emPortugues.olhado_em)}:{" "}
+            {emPortugues.ultimo === null ? "não tinha nenhum" : `tem até o\u00a0${formatarNumero(emPortugues.ultimo)}`}. Só olho
+            de novo quando você clica em{" "}
+            <button type="button" onClick={() => aoAbrir("portugues")} className={classesLink}>
+              Buscar em português
+            </button>
+            .
+          </p>
+        </Item>
       )}
       {originais.length > 0 && (
         <Item icone={<IconeLivro tamanho={17} />}>
@@ -403,7 +431,7 @@ function ProblemasDaPasta({ obraId }: { obraId: number }) {
 /** De onde vêm os dados ou, se o app ainda não sabe qual é a obra, o convite para dizer. */
 function QualObraE({ obra, aoAbrir }: { obra: ObraResumo; aoAbrir: () => void }) {
   const { catalogo } = obra.leitura;
-  const elaContou = !catalogo && (estadoDaObra(obra.leitura) !== null || obra.leitura.ultimo_lancado !== null);
+  const elaContou = !catalogo && (estadoDaObra(obra.leitura) !== null || obra.leitura.ultimo_de === "ela");
   return (
     <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-borda px-5 py-3 text-xs leading-relaxed text-cacau sm:px-6">
       {catalogo ? (

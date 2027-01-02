@@ -6,8 +6,8 @@ Ela lê no iPad, e o app não vê a leitura: vê o que ela baixa, ou o que ele m
   antes já foram lidos.
 
 A situação da obra (lendo, em dia, quero ler, terminei) sai daí e do que já foi lançado, que quem diz é o site de onde ela
-pega a obra (services/no_site.py) ou, se ele não deixa o app olhar, ela mesma ou o catálogo. Só "dei um tempo" depende de
-ela escolher.
+pega a obra (services/no_site.py) ou, se ele não deixa o app olhar, ela mesma ou o catálogo. Os que já existem em português
+(services/em_portugues.py) também contam. Só "dei um tempo" depende de ela escolher.
 """
 
 import json
@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.tabelas import Capitulo, Obra, Pagina
+from app.pipeline import suwayomi
 from app.pipeline.catalogo import FOLGA
 from app.services import diario
 from app.services.capitulos import paginas_da_historia
@@ -38,10 +39,11 @@ class Leitura:
     em_preparo: list[Capitulo]  # no app, ainda sem a tradução pronta
     faltando: list[tuple[int, int]]  # buracos no meio: capítulos que o app não tem
     completa: bool | None  # no original; None = não dá para saber
-    total_no_original: float | None  # só quando ainda há capítulos que não saíram em inglês
+    total_no_original: float | None  # só quando ainda há capítulos que não chegaram para ela
     ultimo_lancado: float | None
-    ultimo_de: str | None  # quem disse: site | catalogo | ela
+    ultimo_de: str | None  # quem disse: site | portugues | catalogo | ela
     faltam_no_site: int | None  # depois do último que o app tem
+    em_portugues: int  # dos que ela não leu e o app não tem, quantos já existem em português
     trancados: list[float]  # depois do último que o app tem: já estão no site, que cobra por eles
     novidade: tuple[float, float] | None  # capítulos que saíram e ela ainda não sabe
     perguntar: bool  # "Já leu?": ela baixou em outro dia e ainda não disse
@@ -86,9 +88,14 @@ def no_site(obra: Obra) -> dict | None:
     return visto if visto and visto["url"] == obra.site_url else None
 
 
-def ultimo_que_saiu(obra: Obra) -> tuple[float | None, str | None]:
-    """O último capítulo que ela consegue pegar, e quem disse. O site dela é o que conta certo. Sem ele, vale o que ela
-    escreveu, até o catálogo saber de outro mais novo."""
+def em_portugues(obra: Obra) -> list[float]:
+    """Os que já existem em português, na última vez em que ela olhou."""
+    return json.loads(obra.portugues_json)["capitulos"] if obra.portugues_json and suwayomi.instalado() else []
+
+
+def para_traduzir(obra: Obra) -> tuple[float | None, str | None]:
+    """O último capítulo que ela consegue pegar para traduzir, e quem disse. O site dela é o que conta certo. Sem ele, vale o
+    que ela escreveu, até o catálogo saber de outro mais novo."""
     if (visto := no_site(obra)) and visto["capitulos"]:
         return visto["capitulos"][-1], "site"
     do_catalogo = json.loads(obra.catalogo_json or "{}").get("ultimo")
@@ -97,12 +104,29 @@ def ultimo_que_saiu(obra: Obra) -> tuple[float | None, str | None]:
     return do_catalogo, None if do_catalogo is None else "catalogo"
 
 
+def ultimo_que_saiu(obra: Obra) -> tuple[float | None, str | None]:
+    """O último que ela consegue pegar, traduzindo ou já em português, e quem disse. Sem o link de um site, só os em
+    português ela tem onde pegar."""
+    ultimo, quem = para_traduzir(obra)
+    la = em_portugues(obra)
+    if la and (ultimo is None or not obra.site_url or la[-1] >= ultimo):
+        return la[-1], "portugues"
+    return ultimo, quem
+
+
 def nada_e_novidade(obra: Obra) -> None:
     """Quem conta os capítulos agora é outro: o que já tinha saído até hoje não é novidade."""
-    ultimo, quem = ultimo_que_saiu(obra)
+    ultimo, quem = para_traduzir(obra)
     if quem == "ela":
         ultimo = max(ultimo, obra.catalogo_dizia or 0.0)
     obra.novidade_vista = ultimo or 0.0 if quem or obra.catalogo_id else None
+    viu_em_portugues(obra)
+
+
+def viu_em_portugues(obra: Obra) -> None:
+    """Ela mesma olhou até onde já existe em português: não é novidade."""
+    if obra.novidade_vista is not None:
+        obra.novidade_vista = max([obra.novidade_vista, *em_portugues(obra)])
 
 
 def _lista_inteira(capitulos: list[float]) -> bool:
@@ -111,11 +135,11 @@ def _lista_inteira(capitulos: list[float]) -> bool:
     return len(inteiros) >= 0.8 * (max(inteiros) - min(inteiros) + 1)
 
 
-def _buracos(numeros: list[float], lido: float, no_site: list[float]) -> list[tuple[int, int]]:
-    """Um número que o site também não tem não falta: o capítulo não existe."""
+def _buracos(numeros: list[float], lido: float, existem: list[float]) -> list[tuple[int, int]]:
+    """`existem`: os do site e os em português. Um número que eles também não têm não falta: o capítulo não existe."""
     tem = {floor(n) for n in numeros}
-    la = {floor(n) for n in no_site}
-    nao_existem = set(range(min(la), max(la))) - la if la and _lista_inteira(no_site) else set()
+    la = {floor(n) for n in existem}
+    nao_existem = set(range(min(la), max(la))) - la if la and _lista_inteira(existem) else set()
     buracos: list[tuple[int, int]] = []
     for n in range(max(1, floor(lido) + 1), max(tem, default=0)):
         if n in tem or n in nao_existem:
@@ -140,13 +164,14 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
     completa = do_catalogo.get("completa", obra.completa)
     ja_tem = max(0.0, lido, *numeros)
     visto = no_site(obra) or {"capitulos": [], "trancados": []}
+    ja_traduzidos = em_portugues(obra)
     lancado, ultimo_de = ultimo_que_saiu(obra)
     if lancado is not None:
         lancado = max(float(lancado), ja_tem)
     acabou = do_catalogo.get("acabou", completa)
     total = do_catalogo.get("total") or (do_catalogo.get("ultimo") if acabou else None)
     if total is not None and lancado is not None:
-        if total <= lancado + FOLGA:  # já não há o que esperar sair em inglês
+        if total <= lancado + FOLGA:  # já não há o que esperar chegar para ela
             acabou, total = completa, None
         else:
             acabou = False
@@ -154,6 +179,8 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
     faltam_no_site = None if lancado is None else max(0, floor(lancado) - floor(ja_tem))
     if ultimo_de == "site" and _lista_inteira(visto["capitulos"]):
         faltam_no_site = sum(n > ja_tem for n in visto["capitulos"])
+    elif ultimo_de == "portugues":
+        faltam_no_site = sum(n > ja_tem for n in ja_traduzidos)
 
     situacao = obra.situacao
     if situacao is None:
@@ -177,13 +204,14 @@ def ler(obra: Obra, hoje: date | None = None) -> Leitura:
         com_ela=com_ela,
         para_baixar=[c for c in nao_lidos if c.id in prontos],
         em_preparo=[c for c in nao_lidos if not c.baixado_em and c.id not in prontos],
-        faltando=_buracos(numeros, lido, visto["capitulos"]),
+        faltando=_buracos(numeros, lido, [*visto["capitulos"], *ja_traduzidos]),
         completa=completa,
         total_no_original=total,
         ultimo_lancado=lancado,
         ultimo_de=ultimo_de,
         faltam_no_site=faltam_no_site,
-        trancados=[n for n in visto["trancados"] if n > ja_tem],
+        em_portugues=sum(n > lido and n not in numeros for n in ja_traduzidos),
+        trancados=[n for n in visto["trancados"] if n > ja_tem and n not in ja_traduzidos],
         novidade=novidade,
         perguntar=bool(com_ela)
         and situacao in ("lendo", "em_dia")

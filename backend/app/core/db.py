@@ -47,6 +47,7 @@ COLUNAS_NOVAS = {
         "novidade_vista": "FLOAT",
         "nota": "INTEGER",
         "pasta_nome": "VARCHAR(120)",
+        "portugues_json": "TEXT",
     },
     "termos": {"criado_em": "DATETIME"},
     "capitulos": {
@@ -56,6 +57,7 @@ COLUNAS_NOVAS = {
         "capa_regra": "INTEGER NOT NULL DEFAULT 0",
         "baixado_em": "DATETIME",
         "ordem_json": "TEXT",
+        "em_portugues": "BOOLEAN",
     },
     "paginas": {
         "nome_original": "VARCHAR(300)",

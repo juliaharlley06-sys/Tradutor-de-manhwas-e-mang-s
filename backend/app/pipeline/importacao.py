@@ -1,8 +1,9 @@
 """Importação de capítulos: transforma os arquivos enviados numa lista ordenada de páginas.
 
-Formatos aceitos: CBZ, ZIP, PDF e imagens soltas (PNG, JPEG, WEBP, GIF, BMP). A página do site que ela salvou junto com as
-imagens (HTML) serve para saber a ordem delas.
-As imagens são mantidas exatamente como vieram (mesmos bytes), para preservar a qualidade.
+Formatos aceitos: CBZ, ZIP, PDF e imagens soltas (PNG, JPEG, WEBP, GIF, BMP, AVIF). A página do site que ela salvou junto com
+as imagens (HTML) serve para saber a ordem delas.
+As imagens são mantidas exatamente como vieram (mesmos bytes), para preservar a qualidade. Só as AVIF viram PNG, sem perda: o
+OpenCV e o PDF não as abrem.
 """
 
 import io
@@ -20,7 +21,7 @@ from app.pipeline import ordem_paginas
 # Páginas de manhwa podem ser tiras muito longas; aceita imagens grandes.
 Image.MAX_IMAGE_PIXELS = 300_000_000
 
-EXTENSOES_IMAGEM = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+EXTENSOES_IMAGEM = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"}
 EXTENSOES_ARQUIVO = {".zip", ".cbz"}
 EXTENSOES_PAGINA_SALVA = {".html", ".htm"}
 EXTENSAO_POR_FORMATO = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp", "GIF": ".gif", "BMP": ".bmp"}
@@ -50,13 +51,15 @@ class CapituloExtraido:
 
 def ordem_natural(nome: str) -> list:
     """Chave de ordenação que põe "2.png" antes de "10.png", e "imagem.png" antes de "imagem (1).png"."""
-    sem_extensao = re.sub(r"\.(?:png|jpe?g|webp|gif|bmp|zip|cbz|pdf)$", "", nome.lower())
+    sem_extensao = re.sub(r"\.(?:png|jpe?g|webp|gif|bmp|avif|zip|cbz|pdf)$", "", nome.lower())
     return [int(parte) if parte.isdigit() else parte for parte in re.split(r"(\d+)", sem_extensao)]
 
 
-def _ler_imagem(dados: bytes, nome: str = "") -> PaginaExtraida | None:
+def ler_imagem(dados: bytes, nome: str = "") -> PaginaExtraida | None:
     """Confere se os bytes são uma imagem válida. Devolve None se não forem."""
     try:
+        if dados[4:12] in (b"ftypavif", b"ftypavis"):
+            dados = _em_png(dados)
         with Image.open(io.BytesIO(dados)) as imagem:
             formato = imagem.format
             largura, altura = imagem.size
@@ -69,6 +72,13 @@ def _ler_imagem(dados: bytes, nome: str = "") -> PaginaExtraida | None:
     if extensao is None:
         return None
     return PaginaExtraida(dados=dados, extensao=extensao, largura=largura, altura=altura, nome=nome)
+
+
+def _em_png(dados: bytes) -> bytes:
+    saida = io.BytesIO()
+    with Image.open(io.BytesIO(dados)) as imagem:
+        imagem.save(saida, "PNG")
+    return saida.getvalue()
 
 
 def _arquivo_oculto(caminho: str) -> bool:
@@ -93,7 +103,7 @@ def _extrair_de_zip(arquivo: BinaryIO, paginas_salvas: list[str]) -> list[Pagina
                 if PurePosixPath(membro.filename).suffix.lower() in EXTENSOES_PAGINA_SALVA:
                     paginas_salvas.append(zip_.read(membro).decode("utf-8", "replace"))
                     continue
-                pagina = _ler_imagem(zip_.read(membro), membro.filename)
+                pagina = ler_imagem(zip_.read(membro), membro.filename)
                 if pagina:
                     paginas.append(pagina)
             return paginas
@@ -142,7 +152,7 @@ def _imagem_inteira_da_pagina(documento, pagina_pdf) -> PaginaExtraida | None:
         return None
     if not info or info.get("smask"):
         return None  # imagem com transparência separada: mais seguro renderizar
-    return _ler_imagem(info["image"])
+    return ler_imagem(info["image"])
 
 
 def extrair_paginas(arquivos: list[tuple[str, BinaryIO]]) -> CapituloExtraido:
@@ -163,7 +173,7 @@ def extrair_paginas(arquivos: list[tuple[str, BinaryIO]]) -> CapituloExtraido:
         elif extensao in EXTENSOES_PAGINA_SALVA:
             paginas_salvas.append(conteudo.read().decode("utf-8", "replace"))
         elif extensao in EXTENSOES_IMAGEM:
-            pagina = _ler_imagem(conteudo.read(), nome)
+            pagina = ler_imagem(conteudo.read(), nome)
             if pagina:
                 paginas.append(pagina)
 

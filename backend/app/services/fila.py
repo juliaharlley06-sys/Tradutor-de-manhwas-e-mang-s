@@ -46,7 +46,7 @@ def adicionar(capitulo_ids: list[int], sem_pressa: bool = False) -> int:
         proxima = _fim_da_fila(db, sem_pressa)
         for capitulo_id in capitulo_ids:
             capitulo = db.get(Capitulo, capitulo_id)
-            if capitulo is None:
+            if capitulo is None or capitulo.em_portugues:
                 continue
             if capitulo.fila_ordem is not None and (sem_pressa or capitulo.fila_ordem < SEM_PRESSA):
                 continue

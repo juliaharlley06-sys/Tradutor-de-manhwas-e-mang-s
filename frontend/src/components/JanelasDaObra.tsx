@@ -1,6 +1,7 @@
 import { useObra } from "../api/consultas";
 import type { ObraResumo } from "../api/tipos";
 import { ePalpite, quaisCapitulos } from "../utils/leitura";
+import { BuscarEmPortugues } from "./BuscarEmPortugues";
 import { ExportarCapitulos } from "./ExportarCapitulos";
 import { LiAte } from "./LiAte";
 import { LinkDoSite } from "./LinkDoSite";
@@ -9,9 +10,9 @@ import { UltimoNoSite } from "./UltimoNoSite";
 
 /**
  * "li" = até onde ela leu; "baixar" = os novos; "link" = o do site; "ultimo" = até que capítulo tem lá; "qual" = qual é
- * esta obra.
+ * esta obra; "portugues" = os capítulos que já existem em português.
  */
-export type Janela = "li" | "baixar" | "link" | "ultimo" | "qual";
+export type Janela = "li" | "baixar" | "link" | "ultimo" | "qual" | "portugues";
 
 /** As janelas de uma obra da lista, que abrem da linha dela, da página da obra ou do recado do Mochi. */
 export function JanelasDaObra({
@@ -30,6 +31,7 @@ export function JanelasDaObra({
       <LinkDoSite obra={obra} aberto={janela === "link"} aoFechar={aoFechar} />
       <UltimoNoSite obra={obra} aberto={janela === "ultimo"} aoFechar={aoFechar} />
       <QualObra obra={obra} aberto={janela === "qual"} aoFechar={aoFechar} />
+      <BuscarEmPortugues obra={obra} aberto={janela === "portugues"} aoFechar={aoFechar} />
     </>
   );
 }

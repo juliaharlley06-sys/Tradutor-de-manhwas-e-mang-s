@@ -157,8 +157,8 @@ function EuConto({ obra, aoFechar, focar }: { obra: ObraResumo; aoFechar: () => 
   const [terminou, setTerminou] = useState<"sim" | "nao" | "nao_sei">(
     leitura.completa === null ? "nao_sei" : leitura.completa ? "sim" : "nao",
   );
-  // Se o app vê os capítulos no site dela, não precisa perguntar.
-  const perguntarUltimo = leitura.ultimo_de !== "site";
+  // Se o app vê os capítulos, no site dela ou já em português, não precisa perguntar.
+  const perguntarUltimo = leitura.ultimo_de !== "site" && leitura.ultimo_de !== "portugues";
   const [ultimo, setUltimo] = useState(leitura.ultimo_lancado === null ? "" : formatarNumero(leitura.ultimo_lancado));
   const id = useId();
   const numero = numeroEscrito(ultimo);

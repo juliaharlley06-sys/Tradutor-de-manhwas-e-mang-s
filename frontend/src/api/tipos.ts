@@ -16,6 +16,8 @@ export interface ObraResumo {
   capa_personalizada: boolean;
   /** As estrelas dela, de 0 a 5. null = ainda não deu. */
   nota: number | null;
+  /** De onde vêm os capítulos já em português, e até onde iam quando ela olhou. null = ela ainda não escolheu onde. */
+  em_portugues: { fonte: string; olhado_em: string; ultimo: number | null } | null;
   leitura: LeituraDaObra;
 }
 
@@ -67,14 +69,19 @@ export interface LeituraDaObra {
   faltando: Faixa[];
   /** A história já terminou, no original? null = não dá para saber. */
   completa: boolean | null;
-  /** Quantos capítulos são no original, só quando ainda há os que não saíram em inglês. null = nada a dizer. */
+  /** Quantos capítulos são no original, só quando ainda há os que não chegaram para ela. null = nada a dizer. */
   total_no_original: number | null;
-  /** O último capítulo que ela consegue pegar. null = não dá para saber. */
+  /** O último capítulo que ela consegue pegar, traduzindo ou já em português. null = não dá para saber. */
   ultimo_lancado: number | null;
-  /** Quem disse o último: o site dela (certo), ela mesma ou o catálogo (aproximado: costuma estar atrasado). */
-  ultimo_de: "site" | "ela" | "catalogo" | null;
+  /**
+   * Quem disse o último: o site dela ou o lugar onde a obra já existe em português (certos), ela mesma ou o catálogo
+   * (aproximado: costuma estar atrasado).
+   */
+  ultimo_de: "site" | "portugues" | "ela" | "catalogo" | null;
   /** Quantos já saíram depois do último que o app tem. null = não dá para saber. */
   faltam_no_site: number | null;
+  /** Dos que ela não leu e o app não tem, quantos já existem em português. */
+  em_portugues: number;
   /** Os que já estão no site, mas ele cobra (só os de depois do último que o app tem). */
   trancados: number[];
   /** Quantos já saíram e ela ainda não leu (os do app e os que faltam). */
@@ -322,6 +329,8 @@ export interface CapituloResumo {
    * enquanto ela não fica pronta, a primeira página.
    */
   capa_url: string | null;
+  /** Já veio em português: não tem etapas, e as páginas ficam como vieram. */
+  em_portugues: boolean;
   /** O app o mandou para o iPad, ele chegou, e ela ainda não o apagou de lá. */
   no_ipad: boolean;
   /** null = nada diz se as páginas estão em ordem. */
@@ -334,6 +343,8 @@ export interface EdicaoCapitulo {
   numero?: number;
   /** Vazio ou null tira o título. */
   titulo?: string | null;
+  /** false = não está, e ele vai para a fila. */
+  em_portugues?: boolean;
 }
 
 export interface ObraDetalhe extends ObraResumo {
@@ -384,6 +395,7 @@ export interface PedidoImportacaoUrl {
   urls: string[];
   numero: number | null;
   titulo: string | null;
+  em_portugues: boolean;
 }
 
 /** Pedido para ler o texto de um capítulo (POST /api/capitulos/{id}/ler-texto). */
@@ -547,6 +559,55 @@ export interface Fila {
 /** Resposta 202 de POST /api/fila. */
 export interface AdicionadosNaFila {
   adicionados: number;
+}
+
+// ---------- Capítulos que já existem em português ----------
+
+/** Uma obra que existe em português, no lugar de onde os capítulos vêm. */
+export interface ObraLa {
+  id: number;
+  titulo: string;
+  fonte: string;
+  capa_url: string;
+}
+
+/** GET /api/obras/{id}/em-portugues */
+export interface ObraEmPortugues {
+  /** O melhor palpite do nome, para já vir escrito na busca. */
+  nome: string;
+  /** null = ela ainda não escolheu qual é. */
+  escolhida: ObraLa | null;
+  /** Os que há lá agora, em ordem. `pedido` = está a caminho. */
+  capitulos: { numero: number; no_app: boolean; pedido: boolean }[];
+}
+
+export interface CapituloVindo {
+  obra_id: number;
+  numero: number;
+  estado: "esperando" | "vindo" | "erro";
+  /** Páginas. */
+  feitas: number;
+  /** 0 = ainda não se sabe. */
+  paginas: number;
+  /** Do erro. */
+  mensagem: string | null;
+}
+
+export interface CapituloQueChegou {
+  obra_id: number;
+  obra_titulo: string;
+  numero: number;
+  quando: string;
+}
+
+/** GET /api/em-portugues */
+export interface EmPortugues {
+  /** false = falta o programa que busca: nada disto aparece. */
+  instalado: boolean;
+  /** Na ordem em que vão chegar. */
+  pedidos: CapituloVindo[];
+  /** Desde que o app abriu, do mais novo para o mais antigo. */
+  chegaram: CapituloQueChegou[];
 }
 
 // ---------- Cópias de segurança e o que foi apagado ----------

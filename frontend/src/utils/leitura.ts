@@ -1,6 +1,6 @@
 // As palavras da lista de leitura: onde ela está em cada obra, o que falta e o que dá para fazer agora.
-// O que o app viu no site dela é certo; o que vem do catálogo é aproximado, e a frase sempre diz isso ("uns 27"). O que o
-// app não sabe não aparece.
+// O que o app viu no site dela, ou já em português, é certo; o que vem do catálogo é aproximado, e a frase sempre diz isso
+// ("uns 27"). O que o app não sabe não aparece.
 import type {
   CapitulosDaLista,
   EstadoDaObra,
@@ -48,14 +48,17 @@ export function nomeDoEstado(l: LeituraDaObra): string | null {
   return estado === "completa" && l.total_no_original ? "completa no original" : ESTADOS[estado];
 }
 
+/** Onde está o último que ela consegue pegar. */
+const onde = ({ ultimo_de }: LeituraDaObra) => (ultimo_de === "portugues" ? "em português" : "no site");
+
 /** Quantos capítulos há no original e ainda não chegaram para ela. null = nada a dizer. */
 export function noOriginal(l: LeituraDaObra): string | null {
   if (!l.total_no_original) return null;
   const total = uns(l.total_no_original);
-  const onde = l.ultimo_de === "site" ? "no site" : "em inglês";
   const la = l.ultimo_lancado ? oUltimo(l) : null;
-  if (!l.completa) return `No original já saíram ${total}${la ? `; ${onde}, ${la}` : ""}.`;
-  const sairam = la ? ` ${maiuscula(onde)}, por enquanto, ${la}.` : "";
+  const ali = l.ultimo_de === "site" || l.ultimo_de === "portugues" ? onde(l) : "em inglês";
+  if (!l.completa) return `No original já saíram ${total}${la ? `; ${ali}, ${la}` : ""}.`;
+  const sairam = la ? ` ${maiuscula(ali)}, por enquanto, ${la}.` : "";
   return `No original ela já ${estadoDaObra(l) === "cancelada" ? "parou" : "terminou"}, com ${total} capítulos.${sairam}`;
 }
 
@@ -73,6 +76,10 @@ export function quaisCapitulos({ de, ate, quantos }: CapitulosDaLista): string {
   if (quantos === 1 || Math.floor(ate) - Math.ceil(de) + 1 === quantos) return faixaPorExtenso({ de, ate });
   return `${quantos} capítulos`;
 }
+
+/** O mesmo, só pelos números. */
+export const osCapitulos = (numeros: number[]) =>
+  quaisCapitulos({ de: Math.min(...numeros), ate: Math.max(...numeros), quantos: numeros.length, ids: [] });
 
 /** "nenhuma estrela", "1 estrela", "4 estrelas". */
 export const nomeDaNota = (nota: number) => (nota === 0 ? "nenhuma estrela" : plural(nota, "estrela", "estrelas"));
@@ -139,6 +146,7 @@ export function ateOndeLeu(l: LeituraDaObra): string | null {
   if (!l.lido_ate_confirmado) return `Deve ter lido até o ${numero}`;
   if (l.situacao === "terminei" && l.faltam_ler === 0) return `Leu até o fim, no ${numero}`;
   if (l.situacao === "em_dia" && l.ultimo_lancado !== null) {
+    if (l.ultimo_de === "portugues") return `Leu até o ${numero}, o último em português`;
     return `Leu até o ${numero}, ${l.trancados.length > 0 ? "o último grátis" : "o último que saiu"}`;
   }
   return `Leu até o ${numero}`;
@@ -162,8 +170,12 @@ export function oQueTem(l: LeituraDaObra, naFila = 0): string[] {
   if (l.faltam_no_site) {
     const quantos = l.ultimo_de === "catalogo" ? uns(l.faltam_no_site) : formatarNumero(l.faltam_no_site);
     const umSo = l.faltam_no_site === 1;
-    if (l.lido_ate === null && l.ultimo_no_app === null) pedacos.push(`${quantos} ${umSo ? "capítulo" : "capítulos"} no site`);
-    else pedacos.push(`${umSo ? "falta" : "faltam"} ${quantos} no site`);
+    if (l.lido_ate === null && l.ultimo_no_app === null) {
+      pedacos.push(`${quantos} ${umSo ? "capítulo" : "capítulos"} ${onde(l)}`);
+    } else pedacos.push(`${umSo ? "falta" : "faltam"} ${quantos} ${onde(l)}`);
+  }
+  if (l.em_portugues > 0 && !(l.faltam_no_site && l.ultimo_de === "portugues")) {
+    pedacos.push(`${l.em_portugues} já em português`);
   }
   return pedacos;
 }
@@ -222,15 +234,17 @@ export function oQueBuscar(l: LeituraDaObra): string {
 }
 
 /** A única ação que faz sentido agora para a obra (o resto fica no menu). null = nada a fazer. */
-export type AcaoDaObra = "baixar" | "li" | "preparar" | "buscar" | "link" | "parecidas" | null;
+export type AcaoDaObra = "baixar" | "li" | "preparar" | "portugues" | "buscar" | "link" | "parecidas" | null;
 
-export function acaoDaObra({ leitura: l }: ObraResumo): AcaoDaObra {
+export function acaoDaObra({ leitura: l, em_portugues }: ObraResumo): AcaoDaObra {
   if (l.situacao === "terminei") return l.catalogo ? "parecidas" : null;
   if (ePalpite(l)) return "li";
   // Se o próximo que ela ia ler falta aqui, antes dos seguintes vale ir buscar.
-  const buscarAntes = l.site_url !== null && faltaAntes(l);
+  const buscarAntes = (l.site_url !== null || em_portugues !== null) && faltaAntes(l);
   if (l.para_baixar && !l.vao_sozinhos && !buscarAntes) return "baixar";
   if (l.com_ela || l.a_caminho) return "li";
   if (l.em_preparo > 0) return "preparar";
+  // Se já existe em português, não precisa traduzir.
+  if (em_portugues && (l.em_portugues > 0 || l.ultimo_de === "portugues" || !l.site_url)) return "portugues";
   return l.site_url ? "buscar" : "link";
 }

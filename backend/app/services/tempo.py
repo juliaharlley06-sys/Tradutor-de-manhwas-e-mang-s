@@ -43,6 +43,7 @@ LEITURA_DUPLA = 3  # a página de mangá é lida também ampliada (ocr.ampliacao
 PESO_DA_MEDIDA_NOVA = 0.3  # média que se adapta aos poucos (uma medida estranha não estraga)
 CAPITULO_COMUM = 100  # textos ou megapixels: a medida de um capítulo menor que isso pesa menos
 ETAPAS = ("leitura", "traducao", "limpeza", "insercao")
+NADA = dict.fromkeys((*ETAPAS, "novas"), 0.0)
 
 
 def _chave(etapa: str) -> str:
@@ -73,6 +74,8 @@ def taxas() -> dict[str, float]:
 
 def pendente(capitulo: Capitulo) -> dict[str, float]:
     """O trabalho que falta em cada etapa (megapixels ou textos) e, em "novas", os megapixels das páginas nunca lidas."""
+    if capitulo.em_portugues:
+        return NADA.copy()
     paginas = paginas_da_historia(capitulo)
     ler = {p.id for p in paginas if falta_ler(p)}
     novas = sum(_megapixels(p) for p in paginas if p.ocr_feito_em is None)
@@ -107,15 +110,18 @@ def segundos_estimados(capitulo: Capitulo) -> int:
     return round(total)
 
 
-def medir(etapa: str, trabalho: float, fazer: Callable[[], None]) -> None:
-    """Roda a etapa e guarda quanto ela levou por unidade de trabalho (se havia trabalho)."""
+def medir(etapa: str, trabalho: float, fazer: Callable[[], bool | None]) -> bool:
+    """Roda a etapa e guarda quanto ela levou por unidade de trabalho (se havia trabalho). Devolve se ela parou no meio,
+    porque o capítulo já está em português (ver leitura.ler_capitulo): essa medida não vale."""
     chave = _chave(etapa)
     vai_baixar = chave == _TRADUCAO and not ia_local.esta_baixado()  # o download não conta
     inicio = time.monotonic()
-    fazer()
+    if fazer():
+        return True
     duracao = time.monotonic() - inicio
     if not vai_baixar and trabalho > 0.05 and duracao > INICIO[chave]:
         registrar(chave, (duracao - INICIO[chave]) / trabalho, trabalho)
+    return False
 
 
 def registrar(chave: str, valor: float, trabalho: float) -> None:

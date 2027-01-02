@@ -1,6 +1,6 @@
 // O que dá para importar: extensões aceitas e arquivos que devem ser ignorados.
 
-export const EXTENSOES_IMAGEM = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
+export const EXTENSOES_IMAGEM = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".bmp"];
 /** Arquivos que já são um capítulo inteiro. */
 export const EXTENSOES_CAPITULO = [".cbz", ".zip", ".pdf"];
 export const EXTENSOES_ACEITAS = [...EXTENSOES_CAPITULO, ...EXTENSOES_IMAGEM];

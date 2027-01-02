@@ -113,8 +113,8 @@ function BarraSuperior({
           )}
         </div>
 
-        {/* Troca Original / Limpa / Traduzida, só quando o capítulo tem páginas limpas */}
-        {limpas > 0 && (
+        {/* Troca Original / Limpa / Traduzida, só quando o capítulo tem páginas limpas (o que já veio em português é um só) */}
+        {limpas > 0 && !capitulo?.em_portugues && (
           <TrocaVersao
             valor={versao}
             aoTrocar={aoTrocarVersao}

@@ -1,4 +1,5 @@
-// Diálogo "Editar capítulo": corrige o número (ex.: importado como 13 quando era o 12,5) e o título.
+// Diálogo "Editar capítulo": corrige o número (ex.: importado como 13 quando era o 12,5), o título e se ele já veio em
+// português.
 // Segue o jeito do "Renomear obra" (DialogoTitulo).
 import { useId, useState } from "react";
 import { ErroApi, mensagemDeErro } from "../api/cliente";
@@ -8,6 +9,7 @@ import { formatarNumero } from "../utils/formatar";
 import { Botao } from "./Botao";
 import { CampoTexto } from "./Campo";
 import { AvisoErro, Dialogo, RodapeDialogo } from "./Dialogo";
+import { JaEmPortugues } from "./OpcaoProcessar";
 
 /** O mesmo limite do servidor. */
 const MAIOR_NUMERO = 100000;
@@ -62,6 +64,9 @@ function Formulario({
 }) {
   const [numero, setNumero] = useState(formatarNumero(capitulo.numero));
   const [titulo, setTitulo] = useState(capitulo.titulo ?? "");
+  const [emPortugues, setEmPortugues] = useState(capitulo.em_portugues);
+  // Dizer isso de um que o app já traduziu jogaria a tradução fora.
+  const perguntarPortugues = capitulo.em_portugues || capitulo.paginas_prontas === 0;
   const [erroNumero, setErroNumero] = useState<string | null>(null);
   const idNumero = useId();
   const idTitulo = useId();
@@ -98,6 +103,7 @@ function Formulario({
     const dados: EdicaoCapitulo = {};
     if (valor !== capitulo.numero) dados.numero = valor;
     if (tituloLimpo !== (capitulo.titulo ?? "")) dados.titulo = tituloLimpo || null;
+    if (emPortugues !== capitulo.em_portugues) dados.em_portugues = emPortugues;
     if (Object.keys(dados).length === 0) {
       aoFechar();
       return;
@@ -152,6 +158,19 @@ function Formulario({
         <span aria-hidden="true">⋆ </span>
         Dá para usar número quebrado, como 12,5. Com o título vazio, o capítulo fica sem título.
       </p>
+      {perguntarPortugues && (
+        <div className="mt-4">
+          <JaEmPortugues
+            marcado={emPortugues}
+            aoMarcar={setEmPortugues}
+            dica={
+              capitulo.em_portugues
+                ? "Se não está, desmarque, e eu traduzo."
+                : "Marque se as páginas vieram traduzidas: ele fica pronto na hora."
+            }
+          />
+        </div>
+      )}
       {erroGeral && <AvisoErro>{erroGeral}</AvisoErro>}
       <RodapeDialogo>
         <Botao variante="secundario" onClick={aoFechar} disabled={editar.isPending}>

@@ -1,10 +1,12 @@
 // O que o Mochi tem para contar, do mais importante para o menos: a estreia da lista, o iPad, a pergunta "já leu?", a
-// nota da obra que ela terminou, um arquivo da pasta que não entrou, páginas em dúvida, capítulo novo no site, o que chegou pela pasta e a fila. Ele diz um por
-// vez; depois da resposta, vem o próximo.
+// nota da obra que ela terminou, um arquivo da pasta que não entrou, um capítulo em português que não veio, páginas em
+// dúvida, capítulo novo no site, o que chegou, o que está vindo e a fila. Ele diz um por vez; depois da resposta, vem o
+// próximo.
 import { useState, type ReactNode } from "react";
 import {
   useAbrirPasta,
   useAindaNaoLi,
+  useEmPortugues,
   useFila,
   useNoIpad,
   useNovidadeVista,
@@ -12,9 +14,9 @@ import {
   useOpcoes,
   usePastaAutomatica,
 } from "../api/consultas";
-import type { ChegouNaPasta, Fila, ObraResumo, PastaAutomatica } from "../api/tipos";
+import type { CapituloQueChegou, ChegouNaPasta, EmPortugues, Fila, ObraResumo, PastaAutomatica } from "../api/tipos";
 import { formatarNumero, horaPrevista, plural, textoFalta } from "../utils/formatar";
-import { duvidaDasPaginas, faixaPorExtenso, quaisCapitulos, semContar } from "../utils/leitura";
+import { duvidaDasPaginas, faixaPorExtenso, osCapitulos, quaisCapitulos, semContar } from "../utils/leitura";
 import { useAnotar } from "../utils/useAnotar";
 import { avisarErro } from "./AvisoApagado";
 import type { Janela } from "./JanelasDaObra";
@@ -81,6 +83,7 @@ export function useRecados(
   const pasta = usePastaAutomatica().data;
   const fila = useFila().data;
   const ipad = useNoIpad().data;
+  const portugues = useEmPortugues().data;
   const pastaLigada = useOpcoes().data?.pasta_automatica !== false;
   const { liAte, ocupado } = useAnotar();
   const ainda = useAindaNaoLi();
@@ -262,7 +265,19 @@ export function useRecados(
     });
 
   const chegadas = doQueChegou(pasta?.recentes ?? [], fila, fechar);
-  const recados = [...estreia, ...doIpad, ...perguntas, ...notas, ...problemas, ...duvidas, ...novidades, ...chegadas];
+  const recados = [
+    ...estreia,
+    ...doIpad,
+    ...perguntas,
+    ...notas,
+    ...problemas,
+    ...naoVieram(portugues, obras, fechar),
+    ...duvidas,
+    ...novidades,
+    ...chegadas,
+    ...chegaramEmPortugues(portugues, fechar),
+    ...vindoEmPortugues(portugues, obras),
+  ];
   const daFila = recadoDaFila(fila, obras, aoAbrir, fechar);
   if (daFila) recados.push(daFila);
 
@@ -285,12 +300,7 @@ function doQueChegou(recentes: ChegouNaPasta[], fila: Fila | undefined, fechar: 
   return [...grupos].map(([grupo, chegadas]): Recado => {
     const { obra_titulo, estado } = chegadas[0];
     const numeros = chegadas.map((c) => c.numero);
-    const quais = quaisCapitulos({
-      de: Math.min(...numeros),
-      ate: Math.max(...numeros),
-      quantos: numeros.length,
-      ids: [],
-    });
+    const quais = osCapitulos(numeros);
     const ok = { rotulo: "Ok", aoClicar: () => fechar(...chegadas.map(chaveDaChegada)) };
     return {
       chave: `${grupo}:${chegadas.length}`,
@@ -310,6 +320,77 @@ function doQueChegou(recentes: ChegouNaPasta[], fila: Fila | undefined, fechar: 
       botoes: estado === "entrou" ? [{ rotulo: "Ver a fila", para: "/fila" }, ok] : [ok],
     };
   });
+}
+
+const verAObra = (obraId: number) => ({ rotulo: "Ver a obra", principal: true, para: `/obras/${obraId}` });
+
+/** Os capítulos em português que não deram certo. Uma obra por recado. */
+function naoVieram(portugues: EmPortugues | undefined, obras: ObraResumo[], fechar: (chave: string) => void): Recado[] {
+  return obras.flatMap((obra): Recado[] => {
+    const erros = (portugues?.pedidos ?? []).filter((p) => p.obra_id === obra.id && p.estado === "erro");
+    if (erros.length === 0) return [];
+    const numeros = erros.map((p) => p.numero);
+    const chave = `nao-veio:${obra.id}:${numeros.join()}`;
+    return [
+      {
+        chave,
+        humor: "preocupado",
+        texto: (
+          <>
+            Não consegui trazer {osCapitulos(numeros)} de <Forte>{obra.titulo}</Forte> em português. {erros[0].mensagem}
+          </>
+        ),
+        botoes: [verAObra(obra.id), { rotulo: "Entendi", aoClicar: () => fechar(chave) }],
+      },
+    ];
+  });
+}
+
+const chaveDoPortugues = (c: CapituloQueChegou) => `em-portugues:${c.obra_id}:${c.numero}:${c.quando}`;
+
+/** Os que já chegaram em português, quando não há mais nenhum vindo da mesma obra. */
+function chegaramEmPortugues(portugues: EmPortugues | undefined, fechar: (...chaves: string[]) => void): Recado[] {
+  const aindaVindo = new Set(portugues?.pedidos.filter((p) => p.estado !== "erro").map((p) => p.obra_id));
+  const grupos = new Map<number, CapituloQueChegou[]>();
+  for (const chegou of portugues?.chegaram ?? []) {
+    if (aindaVindo.has(chegou.obra_id) || fechados.has(chaveDoPortugues(chegou))) continue;
+    grupos.set(chegou.obra_id, [...(grupos.get(chegou.obra_id) ?? []), chegou]);
+  }
+  return [...grupos].map(([obraId, chegaram]): Recado => {
+    const umSo = chegaram.length === 1;
+    return {
+      chave: `em-portugues:${obraId}:${chegaram.length}`,
+      humor: "feliz",
+      texto: (
+        <>
+          {umSo ? "Chegou" : "Chegaram"} em português: <Forte>{chegaram[0].obra_titulo}</Forte>,{" "}
+          {osCapitulos(chegaram.map((c) => c.numero))}. Já {umSo ? "está pronto" : "estão prontos"} ♡
+        </>
+      ),
+      botoes: [verAObra(obraId), { rotulo: "Ok", aoClicar: () => fechar(...chegaram.map(chaveDoPortugues)) }],
+    };
+  });
+}
+
+/** O capítulo em português que está vindo e quantos vêm depois dele. */
+function vindoEmPortugues(portugues: EmPortugues | undefined, obras: ObraResumo[]): Recado[] {
+  const pedidos = portugues?.pedidos.filter((p) => p.estado !== "erro") ?? [];
+  const obra = obras.find(({ id }) => id === pedidos[0]?.obra_id);
+  if (!obra) return [];
+  const depois = pedidos.length - 1;
+  return [
+    {
+      chave: "vindo-em-portugues",
+      humor: "pensando",
+      texto: (
+        <>
+          Estou trazendo o <Forte>capítulo {formatarNumero(pedidos[0].numero)}</Forte> de <Forte>{obra.titulo}</Forte> em
+          português{depois > 0 && `, e depois dele ${depois === 1 ? "vem mais 1" : `vêm mais ${depois}`}`}.
+        </>
+      ),
+      botoes: [{ ...verAObra(obra.id), principal: false }],
+    },
+  ];
 }
 
 /** O capítulo sendo preparado, os que esperam a vez ou o que acabou de ficar pronto (e vai para o iPad, se vai). */

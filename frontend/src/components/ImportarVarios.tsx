@@ -80,7 +80,9 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
   const [pasta, setPasta] = useState<PastaEscolhida | null>(null);
   const [itens, setItens] = useState<ItemLote[]>([]);
   const [erro, setErro] = useState<string | null>(null);
-  const [emFila, setEmFila] = useState(true);
+  const [emPortugues, setEmPortugues] = useState(false);
+  const [porNaFila, setPorNaFila] = useState(true);
+  const emFila = porNaFila && !emPortugues;
   const [idioma, setIdioma] = useState<Idioma | null>(null);
   const [erroIdioma, setErroIdioma] = useState<string | null>(null);
   const [atual, setAtual] = useState<{ posicao: number; progresso: number } | null>(null);
@@ -185,6 +187,7 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
         const capitulo = await importarCapitulo(obraId, {
           arquivos: item.arquivos,
           numero: item.numero,
+          emPortugues,
           aoProgredir: (progresso) => setAtual({ posicao: i + 1, progresso }),
           sinal: ctrl.signal,
         });
@@ -405,9 +408,11 @@ export function ImportarVarios({ obraId, idiomaObra, seletor, aoMudarOcupado, ao
 
             {paraImportar.length > 0 && (
               <OpcaoProcessar
-                marcado={emFila}
+                emPortugues={emPortugues}
+                aoMarcarEmPortugues={setEmPortugues}
+                marcado={porNaFila}
                 aoMarcar={(v) => {
-                  setEmFila(v);
+                  setPorNaFila(v);
                   setErroIdioma(null);
                 }}
                 pedirIdioma={!idiomaObra}

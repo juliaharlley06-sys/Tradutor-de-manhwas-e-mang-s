@@ -4,7 +4,16 @@ import type { ObraResumo } from "../api/tipos";
 import { plural } from "../utils/formatar";
 import { acaoDaObra, oQueBuscar } from "../utils/leitura";
 import { Botao, classesBotao } from "./Botao";
-import { IconeBaixar, IconeCoracao, IconeFila, IconeLink, IconeLivro, IconeProcessar, IconeSair } from "./Icones";
+import {
+  IconeBaixar,
+  IconeCoracao,
+  IconeFila,
+  IconeLink,
+  IconeLivro,
+  IconeProcessar,
+  IconeProcurar,
+  IconeSair,
+} from "./Icones";
 import type { Janela } from "./JanelasDaObra";
 
 interface PropsAcao {
@@ -12,7 +21,7 @@ interface PropsAcao {
   aoAbrir: (janela: Janela) => void;
   /** Capítulos desta obra na fila. */
   naFila?: number;
-  /** Na página da própria obra, não há para onde levar: "Processar" e "Parecidas" já estão ali. */
+  /** Na página da própria obra, não há para onde levar: "Processar", "Parecidas" e "Buscar em português" já estão ali. */
   naPagina?: boolean;
 }
 
@@ -53,6 +62,14 @@ export function AcaoDaObra({ obra, aoAbrir, naFila = 0, naPagina = false }: Prop
           <IconeProcessar tamanho={17} />
           Traduzir {plural(leitura.em_preparo, "capítulo", "capítulos")}
         </Link>
+      );
+    case "portugues":
+      if (naPagina) return null;
+      return (
+        <Botao variante="secundario" tamanho="sm" onClick={() => aoAbrir("portugues")}>
+          <IconeProcurar tamanho={17} />
+          Buscar em português
+        </Botao>
       );
     case "buscar":
       return (

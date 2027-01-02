@@ -126,12 +126,14 @@ def reservar_pasta(db: Session, obra_id: int | None = None) -> int:
     return novo
 
 
-def verificar_numero_livre(db: Session, obra_id: int, numero: float | None) -> Capitulo | None:
-    """Devolve o capítulo que vai dar lugar ao novo, se o que há com esse número está em dúvida."""
+def verificar_numero_livre(
+    db: Session, obra_id: int, numero: float | None, substituir: bool = False
+) -> Capitulo | None:
+    """Devolve o capítulo que vai dar lugar ao novo, se o que há com esse número está em dúvida, ou se é para `substituir`."""
     if numero is None:
         return None
     ha = db.scalar(select(Capitulo).where(Capitulo.obra_id == obra_id, Capitulo.numero == numero))
-    if ha is not None and not em_duvida(ha):
+    if ha is not None and not em_duvida(ha) and not substituir:
         raise NumeroRepetido(numero)
     return ha
 
@@ -142,17 +144,20 @@ def salvar_capitulo(
     numero: float | None,
     titulo: str | None,
     extraido: CapituloExtraido,
+    em_portugues: bool = False,
+    substituir: bool = False,
 ) -> int:
     """Cria o capítulo, grava as imagens originais e devolve o id do capítulo.
 
-    Sem número, usa o próximo depois do maior capítulo da obra.
+    Sem número, usa o próximo depois do maior capítulo da obra. `em_portugues`: já veio assim, e fica pronto na hora.
+    `substituir`: o que já há com esse número dá lugar a este (e fica guardado, ver apagados.py).
     """
-    from app.services import apagados, capas
+    from app.services import apagados, capas, ja_em_portugues
 
     if numero is None:
         numeros = db.scalars(select(Capitulo.numero).where(Capitulo.obra_id == obra_id)).all()
         numero = float(int(max(numeros, default=0)) + 1)
-    antigo = verificar_numero_livre(db, obra_id, numero)
+    antigo = verificar_numero_livre(db, obra_id, numero, substituir)
     ordem = extraido.ordem
     if antigo is not None:
         apagados.guardar(obra_id, antigo.id)
@@ -193,5 +198,7 @@ def salvar_capitulo(
         db.rollback()
         shutil.rmtree(pasta_capitulo(obra_id, capitulo.id), ignore_errors=True)
         raise
+    if em_portugues:
+        ja_em_portugues.deixar_pronto(capitulo.id)
     capas.gerar_em_segundo_plano([capitulo.id])  # a capa automática do capítulo
     return capitulo.id

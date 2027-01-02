@@ -8,7 +8,10 @@ import "./index.css";
 
 const clienteQuery = new QueryClient({
   defaultOptions: {
+    // O servidor é este computador: os pedidos não esperam a internet voltar.
+    mutations: { networkMode: "always" },
     queries: {
+      networkMode: "always",
       staleTime: 30_000,
       refetchOnWindowFocus: false,
       // Tenta de novo só uma vez, e nunca quando o pedido não existe (404/422).

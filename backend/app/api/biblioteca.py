@@ -19,7 +19,7 @@ from app.models import schemas
 from app.models.tabelas import Bloco, Capitulo, Obra, Pagina
 from app.pipeline.limpeza import parece_desenho, sera_apagado
 from app.pipeline.marcas import e_marca_dagua
-from app.pipeline import download_url, sites
+from app.pipeline import download_url, sites, suwayomi
 from app.pipeline.catalogo import CatalogoFora, Serie
 from app.pipeline.importacao import ErroImportacao, extrair_paginas
 from app.services import (
@@ -28,6 +28,8 @@ from app.services import (
     catalogo,
     configuracoes,
     diario,
+    em_portugues,
+    ja_em_portugues,
     lista,
     meus_sites,
     no_ipad,
@@ -176,6 +178,7 @@ def _capitulo_resumo(capitulo: Capitulo) -> schemas.CapituloResumo:
         textos_para_conferir=sum(1 for b in para_traduzir if alertas_visiveis(b, sites)),
         segundos_estimados=tempo.segundos_estimados(capitulo),
         capa_url=_capa_capitulo(capitulo, paginas),
+        em_portugues=bool(capitulo.em_portugues),
         no_ipad=capitulo.baixado_em is not None and capitulo.no_ipad is not None and not capitulo.no_ipad.sumiu,
         ordem=_ordem(capitulo),
         criado_em=capitulo.criado_em,
@@ -256,6 +259,7 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
         ultimo_lancado=leitura.ultimo_lancado,
         ultimo_de=leitura.ultimo_de,
         faltam_no_site=leitura.faltam_no_site,
+        em_portugues=leitura.em_portugues,
         trancados=leitura.trancados,
         faltam_ler=len(nao_lidos) + sum(ate - de + 1 for de, ate in leitura.faltando) + (leitura.faltam_no_site or 0),
         novidade=schemas.Faixa(de=leitura.novidade[0], ate=leitura.novidade[1]) if leitura.novidade else None,
@@ -274,6 +278,13 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
     )
 
 
+def _em_portugues(obra: Obra) -> schemas.OndeEmPortugues | None:
+    la = em_portugues.escolhida(obra)
+    if la is None or not suwayomi.instalado():
+        return None
+    return schemas.OndeEmPortugues(fonte=la["fonte"], olhado_em=la["em"], ultimo=max(la["capitulos"], default=None))
+
+
 def obra_resumo(obra: Obra) -> schemas.ObraResumo:
     return schemas.ObraResumo(
         id=obra.id,
@@ -284,6 +295,7 @@ def obra_resumo(obra: Obra) -> schemas.ObraResumo:
         capa_url=capa_da_obra_url(obra),
         capa_personalizada=_versao_do_arquivo(obra.capa_arquivo) is not None,
         nota=obra.nota,
+        em_portugues=_em_portugues(obra),
         leitura=_leitura(obra),
     )
 
@@ -490,18 +502,19 @@ def importar_capitulo(
     arquivos: list[UploadFile] = File(...),
     numero: float | None = Form(None),
     titulo: str | None = Form(None),
+    em_portugues: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     """Importa um capítulo a partir de um CBZ/ZIP/PDF ou de várias imagens (ou uma pasta).
 
     Para pastas, envie cada imagem com o caminho relativo como nome do arquivo,
-    para que a ordem das páginas seja preservada.
+    para que a ordem das páginas seja preservada. O que já está em português (`em_portugues`) fica pronto na hora.
     """
     _carregar_obra(db, obra_id)
     try:
         verificar_numero_livre(db, obra_id, numero)
         extraido = extrair_paginas([(a.filename or "", a.file) for a in arquivos])
-        capitulo_id = salvar_capitulo(db, obra_id, numero, titulo, extraido)
+        capitulo_id = salvar_capitulo(db, obra_id, numero, titulo, extraido, em_portugues)
     except NumeroRepetido as erro:
         raise HTTPException(status.HTTP_409_CONFLICT, str(erro)) from erro
     except ErroImportacao as erro:
@@ -536,7 +549,7 @@ def importar_capitulo_por_link(obra_id: int, dados: schemas.ImportarPorLink, db:
             if obra is not None and not obra.site_url:
                 meus_sites.por_na_obra(sessao, obra, sites.pagina_da_obra(urls[0]))
             try:
-                capitulo_id = salvar_capitulo(sessao, obra_id, dados.numero, dados.titulo, extraido)
+                capitulo_id = salvar_capitulo(sessao, obra_id, dados.numero, dados.titulo, extraido, dados.em_portugues)
             except NumeroRepetido as erro:
                 raise ErroImportacao(str(erro)) from erro
         tarefas.atualizar(
@@ -579,9 +592,14 @@ def detalhar_capitulo(capitulo_id: int, db: Session = Depends(get_db)):
 
 @router.patch("/capitulos/{capitulo_id}", response_model=schemas.CapituloResumo)
 def atualizar_capitulo(capitulo_id: int, dados: schemas.CapituloAtualizar, db: Session = Depends(get_db)):
-    """Corrige o número (ou o título) de um capítulo importado com o número errado. Os arquivos
-    ficam na pasta pelo id, então nada muda no disco."""
+    """Corrige o número (ou o título) de um capítulo importado com o número errado, e se ele já está em português. Os
+    arquivos ficam na pasta pelo id, então nada muda no disco."""
     capitulo = _carregar_capitulo(db, capitulo_id)
+    mudou_o_idioma = dados.em_portugues is not None and dados.em_portugues != bool(capitulo.em_portugues)
+    if mudou_o_idioma and tarefas.capitulo_ocupado(capitulo_id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Este capítulo está sendo processado. Espere terminar e tente de novo."
+        )
     if dados.numero is not None and dados.numero != capitulo.numero:
         if any(c.numero == dados.numero for c in capitulo.obra.capitulos if c.id != capitulo.id):
             raise HTTPException(
@@ -591,6 +609,8 @@ def atualizar_capitulo(capitulo_id: int, dados: schemas.CapituloAtualizar, db: S
     if "titulo" in dados.model_fields_set:
         capitulo.titulo = (dados.titulo or "").strip() or None
     db.commit()
+    if mudou_o_idioma:
+        ja_em_portugues.mudar(capitulo_id, dados.em_portugues)
     return _capitulo_resumo(_carregar_capitulo(db, capitulo_id))
 
 

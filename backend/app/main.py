@@ -7,6 +7,7 @@ from app.api import (
     biblioteca,
     configuracoes as rotas_das_configuracoes,
     diario,
+    em_portugues as rotas_em_portugues,
     exportacao,
     fila,
     insercao,
@@ -21,7 +22,18 @@ from app.api import (
 from app.core.arquivos import NOME_DO_APP
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
-from app.services import capas, catalogo, configuracoes, copias, meus_sites, no_ipad, no_site, pasta_automatica, tarefas
+from app.services import (
+    capas,
+    catalogo,
+    configuracoes,
+    copias,
+    em_portugues,
+    meus_sites,
+    no_ipad,
+    no_site,
+    pasta_automatica,
+    tarefas,
+)
 from app.services.manutencao import ajustes_em_segundo_plano, rever_paginas_limpas_com_regra_antiga
 
 
@@ -48,6 +60,7 @@ async def lifespan(_app: FastAPI):
     pasta_automatica.comecar_a_olhar()
     catalogo.comecar_a_conferir()
     no_site.comecar_a_olhar()
+    em_portugues.retomar()
     yield
 
 
@@ -64,6 +77,7 @@ app.include_router(seguranca.router)
 app.include_router(lista.router)
 app.include_router(sites.router)
 app.include_router(diario.router)
+app.include_router(rotas_em_portugues.router)
 app.include_router(rotas_das_configuracoes.router)
 
 
