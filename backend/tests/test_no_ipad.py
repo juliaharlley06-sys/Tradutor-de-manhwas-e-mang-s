@@ -20,6 +20,7 @@ from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Capitulo, NoIpad, Obra, Pagina
 from app.services import configuracoes, no_ipad, tarefas
+from tests.test_biblioteca import _png
 from tests.test_copias import _capitulo, limpo  # noqa: F401  (cada teste começa com a biblioteca vazia)
 from tests.test_lista import ONTEM, _baixar, _leitura, _li, _no_diario, _obra, diario_vazio  # noqa: F401
 
@@ -113,6 +114,19 @@ def test_os_prontos_vao_e_ficam_com_ela(client):
     antes = {f: f.stat().st_mtime_ns for f in ICLOUD.rglob("*.cbz")}
     no_ipad.arrumar()
     assert {f: f.stat().st_mtime_ns for f in ICLOUD.rglob("*.cbz")} == antes  # nada é feito de novo à toa
+
+
+def test_os_que_ja_vieram_em_portugues_vao_como_vieram(client):
+    configuracoes.escolher_ipad(formato="pdf")
+    vermelha, verde, azul = (200, 30, 30), (30, 200, 30), (30, 30, 200)
+    paginas = [("arquivos", (f"{n}.png", _png(300, 400, cor), "image/png")) for n, cor in enumerate((vermelha, verde, azul))]
+    obra_id = client.post("/api/obras", json={"titulo": "Em português"}).json()["id"]
+    client.post(f"/api/obras/{obra_id}/capitulos", files=paginas, data={"numero": "1", "em_portugues": "true"})
+    no_ipad.arrumar()
+    assert _la() == ["Em português/Capítulo 1.pdf"]
+    with pymupdf.open(ICLOUD / NOME_DO_APP / _la()[0]) as pdf:
+        cores = [pagina.get_pixmap().pixel(50, 50) for pagina in pdf]
+    assert [cor.index(max(cor)) for cor in cores] == [0, 1, 2]
 
 
 def test_sem_icloud_desligado_ou_sem_saber_o_formato_nada_vai(client):
