@@ -47,6 +47,7 @@ class Obra(Base):
     catalogo_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     catalogo_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     novidade_vista: Mapped[float | None] = mapped_column(Float, nullable=True)  # último lançamento que ela já sabe
+    nota: Mapped[int | None] = mapped_column(Integer, nullable=True)  # as estrelas dela, de 0 a 5
     # A pasta da obra na pasta automática (ver services/pasta_automatica.py).
     pasta_nome: Mapped[str | None] = mapped_column(String(120), nullable=True)
 

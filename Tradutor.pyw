@@ -1,9 +1,9 @@
-"""Abre o Tradutor sem janelas pretas (é o que o atalho da Área de Trabalho roda).
+"""Abre o Mangá Lab sem janelas pretas (é o que o atalho da Área de Trabalho roda).
 
 Roda com o `pythonw.exe` do backend (Python sem janela). Prepara as peças, liga o backend
 (uvicorn, porta 8000) e a interface (Vite, porta 5173) escondidos e abre o navegador. O Mochi fica
 na área de notificação, perto do relógio: clicar nele abre o app; o botão direito tem "Fechar o
-Tradutor" (pergunta antes se um capítulo está sendo processado). Os registros do backend e da
+Mangá Lab" (pergunta antes se um capítulo está sendo processado). Os registros do backend e da
 interface ficam em `data/logs/`; erros aparecem numa caixa de mensagem.
 
 `Abrir Tradutor.bat` continua existindo: faz o mesmo, com as janelas à vista (para consertos e
@@ -38,7 +38,7 @@ PORTA_BACKEND = int(os.environ.get("TRADUTOR_PORTA_BACKEND", "8000"))
 PORTA_INTERFACE = int(os.environ.get("TRADUTOR_PORTA_INTERFACE", "5173"))
 ENDERECO = f"http://localhost:{PORTA_INTERFACE}"
 SEM_JANELA = subprocess.CREATE_NO_WINDOW
-TITULO = "Tradutor de Manhwas"
+TITULO = "Mangá Lab"
 ESPERA_PARA_LIGAR = 120  # segundos (a primeira vez do dia pode demorar)
 
 
@@ -89,7 +89,7 @@ def _rodar(comando: list[str], pasta: Path, registro: str) -> bool:
 def _npm() -> str:
     npm = shutil.which("npm.cmd") or shutil.which("npm")
     if not npm:
-        raise ErroAoAbrir("Não achei o Node.js neste computador. Abra o Tradutor pelo arquivo "
+        raise ErroAoAbrir("Não achei o Node.js neste computador. Abra o Mangá Lab pelo arquivo "
                           "\"Abrir Tradutor.bat\" uma vez e mostre ao Claude o que aparecer.")
     return npm
 
@@ -222,7 +222,7 @@ def abrir_navegador() -> None:
 # ---------- O Mochi perto do relógio ----------
 
 def main() -> None:
-    # Um Mochi só: se o Tradutor já está aberto, só abre o navegador.
+    # Um Mochi só: se o app já está aberto, só abre o navegador.
     ctypes.windll.kernel32.CreateMutexW(None, False, f"Local\\TradutorDeManhwas-{PORTA_INTERFACE}")
     if ctypes.windll.kernel32.GetLastError() == 183:  # já existe
         if backend_no_ar() and interface_no_ar():
@@ -245,7 +245,7 @@ def main() -> None:
             import pystray
             from PIL import Image
         except Exception:  # noqa: BLE001
-            mensagem("Não deu para preparar o ícone do Tradutor. Abra pelo arquivo "
+            mensagem("Não deu para preparar o ícone do Mangá Lab. Abra pelo arquivo "
                      "\"Abrir Tradutor.bat\" e mostre ao Claude o que aparecer.")
             return
 
@@ -259,7 +259,7 @@ def main() -> None:
             return
         except Exception as erro:  # noqa: BLE001
             icone.title = f"{TITULO} (desligado)"
-            mensagem(f"Aconteceu um erro ao abrir o Tradutor: {erro}\nMostre esta mensagem ao Claude.")
+            mensagem(f"Aconteceu um erro ao abrir o Mangá Lab: {erro}\nMostre esta mensagem ao Claude.")
             return
         tradutor.fechando = False
         icone.title = TITULO
@@ -267,8 +267,8 @@ def main() -> None:
         if not _ler_estado().get("avisou_icone"):
             _gravar_estado(avisou_icone=True)
             try:
-                icone.notify("O Tradutor fica aqui, perto do relógio. Para fechar, clique no Mochi "
-                             "com o botão direito e escolha \"Fechar o Tradutor\".", TITULO)
+                icone.notify("O Mangá Lab fica aqui, perto do relógio. Para fechar, clique no Mochi "
+                             "com o botão direito e escolha \"Fechar o Mangá Lab\".", TITULO)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -278,7 +278,7 @@ def main() -> None:
     def fechar(icone, _item=None) -> None:
         if trabalhando() and not mensagem(
             "Um capítulo está sendo processado agora.\n\nSe fechar, ele para e continua de onde "
-            "parou na próxima vez que você abrir o Tradutor.\n\nFechar mesmo assim?", pergunta=True
+            "parou na próxima vez que você abrir o Mangá Lab.\n\nFechar mesmo assim?", pergunta=True
         ):
             return
         tradutor.desligar()
@@ -295,7 +295,7 @@ def main() -> None:
                 avisou = True
                 icone.title = f"{TITULO} (parou: clique para ligar de novo)"
                 try:
-                    icone.notify("O Tradutor parou sozinho. Clique no Mochi para ligar de novo.", TITULO)
+                    icone.notify("O Mangá Lab parou sozinho. Clique no Mochi para ligar de novo.", TITULO)
                 except Exception:  # noqa: BLE001
                     pass
             elif tradutor.ligado():
@@ -311,8 +311,8 @@ def main() -> None:
         Image.open(ICONE),
         TITULO,
         menu=pystray.Menu(
-            pystray.MenuItem("Abrir o Tradutor", abrir, default=True),
-            pystray.MenuItem("Fechar o Tradutor", fechar),
+            pystray.MenuItem("Abrir o Mangá Lab", abrir, default=True),
+            pystray.MenuItem("Fechar o Mangá Lab", fechar),
         ),
     )
     try:

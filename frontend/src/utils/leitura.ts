@@ -1,8 +1,18 @@
 // As palavras da lista de leitura: onde ela está em cada obra, o que falta e o que dá para fazer agora.
 // O que o app viu no site dela é certo; o que vem do catálogo é aproximado, e a frase sempre diz isso ("uns 27"). O que o
 // app não sabe não aparece.
-import type { CapitulosDaLista, Faixa, LeituraDaObra, ObraResumo, OrdemDasPaginas, Situacao } from "../api/tipos";
-import { formatarNumero } from "./formatar";
+import type {
+  CapitulosDaLista,
+  EstadoDaObra,
+  Faixa,
+  Idioma,
+  LeituraDaObra,
+  NovelDaObra,
+  ObraResumo,
+  OrdemDasPaginas,
+  Situacao,
+} from "../api/tipos";
+import { formatarNumero, plural } from "./formatar";
 
 /** As partes da lista, na ordem em que aparecem. */
 export const PARTES: { valor: Situacao; titulo: string; explicacao: string }[] = [
@@ -18,14 +28,12 @@ export const PARTES_DELA = ["quero_ler", "terminei", "tempo"] as const;
 
 export const nomeDaParte = (situacao: Situacao) => PARTES.find((p) => p.valor === situacao)!.titulo;
 
-const ESTADOS = {
+const ESTADOS: Record<EstadoDaObra, string> = {
   completa: "completa",
   em_andamento: "em andamento",
   em_pausa: "em pausa",
   cancelada: "cancelada",
-} as const;
-
-type EstadoDaObra = keyof typeof ESTADOS;
+};
 
 /** Se a obra já terminou de sair: o que o catálogo diz ou, sem ele, o que ela contou. null = ninguém sabe. */
 export function estadoDaObra({ catalogo, completa }: LeituraDaObra): EstadoDaObra | null {
@@ -65,6 +73,33 @@ export function quaisCapitulos({ de, ate, quantos }: CapitulosDaLista): string {
   if (quantos === 1 || Math.floor(ate) - Math.ceil(de) + 1 === quantos) return faixaPorExtenso({ de, ate });
   return `${quantos} capítulos`;
 }
+
+/** "nenhuma estrela", "1 estrela", "4 estrelas". */
+export const nomeDaNota = (nota: number) => (nota === 0 ? "nenhuma estrela" : plural(nota, "estrela", "estrelas"));
+
+const ESTADOS_DA_NOVEL: Record<EstadoDaObra, string> = {
+  completa: "já terminou",
+  em_andamento: "está em andamento",
+  em_pausa: "está em pausa",
+  cancelada: "foi cancelada",
+};
+
+/** Depois de "Inspirada em uma light novel": " que já terminou, com 14 volumes.", " que está em andamento, com 3 volumes até agora." */
+export function sobreANovel({ estado, volumes, capitulos }: NovelDaObra): string {
+  const tamanho = volumes
+    ? plural(volumes, "volume", "volumes")
+    : capitulos && `${capitulos.toLocaleString("pt-BR")} ${capitulos === 1 ? "capítulo" : "capítulos"}`;
+  if (!estado && !tamanho) return ". O MangaUpdates não diz se ela já terminou.";
+  const aindaSai = estado === "em_andamento" || estado === "em_pausa";
+  const quanto = tamanho ? `${estado ? "," : ""} com ${tamanho}${aindaSai ? " até agora" : ""}` : "";
+  const semVolumes = volumes ? "" : " O MangaUpdates não diz quantos volumes.";
+  return `${estado ? ` que ${ESTADOS_DA_NOVEL[estado]}` : ""}${quanto}.${semVolumes}`;
+}
+
+const NO_IDIOMA: Record<Idioma, string> = { ja: "em japonês", ko: "em coreano", zh: "em chinês", en: "em inglês" };
+
+/** "no original, em coreano" (sem o idioma, se ele não é um dos que o app conhece). */
+export const noIdiomaDoOriginal = (idioma: Idioma | null) => `no original${idioma ? `, ${NO_IDIOMA[idioma]}` : ""}`;
 
 /** "a", "a e b", "a, b e c". */
 export const juntar = (partes: string[]) =>

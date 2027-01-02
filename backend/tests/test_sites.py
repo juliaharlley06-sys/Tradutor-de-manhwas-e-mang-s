@@ -339,7 +339,7 @@ def test_pagina_que_so_mostra_o_primeiro_e_o_ultimo(client, internet):
 def test_o_site_vale_mais_do_que_o_catalogo(client, internet):
     """No catálogo ela terminou, com todos em inglês; no site dela ainda faltam capítulos."""
     internet.por(LINK, _pagina(*range(1, 31)))
-    catalogo = {"ultimo": 50.0, "total": None, "acabou": True, "completa": True, "titulo": "", "url": "", "estado": "completa", "oficiais": []}
+    catalogo = {"ultimo": 50.0, "total": None, "acabou": True, "completa": True, "titulo": "", "url": "", "estado": "completa", "novel": None}
     obra_id = _com_link(client, 30, catalogo_id=7, catalogo_json=json.dumps(catalogo), novidade_vista=50.0)
     assert _leitura(client, obra_id)["faltam_no_site"] == 20
     no_site.olhar()
@@ -361,7 +361,7 @@ def test_o_que_ela_mesma_diz_nao_e_novidade(client):
 
 def test_o_que_ela_conta_vale_ate_o_catalogo_saber_de_outro(client):
     """O catálogo conta capítulos que o site dela ainda não tem."""
-    catalogo = {"ultimo": 90.0, "acabou": False, "completa": False, "titulo": "", "url": "", "estado": "em_andamento", "oficiais": []}
+    catalogo = {"ultimo": 90.0, "acabou": False, "completa": False, "titulo": "", "url": "", "estado": "em_andamento", "novel": None}
     obra_id = _obra(client, 80, catalogo_id=7, catalogo_json=json.dumps(catalogo))
     leitura = client.patch(f"/api/obras/{obra_id}", json={"ultimo_lancado": 82}).json()["leitura"]
     assert (leitura["ultimo_de"], leitura["faltam_no_site"], leitura["novidade"]) == ("ela", 2, None)

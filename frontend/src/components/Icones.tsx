@@ -173,6 +173,14 @@ export const IconeTraduzir = (p: PropsIcone) => (
   </Icone>
 );
 
+/** Folha com linhas de texto: a light novel. */
+export const IconeNovel = (p: PropsIcone) => (
+  <Icone {...p}>
+    <path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+    <path d="M9 8h6M9 12h6M9 16h3" />
+  </Icone>
+);
+
 /** Caderninho com marcador: glossário da obra. */
 export const IconeGlossario = (p: PropsIcone) => (
   <Icone {...p}>

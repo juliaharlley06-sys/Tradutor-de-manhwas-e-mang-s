@@ -9,9 +9,10 @@ import { AcaoDaObra } from "./AcaoDaObra";
 import { avisarErro } from "./AvisoApagado";
 import { BarraLeitura } from "./BarraLeitura";
 import { Capa } from "./Capa";
+import { NotaDaObra } from "./Estrelas";
 import type { Janela } from "./JanelasDaObra";
 import { MenuDaObra } from "./MenuDaObra";
-import { SeloEstado, SeloNovidade } from "./SeloEstado";
+import { SeloEstado } from "./SeloEstado";
 
 interface PropsLinha {
   obra: ObraResumo;
@@ -64,7 +65,7 @@ export function LinhaObra({ obra, aoAbrir, naFila, nova }: PropsLinha) {
             </Link>
           </h3>
           <SeloEstado leitura={leitura} />
-          <SeloNovidade leitura={leitura} />
+          <NotaDaObra nota={obra.nota} />
           {estadoDaObra(leitura) === null && !leitura.catalogo && comBusca && (
             <button
               type="button"

@@ -270,9 +270,7 @@ def _leitura(obra: Obra) -> schemas.LeituraOut:
         )
         if visto
         else None,
-        catalogo=schemas.CatalogoOut(**{campo: no_catalogo[campo] for campo in schemas.CatalogoOut.model_fields})
-        if no_catalogo
-        else None,
+        catalogo=schemas.CatalogoOut(**no_catalogo) if no_catalogo else None,
     )
 
 
@@ -285,6 +283,7 @@ def obra_resumo(obra: Obra) -> schemas.ObraResumo:
         total_capitulos=len(obra.capitulos),
         capa_url=capa_da_obra_url(obra),
         capa_personalizada=_versao_do_arquivo(obra.capa_arquivo) is not None,
+        nota=obra.nota,
         leitura=_leitura(obra),
     )
 
@@ -318,7 +317,7 @@ def _carregar_capitulo(db: Session, capitulo_id: int) -> Capitulo:
 
 def buscar_no_catalogo(serie_id: int) -> Serie:
     try:
-        return catalogo.buscar(serie_id)
+        return catalogo.buscar_para_ligar(serie_id)
     except CatalogoFora as erro:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(erro)) from erro
 
@@ -362,7 +361,7 @@ def atualizar_obra(obra_id: int, dados: schemas.ObraAtualizar, db: Session = Dep
     if dados.titulo is not None:
         obra.titulo = dados.titulo.strip()
     enviados = dados.model_fields_set
-    for campo in ("idioma_original", "completa", "ultimo_lancado"):
+    for campo in ("idioma_original", "completa", "ultimo_lancado", "nota"):
         if campo in enviados:
             setattr(obra, campo, getattr(dados, campo))
     if "ultimo_lancado" in enviados:

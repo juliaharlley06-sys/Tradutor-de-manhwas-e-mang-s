@@ -21,9 +21,9 @@ export function Layout({ children, poa = false }: { children: ReactNode; poa?: b
       </a>
       <header className="border-b border-borda bg-creme/90 backdrop-blur-sm">
         <div className="mx-auto flex h-16 max-w-6xl items-center px-5 sm:px-8">
-          <Link to="/" className="group inline-flex items-baseline gap-1.5 rounded-lg" aria-label="Tradutor de Manhwas e Mangás — ir para a biblioteca">
-            <span className="font-titulo text-[1.3rem] leading-none font-semibold text-espresso italic sm:text-[1.8rem]">
-              Tradutor de Manhwas e Mangás
+          <Link to="/" className="group inline-flex items-baseline gap-1.5 rounded-lg" aria-label="Mangá Lab — ir para a biblioteca">
+            <span className="font-titulo text-[1.6rem] leading-none font-semibold text-espresso italic sm:text-[1.9rem]">
+              Mangá Lab
             </span>
             <span
               aria-hidden="true"

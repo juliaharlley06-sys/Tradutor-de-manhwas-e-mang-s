@@ -8,6 +8,7 @@ import { ignorarCliqueDuplo } from "../utils/cliqueDuplo";
 import { diaEHora } from "../utils/formatar";
 import { Botao, classesBotao } from "./Botao";
 import { AvisoErro } from "./Dialogo";
+import { DarEstrelas } from "./Estrelas";
 import { IconeSair } from "./Icones";
 import type { Janela } from "./JanelasDaObra";
 import { Estrelinha, Mascote } from "./Mascote";
@@ -145,10 +146,14 @@ export function MochiRecado({
   }
 
   /** Respondeu: o próximo recado entra no lugar deste, e o foco do teclado fica no balão. */
-  function responder(botao: BotaoDoRecado) {
-    botao.aoClicar?.();
+  function respondeu() {
     ignorarCliqueDuplo();
     balao.current?.focus({ preventScroll: true });
+  }
+
+  function responder(botao: BotaoDoRecado) {
+    botao.aoClicar?.();
+    respondeu();
   }
 
   return (
@@ -194,6 +199,11 @@ export function MochiRecado({
         <p aria-live="polite" className="text-[0.88rem] leading-relaxed break-words text-espresso">
           {recado.texto}
         </p>
+        {recado.estrelas && (
+          <div key={`estrelas:${recado.chave}`} className="mt-2 animate-aparecer">
+            <DarEstrelas obra={recado.estrelas} tamanho={24} aoClicar={respondeu} />
+          </div>
+        )}
         {recado.botoes && (
           <div key={recado.chave} className="mt-2.5 mb-0.5 flex animate-aparecer flex-wrap gap-1.5">
             {recado.botoes.map((botao) => (

@@ -22,18 +22,22 @@ import {
   juntar,
   maiuscula,
   nomeDaParte,
+  noIdiomaDoOriginal,
   noOriginal,
   oUltimo,
   pagos,
   PARTES,
   quaisCapitulos,
+  sobreANovel,
 } from "../utils/leitura";
+import { useAnotar } from "../utils/useAnotar";
 import { AcaoDaObra } from "./AcaoDaObra";
 import { avisarErro } from "./AvisoApagado";
 import { BarraLeitura, LegendaBarra } from "./BarraLeitura";
 import { Botao } from "./Botao";
 import { CreditoCatalogo } from "./BuscaCatalogo";
-import { IconeBaixar, IconeIpad, IconeLink, IconeLivro, IconePasta, IconeSair, IconeSetaBaixo } from "./Icones";
+import { DarEstrelas } from "./Estrelas";
+import { IconeBaixar, IconeIpad, IconeLink, IconeLivro, IconeNovel, IconePasta, IconeSair, IconeSetaBaixo } from "./Icones";
 import { JanelasDaObra, type Janela } from "./JanelasDaObra";
 import { FraseDaLeitura } from "./LinhaObra";
 import { Menu } from "./Menu";
@@ -82,6 +86,7 @@ export function SuaLeitura({ obra, naFila }: PropsSuaLeitura) {
           <BarraLeitura leitura={leitura} className="mt-2.5 h-2.5" />
           {barra && barra.lido < 1 && <LegendaBarra className="mt-2" />}
           {original && <p className="mt-3 text-sm leading-relaxed text-cacau">{original}</p>}
+          <SuaNota obra={obra} />
           <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">
             <AcaoDaObra obra={obra} aoAbrir={setJanela} naFila={naFila} naPagina />
             {leitura.para_baixar && !leitura.vao_sozinhos && acao !== "baixar" && (
@@ -107,6 +112,24 @@ export function SuaLeitura({ obra, naFila }: PropsSuaLeitura) {
 
       {janela && <JanelasDaObra obra={obra} janela={janela} aoFechar={() => setJanela(null)} />}
     </section>
+  );
+}
+
+/** As estrelas: quando ela já leu tudo o que saiu (ou já deu a nota). */
+function SuaNota({ obra }: { obra: ObraResumo }) {
+  const { darNota, ocupado } = useAnotar();
+  const { situacao } = obra.leitura;
+  if (obra.nota === null && situacao !== "terminei" && situacao !== "em_dia") return null;
+  return (
+    <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-cacau">
+      <span>{obra.nota === null ? "Que nota você dá?" : "Sua nota:"}</span>
+      <DarEstrelas obra={obra} />
+      {obra.nota !== null && (
+        <button type="button" disabled={ocupado} onClick={() => darNota(obra, null).catch(avisarErro)} className={classesLink}>
+          Tirar
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -137,7 +160,7 @@ function Parte({ obra }: { obra: ObraResumo }) {
   );
 }
 
-/** O site (e o que o app viu nele), quem publica em inglês, a pasta em que os capítulos entram sozinhos e o iPad. */
+/** O site (e o que o app viu nele), quem publica no original, a light novel de onde a obra veio, a pasta automática e o iPad. */
 function OndePegar({
   obra,
   semLink,
@@ -151,9 +174,10 @@ function OndePegar({
   const { site_url, site_nome, catalogo, situacao } = obra.leitura;
   const pastaLigada = useOpcoes().data?.pasta_automatica === true;
   const abrirPasta = useAbrirPasta();
-  const oficiais = catalogo?.oficiais ?? [];
+  const originais = catalogo?.originais ?? [];
+  const novel = catalogo?.novel;
   const doIpad = useDoIpad(obra.leitura, () => aoAbrir("li"));
-  if (semLink && oficiais.length === 0 && !pastaLigada && !doIpad) return null;
+  if (semLink && originais.length === 0 && !novel && !pastaLigada && !doIpad) return null;
 
   return (
     <ul className="grid content-start gap-3.5 lg:border-l lg:border-borda lg:pl-8">
@@ -182,9 +206,22 @@ function OndePegar({
           </Item>
         )
       )}
-      {oficiais.length > 0 && (
+      {originais.length > 0 && (
         <Item icone={<IconeLivro tamanho={17} />}>
-          Quem publica oficialmente em inglês: <strong className="font-medium text-espresso">{juntar(oficiais)}</strong>.
+          Quem publica oficialmente {noIdiomaDoOriginal(catalogo!.idioma)}:{" "}
+          <strong className="font-medium text-espresso">{juntar(originais)}</strong>.
+        </Item>
+      )}
+      {novel && (
+        <Item icone={<IconeNovel tamanho={17} />}>
+          {novel.veio ? (
+            <>
+              Inspirada em uma <strong className="font-medium text-espresso">light novel</strong>
+              {sobreANovel(novel)}
+            </>
+          ) : (
+            "Não foi inspirada em uma light novel, pelo que diz o MangaUpdates."
+          )}
         </Item>
       )}
       {pastaLigada && (
@@ -225,8 +262,8 @@ function useDoIpad(leitura: LeituraDaObra, aoContar: () => void): ReactNode {
   );
   const onde = noIpad && (
     <>
-      app <strong className="font-medium text-espresso">Arquivos</strong>, em iCloud Drive › Tradutor de Manhwas, na pasta com
-      o nome da obra.
+      app <strong className="font-medium text-espresso">Arquivos</strong>, em iCloud Drive › Mangá Lab, na pasta com o nome da
+      obra.
     </>
   );
   const porQue = falta ? (

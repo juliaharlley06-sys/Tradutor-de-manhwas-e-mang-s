@@ -153,7 +153,7 @@ function CapitulosNoIpad({ opcoes }: { opcoes?: Opcoes }) {
             <Passo numero={1} titulo="No iPad, abra o app Arquivos">
               Ele já vem no iPad: é o da pastinha azul.
             </Passo>
-            <Passo numero={2} titulo="Entre em iCloud Drive e procure “Tradutor de Manhwas”">
+            <Passo numero={2} titulo="Entre em iCloud Drive e procure “Mangá Lab”">
               Cada obra tem uma pasta, com os próximos capítulos que você ainda não leu.
             </Passo>
             <Passo numero={3} titulo="Me conte até onde você leu">

@@ -25,6 +25,7 @@ class ObraAtualizar(BaseModel):
     # Para a obra que o catálogo não tem.
     completa: bool | None = None
     ultimo_lancado: float | None = Field(default=None, ge=0, le=100000)
+    nota: int | None = Field(default=None, ge=0, le=5)  # as estrelas dela; null tira
 
 
 class CapituloAtualizar(BaseModel):
@@ -48,13 +49,28 @@ class CapitulosDaLista(Faixa):
     ids: list[int]
 
 
+EstadoDaObra = Literal["completa", "em_andamento", "em_pausa", "cancelada"]
+
+
+class NovelOut(BaseModel):
+    """A light novel em que a obra foi inspirada."""
+
+    veio: bool  # False = a obra não veio de uma
+    estado: EstadoDaObra | None
+    volumes: int | None
+    capitulos: int | None  # só quando ela não tem volumes
+
+
 class CatalogoOut(BaseModel):
     """A obra no catálogo (MangaUpdates)."""
 
     titulo: str
     url: str
-    estado: Literal["completa", "em_andamento", "em_pausa", "cancelada"] | None
-    oficiais: list[str]  # quem a publica em inglês
+    estado: EstadoDaObra | None
+    # Uma versão de antes do app não guardava estes: ficam vazios até a próxima conferida.
+    idioma: str | None = None  # o do original: ja, ko, zh, en
+    originais: list[str] = []  # quem a publica no original
+    novel: NovelOut | None = None  # None = o app ainda não sabe
 
 
 class NoSiteOut(BaseModel):
@@ -139,6 +155,7 @@ class ObraResumo(BaseModel):
     total_capitulos: int
     capa_url: str | None  # a capa escolhida; senão a automática do primeiro capítulo
     capa_personalizada: bool = False  # True = a usuária escolheu a capa (dá para voltar à automática)
+    nota: int | None  # de 0 a 5 estrelas; None = ela ainda não deu
     leitura: LeituraOut
 
 

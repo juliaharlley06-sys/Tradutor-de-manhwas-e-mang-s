@@ -52,8 +52,8 @@ export function EstadoErro({ erro, aoTentarDeNovo }: { erro: unknown; aoTentarDe
       <p>
         {desligado ? (
           <>
-            Não consegui falar com o Tradutor. Feche esta aba e abra o app de novo pelo atalho{" "}
-            <strong className="font-bold text-espresso">Abrir Tradutor</strong>.
+            Não consegui falar com o app. Feche esta aba e abra o{" "}
+            <strong className="font-bold text-espresso">Mangá Lab</strong> de novo pelo ícone da Área de Trabalho.
           </>
         ) : (
           mensagemDeErro(erro)

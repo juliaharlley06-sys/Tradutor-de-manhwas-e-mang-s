@@ -1,5 +1,5 @@
-"""O catálogo que diz se uma obra terminou, quantos capítulos já saíram e quais se parecem com ela: o MangaUpdates
-(https://api.mangaupdates.com/), gratuito e sem conta.
+"""O catálogo que diz se uma obra terminou, quantos capítulos já saíram, se ela veio de uma light novel, quem a publica no
+original e quais se parecem com ela: o MangaUpdates (https://api.mangaupdates.com/), gratuito e sem conta.
 
 O que ele pede de quem usa: dizer que os dados são dele, com um link; apresentar-se no `User-Agent`; poucos pedidos por
 segundo; guardar o que já foi buscado; e esperar quando ele mandar (`Retry-After`). Do computador só sai o nome da obra.
@@ -10,7 +10,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from urllib.parse import urlparse
 
@@ -29,6 +29,8 @@ TRANSPORTE: httpx.BaseTransport | None = None
 
 NAO_SAO_QUADRINHOS = {"Novel", "Doujinshi", "Artbook", "Drama CD"}
 GENEROS_ADULTOS = {"Adult", "Hentai", "Smut"}
+IDIOMAS = {"Manga": "ja", "Manhwa": "ko", "Manhua": "zh", "OEL": "en"}  # o do original, pelo tipo da obra
+EDITORAS = 4  # quantas aparecem
 
 _trava = threading.Lock()
 _poucas_capas = threading.Semaphore(CAPAS_JUNTAS)
@@ -65,10 +67,23 @@ class Situacao:
 
 
 @dataclass(frozen=True)
+class Novel:
+    """A light novel (ou a novel publicada só na internet) em que a obra foi inspirada."""
+
+    veio: bool  # False = a obra não veio de uma
+    id: int | None = None  # None = o catálogo não diz qual
+    estado: str | None = None  # como em Situacao
+    volumes: int | None = None
+    capitulos: int | None = None  # só quando ela não tem volumes
+
+
+@dataclass(frozen=True)
 class Serie:
     achada: Achada
     situacao: Situacao
-    oficiais: list[str]  # editoras que a publicam em inglês
+    idioma: str | None  # o do original: ja, ko, zh, en; None = outro
+    originais: list[str]  # quem a publica no original
+    novel: Novel  # sem os detalhes, que precisam de outro pedido (`com_a_novel`)
     indicadas: list[Achada]  # da mais parecida para a menos
 
 
@@ -138,13 +153,78 @@ def buscar(serie_id: int) -> Serie:
     return Serie(
         achada=_achada(dados),
         situacao=situacao(dados.get("status") or "", dados.get("latest_chapter"), bool(dados.get("completed"))),
-        oficiais=sorted(
-            editora["publisher_name"]
-            for editora in dados.get("publishers") or []
-            if editora.get("type") == "English" and "defunct" not in (editora.get("notes") or "").lower()
-        ),
+        idioma=IDIOMAS.get(dados.get("type") or ""),
+        originais=_originais(dados),
+        novel=_de_que_novel(dados),
         indicadas=list({i.id: i for i in indicadas}.values()),
     )
+
+
+def _originais(dados: dict) -> list[str]:
+    """Num mangá, a editora e a revista dela; nos outros, o site ou aplicativo em que a obra sai, que é o que se reconhece. Sem
+    eles, as empresas do original, que numa obra coreana incluem os estúdios."""
+    lugares: dict[str, list[str]] = {}
+    for publicacao in dados.get("publications") or []:
+        lugar, editora = publicacao.get("publication_name"), publicacao.get("publisher_name")
+        if dados.get("type") == "Manga" and editora:
+            lugares.setdefault(editora, []).extend([lugar] if lugar else [])
+        elif lugar or editora:
+            lugares.setdefault(lugar or editora, [])
+    nomes = [f"{nome} ({', '.join(revistas)})" if revistas else nome for nome, revistas in lugares.items()] or [
+        empresa["publisher_name"]
+        for empresa in dados.get("publishers") or []
+        if empresa.get("type") == "Original" and not re.search("defunct|expired", empresa.get("notes") or "", re.IGNORECASE)
+    ]
+    return list({nome.lower(): nome for nome in nomes}.values())[:EDITORAS]
+
+
+# ---------- A novel ----------
+
+_BASEADA = re.compile(r"based on an? (?:\w+ )?(?:web|light )?novel$", re.IGNORECASE)
+_VOLUMES_DA_NOVEL = re.compile(r"\W*(\d+)[~+]?\s+([\w-]+\s+)?vol(?:ume)?s?\b", re.IGNORECASE)
+_CAPITULOS_DA_NOVEL = re.compile(r"\W*(\d+)[~+]?\s+(?:[\w-]+\s+)?chapters?\b", re.IGNORECASE)
+
+
+def _de_que_novel(dados: dict) -> Novel:
+    """Uma novel "Side Story" ou "Spin-Off" veio da obra, e não o contrário. A "Main Story" só é a origem quando o catálogo também
+    diz que a obra é baseada numa novel."""
+    baseada = any(
+        _BASEADA.match(c.get("category") or "") and (c.get("votes_plus") or 0) >= (c.get("votes_minus") or 0)
+        for c in dados.get("categories") or []
+    )
+    for relacao in ("Adapted From", "Main Story") if baseada else ("Adapted From",):
+        for outra in dados.get("related_series") or []:
+            if outra.get("relation_type") == relacao and "(novel" in (outra.get("related_series_name") or "").lower():
+                return Novel(True, int(outra["related_series_id"]))
+    return Novel(baseada)
+
+
+def com_a_novel(serie: Serie) -> Serie:
+    """Pergunta também pela novel: se terminou e quantos volumes tem. Se o catálogo não responder, fica sem os detalhes."""
+    if serie.novel.id is None:
+        return serie
+    try:
+        dados = _pedir("GET", f"{ENDERECO}/series/{serie.novel.id}").json()
+    except CatalogoFora:
+        return serie
+    estado, volumes, capitulos = sobre_a_novel(dados.get("status") or "")
+    return replace(serie, novel=replace(serie.novel, estado=estado, volumes=volumes, capitulos=capitulos))
+
+
+def sobre_a_novel(texto: str) -> tuple[str | None, int | None, int | None]:
+    """O estado, os volumes e, sem eles, os capítulos: "270 WN Chapters (Complete)\\n14 Volumes (Complete)\\n8 Kanzenban Volumes
+    (Complete)". Com várias edições, vale a de papel; a da internet junta os capítulos em volumes de outro jeito."""
+    edicoes = []
+    for linha in texto.splitlines():
+        if achado := _VOLUMES_DA_NOVEL.match(linha):
+            edicao = (achado[2] or "").strip().lower()
+            digital = "digital" in linha.lower()
+            edicoes.append((edicao not in ("", "physical", "digital"), digital, edicao != "", int(achado[1]), linha))
+    if edicoes:
+        *_, volumes, linha = min(edicoes, key=lambda edicao: edicao[:3])
+        return _estado(linha) or _estado(texto), volumes, None
+    capitulos = next((int(achado[1]) for linha in texto.splitlines() if (achado := _CAPITULOS_DA_NOVEL.match(linha))), None)
+    return _estado(texto), None, capitulos
 
 
 _ESTADOS = (

@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.core.arquivos import NOME_DE_ANTES, NOME_DO_APP
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.main import app
@@ -370,3 +371,17 @@ def test_ocupado_enquanto_importa(client, monkeypatch):
     )
     _esperar()
     assert visto == [{"trabalhando": True}] and client.get("/api/ocupado").json() == {"trabalhando": False}
+
+def test_a_pasta_com_o_nome_de_antes_do_app_muda_sozinha(client):
+    obra_id, pasta = _obra(client)
+    nova, antiga = DATA_DIR / NOME_DO_APP, DATA_DIR / NOME_DE_ANTES
+    assert pasta.parent == nova
+    nova.rename(antiga)
+    capitulo = _cbz(antiga / pasta.name / "Capítulo 3.cbz")
+    with capitulo.open("rb"):  # aberto: o Windows não deixa mudar o nome, e ela continua servindo
+        _esperar()
+        assert pasta_automatica.raiz() == antiga and not nova.exists()
+    _esperar()
+    assert pasta_automatica.raiz() == nova and not antiga.exists()
+    assert _capitulos(obra_id) == {3: 2}
+    assert _nomes(pasta) == [f"{JA_NO_APP}/Capítulo 3.cbz"]

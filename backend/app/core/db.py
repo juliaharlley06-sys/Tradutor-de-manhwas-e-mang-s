@@ -45,6 +45,7 @@ COLUNAS_NOVAS = {
         "catalogo_json": "TEXT",
         "catalogo_em": "DATETIME",
         "novidade_vista": "FLOAT",
+        "nota": "INTEGER",
         "pasta_nome": "VARCHAR(120)",
     },
     "termos": {"criado_em": "DATETIME"},

@@ -1,5 +1,5 @@
-// O que o Mochi tem para contar, do mais importante para o menos: a estreia da lista, o iPad, a pergunta "já leu?", um
-// arquivo da pasta que não entrou, páginas em dúvida, capítulo novo no site, o que chegou pela pasta e a fila. Ele diz um por
+// O que o Mochi tem para contar, do mais importante para o menos: a estreia da lista, o iPad, a pergunta "já leu?", a
+// nota da obra que ela terminou, um arquivo da pasta que não entrou, páginas em dúvida, capítulo novo no site, o que chegou pela pasta e a fila. Ele diz um por
 // vez; depois da resposta, vem o próximo.
 import { useState, type ReactNode } from "react";
 import {
@@ -35,6 +35,8 @@ export interface Recado {
   chave: string;
   humor: HumorMascote;
   texto: ReactNode;
+  /** A obra para ela dar as estrelas ali mesmo, entre o texto e os botões. */
+  estrelas?: ObraResumo;
   botoes?: BotaoDoRecado[];
 }
 
@@ -132,7 +134,7 @@ export function useRecados(
             texto: (
               <>
                 Agora os capítulos prontos vão sozinhos para o seu iPad&nbsp;♡ Lá, abra o app <Forte>Arquivos</Forte>, entre
-                em <Forte>iCloud Drive</Forte> e procure a pasta <Forte>Tradutor de Manhwas</Forte>.
+                em <Forte>iCloud Drive</Forte> e procure a pasta <Forte>Mangá Lab</Forte>.
               </>
             ),
             botoes: [
@@ -174,6 +176,23 @@ export function useRecados(
         ],
       };
     });
+
+  const notas = obras
+    .filter((obra) => obra.leitura.situacao === "terminei" && obra.nota === null)
+    .map(
+      (obra): Recado => ({
+        chave: `nota:${obra.id}`,
+        humor: "feliz",
+        texto: (
+          <>
+            Você terminou <Forte>{obra.titulo}</Forte> ♡ Quantas estrelas ela merece?
+          </>
+        ),
+        estrelas: obra,
+        // Não insiste: as estrelas continuam na página da obra.
+        botoes: [{ rotulo: "Agora não", aoClicar: () => fecharDeVez(`nota:${obra.id}`) }],
+      }),
+    );
 
   const problemas = (pasta?.problemas ?? []).map(
     (p): Recado => ({
@@ -243,7 +262,7 @@ export function useRecados(
     });
 
   const chegadas = doQueChegou(pasta?.recentes ?? [], fila, fechar);
-  const recados = [...estreia, ...doIpad, ...perguntas, ...problemas, ...duvidas, ...novidades, ...chegadas];
+  const recados = [...estreia, ...doIpad, ...perguntas, ...notas, ...problemas, ...duvidas, ...novidades, ...chegadas];
   const daFila = recadoDaFila(fila, obras, aoAbrir, fechar);
   if (daFila) recados.push(daFila);
 

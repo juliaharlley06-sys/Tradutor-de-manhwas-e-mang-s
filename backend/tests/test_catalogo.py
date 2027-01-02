@@ -14,7 +14,7 @@ from app.core.db import SessionLocal
 from app.main import app
 from app.models.tabelas import Obra
 from app.pipeline import catalogo as cliente_do_catalogo
-from app.pipeline.catalogo import CatalogoFora, Situacao, situacao
+from app.pipeline.catalogo import CatalogoFora, Situacao, situacao, sobre_a_novel
 from app.services import catalogo, configuracoes
 from tests.test_copias import _capitulo, limpo  # noqa: F401  (cada teste começa com a biblioteca vazia)
 
@@ -140,6 +140,73 @@ def test_toda_em_ingles(texto, ultimo, esperado):
     assert situacao(texto, ultimo, True) == Situacao(*esperado)
 
 
+@pytest.mark.parametrize(
+    ("texto", "esperado"),  # esperado: o estado, os volumes e, sem eles, os capítulos
+    [
+        ("14 Volumes (13 Volumes + 1 SS Volume; Complete)", ("completa", 14, None)),
+        ("270 WN Chapters (Complete)  \n14 Volumes (Complete)  \n8 Kanzenban Volumes (Ongoing)", ("completa", 14, None)),
+        ("10 Web Volumes (Complete)  \n16 Volumes (Ongoing)", ("em_andamento", 16, None)),
+        ("551 WN Chapters (Complete)  \n23 Digital Volumes (Complete)  \n20 Physical Volumes (Complete)", ("completa", 20, None)),
+        ("18 Volumes (Digital; Complete)  \n10 Volumes (Physical; Ongoing)", ("em_andamento", 10, None)),
+        ("205 WN Chapters (Hiatus)  \n7 Volumes", ("em_pausa", 7, None)),
+        ("12 Web Volumes (Ongoing)", ("em_andamento", 12, None)),
+        ("1916 Chapters (Ongoing)", ("em_andamento", None, 1916)),
+        ("165 Chapters + 54 Side Stories (Complete)", ("completa", None, 165)),
+        ("88 WN Chapters (Cancelled)", ("cancelada", None, 88)),
+        ("", (None, None, None)),
+    ],
+)
+def test_a_novel_em_volumes_ou_em_capitulos(texto, esperado):
+    assert sobre_a_novel(texto) == esperado
+
+
+def _relacao(id_, nome, relacao):
+    return {"related_series_id": id_, "related_series_name": nome, "relation_type": relacao}
+
+
+def _categoria(nome, a_favor=5, contra=0):
+    return {"category": nome, "votes_plus": a_favor, "votes_minus": contra}
+
+
+@pytest.mark.parametrize(
+    ("relacoes", "categorias", "veio", "de"),
+    [
+        ([_relacao(70, "Glass Flower (Novel)", "Adapted From")], [], True, 70),
+        ([_relacao(70, "Glass Flower\xa0(Novel)", "Main Story")], [_categoria("Based on a Novel")], True, 70),
+        ([_relacao(69, "Glass Flower", "Adapted From"), _relacao(70, "Glass Flower (Novel)", "Adapted From")], [], True, 70),
+        ([], [_categoria("Based on a Webnovel")], True, None),
+        ([], [_categoria("Based on a Japanese Novel")], True, None),
+        # A novel é que veio da obra.
+        ([_relacao(70, "Glass Flower: Winter (Novel)", "Side Story"), _relacao(71, "Glass Flower 2 (Novel)", "Main Story")], [], False, None),
+        ([_relacao(69, "Glass Flower", "Adapted From")], [_categoria("Based on a Manga")], False, None),
+        ([], [_categoria("Blood-Based Powers"), _categoria("Based on a Novel", 1, 6)], False, None),
+    ],
+)
+def test_de_que_novel_a_obra_veio(falso, relacoes, categorias, veio, de):
+    falso.por(_serie(7, "Glass Flower", related_series=relacoes, categories=categorias))
+    novel = cliente_do_catalogo.buscar(7).novel
+    assert (novel.veio, novel.id) == (veio, de)
+
+
+@pytest.mark.parametrize(
+    ("tipo", "publicacoes", "empresas", "esperado"),
+    [
+        ("Manga", [("Revista A", "Editora"), ("Revista B", "Editora"), ("Aplicativo", None)], [], ["Editora (Revista A, Revista B)", "Aplicativo"]),
+        ("Manhwa", [("Site A", "Empresa"), ("site a", "Empresa"), ("Site B", "Outra")], [("Estúdio", "Original", "")], ["site a", "Site B"]),
+        ("Manhwa", [], [("A", "Original", None), ("B", "English", ""), ("C", "Original", "Defunct"), ("D", "Original", "Expired")], ["A"]),
+        ("Manhua", [], [(n, "Original", "") for n in "ABCDEF"], ["A", "B", "C", "D"]),
+        ("Manhua", None, [], []),
+    ],
+)
+def test_quem_publica_no_original(falso, tipo, publicacoes, empresas, esperado):
+    falso.por(_serie(
+        7, "Glass Flower", tipo=tipo,
+        publications=publicacoes and [{"publication_name": p, "publisher_name": e} for p, e in publicacoes],
+        publishers=[{"publisher_name": n, "type": t, "notes": o} for n, t, o in empresas],
+    ))
+    assert cliente_do_catalogo.buscar(7).originais == esperado
+
+
 def test_procurar_so_quadrinhos_e_so_o_nome_sai_do_computador(client, falso):
     falso.por(_serie(1, "Flor de Vidro"), _serie(2, "Flor de Vidro (Novel)", tipo="Novel"), _serie(3, "Flor de Vidro 2", generos=["Adult"]))
     achadas = client.get("/api/catalogo/procurar", params={"nome": " flor de vidro "}).json()
@@ -198,9 +265,7 @@ def test_sem_internet_desligado_e_mandando_esperar(client, falso):
 
 def test_ligar_diz_quanto_falta(client, falso):
     falso.por(_serie(7, "Glass Flower", "30 Chapters (Ongoing)", 30, publishers=[
-        {"publisher_name": "Editora B", "type": "English", "notes": "30 Chapters"},
-        {"publisher_name": "Editora A", "type": "English", "notes": None},
-        {"publisher_name": "Fechada", "type": "English", "notes": "Defunct"},
+        {"publisher_name": "Inglesa", "type": "English", "notes": "30 Chapters"},
         {"publisher_name": "Coreana", "type": "Original", "notes": None},
     ]))
     obra_id = _obra(client, 1, 2)
@@ -209,13 +274,61 @@ def test_ligar_diz_quanto_falta(client, falso):
     assert (leitura["completa"], leitura["ultimo_lancado"], leitura["faltam_no_site"], leitura["faltam_ler"]) == (False, 30, 28, 30)
     assert leitura["catalogo"] == {
         "titulo": "Glass Flower", "url": "https://www.mangaupdates.com/series/7", "estado": "em_andamento",
-        "oficiais": ["Editora A", "Editora B"],
+        "idioma": "ko", "originais": ["Coreana"], "novel": {"veio": False, "estado": None, "volumes": None, "capitulos": None},
     }
     assert leitura["novidade"] is None  # o que já tinha saído não é novidade
     assert client.get(f"/api/obras/{obra_id}").json()["capa_url"].startswith("/api/paginas/")  # a dela continua
 
     leitura = client.delete(f"/api/obras/{obra_id}/catalogo").json()["leitura"]
     assert (leitura["catalogo"], leitura["ultimo_lancado"], leitura["completa"]) == (None, None, None)
+
+
+def _com_novel(**mais):
+    return _serie(7, "Glass Flower", related_series=[_relacao(70, "Glass Flower (Novel)", "Adapted From")], **mais)
+
+
+def test_a_novel_de_onde_a_obra_veio(client, falso):
+    falso.por(_com_novel(), _serie(70, "Glass Flower (Novel)", "3 Volumes (Ongoing)", tipo="Novel"))
+    obra_id = _obra(client, serie_id=7)
+
+    def novel():
+        return _leitura(client, obra_id)["catalogo"]["novel"]
+
+    assert novel() == {"veio": True, "estado": "em_andamento", "volumes": 3, "capitulos": None}
+    falso.por(_serie(70, "Glass Flower (Novel)", "5 Volumes (Complete)", tipo="Novel"))
+    _passou(obra_id, timedelta(hours=13))
+    catalogo.conferir_lancamentos()
+    assert novel() == {"veio": True, "estado": "completa", "volumes": 5, "capitulos": None}
+    del falso.series[70]  # o catálogo não respondeu: fica o que já se sabia
+    _passou(obra_id, timedelta(hours=13))
+    assert catalogo.conferir_lancamentos() == 1
+    assert novel()["volumes"] == 5
+
+
+def test_sem_resposta_sobre_a_novel_a_obra_e_ligada_do_mesmo_jeito(client, falso):
+    falso.por(_com_novel(status="10 Chapters (Complete)"))
+    obra_id = _obra(client, serie_id=7)
+    assert _leitura(client, obra_id)["catalogo"]["novel"] == {"veio": True, "estado": None, "volumes": None, "capitulos": None}
+    falso.por(_serie(70, "Glass Flower (Novel)", "40 Chapters (Ongoing)", tipo="Novel"))
+    _passou(obra_id, timedelta(hours=13))  # a obra acabou, mas falta saber da novel: não espera um mês
+    assert catalogo.conferir_lancamentos() == 1
+    assert _leitura(client, obra_id)["catalogo"]["novel"]["capitulos"] == 40
+
+
+def test_o_que_a_versao_de_antes_guardou_e_conferido_de_novo(client, falso):
+    falso.por(_serie(7, "Glass Flower", publishers=[{"publisher_name": "Coreana", "type": "Original", "notes": None}]), _serie(8, "Paper Moon"))
+    obras = [_obra(client, serie_id=7), _obra(client, serie_id=8)]
+    with SessionLocal() as db:
+        for obra in db.query(Obra):
+            dados = json.loads(obra.catalogo_json)
+            obra.catalogo_json = json.dumps({n: v for n, v in dados.items() if n not in ("idioma", "originais", "novel")} | {"oficiais": ["X"]})
+        db.commit()
+    no_catalogo = _leitura(client, obras[0])["catalogo"]
+    assert (no_catalogo["originais"], no_catalogo["novel"], no_catalogo["idioma"]) == ([], None, None)
+    del falso.series[8]  # saiu do catálogo: não pergunta de novo a cada olhada
+    assert [catalogo.conferir_lancamentos() for _vez in range(2)] == [2, 0]
+    no_catalogo = _leitura(client, obras[0])["catalogo"]
+    assert (no_catalogo["originais"], no_catalogo["novel"]["veio"], no_catalogo["idioma"]) == (["Coreana"], False, "ko")
 
 
 def test_terminou_no_original_mas_em_ingles_ainda_falta(client, falso):

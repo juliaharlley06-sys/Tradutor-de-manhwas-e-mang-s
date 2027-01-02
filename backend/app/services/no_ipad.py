@@ -1,5 +1,5 @@
-"""Os capítulos prontos vão sozinhos para o iPad: o app os põe em "Tradutor de Manhwas", no iCloud Drive deste computador, e
-eles aparecem no app Arquivos do iPad, numa pasta para cada obra.
+"""Os capítulos prontos vão sozinhos para o iPad: o app os põe em "Mangá Lab", no iCloud Drive deste computador, e eles
+aparecem no app Arquivos do iPad, numa pasta para cada obra.
 
 - Vão os próximos que ela ainda não leu, na ordem da história: o próximo de cada obra, depois o segundo de cada uma, até
   encher o espaço que ela deu. Quando chega um que ela vai ler antes, os mais distantes dão o lugar. Um capítulo que não está
@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import icloud
-from app.core.arquivos import por_no_lugar
+from app.core.arquivos import pasta_do_app, por_no_lugar
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.models.tabelas import Capitulo, NoIpad, Obra
@@ -40,7 +40,6 @@ from app.services.capitulos import formatar_numero, paginas_da_historia
 from app.services.ordem_paginas import fora_do_lugar
 from app.services.pasta_automatica import nome_curto, nome_livre
 
-NOME = "Tradutor de Manhwas"
 INTERVALO = 30.0  # segundos entre uma olhada e outra
 DEPOIS_DE_UM_ERRO = 600.0
 PARADO = 1200.0  # segundos sem o iCloud mandar nada, com capítulos esperando
@@ -86,7 +85,7 @@ def pasta() -> Path | None:
     """None = este computador não tem o iCloud Drive."""
     dados = os.environ.get("TRADUTOR_DATA_DIR")  # testes: longe do iCloud dela
     icloud = (Path(dados) if dados else Path.home()) / "iCloudDrive"
-    return icloud / NOME if icloud.is_dir() else None
+    return pasta_do_app(icloud) if icloud.is_dir() else None
 
 
 def _ocupado(raiz: Path) -> int:
@@ -236,6 +235,7 @@ def arrumar() -> None:
         return
     with _trava:
         try:
+            raiz = pasta_do_app(raiz.parent, mudar_o_nome=True)
             with SessionLocal() as db:
                 vao, estao = _conferir(db, raiz, escolhas["formato"])
             _abrir_espaco(raiz, _ocupado(raiz) - escolhas["espaco"], estao)  # ela deu menos espaço do que antes

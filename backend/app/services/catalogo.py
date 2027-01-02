@@ -1,4 +1,5 @@
-"""As obras da lista no catálogo (pipeline/catalogo.py): se terminaram, quantos capítulos já saíram e as parecidas.
+"""As obras da lista no catálogo (pipeline/catalogo.py): se terminaram, quantos capítulos já saíram, a light novel de onde
+vieram, quem as publica no original e as parecidas.
 
 Ela liga a obra uma vez, clicando na capa certa; daí em diante o app confere sozinho, com o intervalo de `CONFERIR`, e a
 lista mostra o que mudou. O que o catálogo respondeu fica em `Obra.catalogo_json`, e as capas em data/catalogo/.
@@ -59,10 +60,22 @@ def buscar(serie_id: int) -> Serie:
     return serie
 
 
+def buscar_para_ligar(serie_id: int) -> Serie:
+    return catalogo.com_a_novel(buscar(serie_id))
+
+
 # ---------- Ligar uma obra ----------
+
+def _falta_saber(novel: dict | None) -> bool:
+    """A obra veio de uma novel, mas o catálogo ainda não disse nada dela."""
+    return bool(novel and novel["id"]) and not any(novel[campo] for campo in ("estado", "volumes", "capitulos"))
+
 
 def _guardar(obra: Obra, serie: Serie) -> None:
     antes = json.loads(obra.catalogo_json or "{}") if obra.catalogo_id == serie.achada.id else {}
+    novel = asdict(serie.novel)
+    if _falta_saber(novel) and (sabia := antes.get("novel")) and sabia["id"] == novel["id"]:
+        novel = sabia  # desta vez ele não respondeu
     obra.catalogo_id = serie.achada.id
     obra.catalogo_em = datetime.now()
     obra.catalogo_json = json.dumps(
@@ -73,7 +86,9 @@ def _guardar(obra: Obra, serie: Serie) -> None:
             "adulta": serie.achada.adulta,
             "completa": serie.situacao.estado in ("completa", "cancelada") if serie.situacao.estado else None,
             **asdict(serie.situacao),
-            "oficiais": serie.oficiais,
+            "idioma": serie.idioma,
+            "originais": serie.originais,
+            "novel": novel,
             "indicadas": [asdict(i) for i in serie.indicadas],
         },
         ensure_ascii=False,
@@ -128,6 +143,14 @@ def capa(serie_id: int) -> Path:
 
 # ---------- Conferir de tempos em tempos ----------
 
+def _venceu(obra: Obra, agora: datetime) -> bool:
+    dados = json.loads(obra.catalogo_json or "{}")
+    if obra.catalogo_em is None or "novel" not in dados:  # quem guardou foi uma versão de antes do app, que não a perguntava
+        return True
+    de_vez_em_quando = dados.get("acabou") and not _falta_saber(dados["novel"])
+    return agora - obra.catalogo_em > (CONFERIR_ACABADA if de_vez_em_quando else CONFERIR)
+
+
 def conferir_lancamentos(agora: datetime | None = None) -> int:
     """Pergunta ao catálogo sobre as obras que não são conferidas há algum tempo. Devolve quantas foram."""
     if not configuracoes.opcao("catalogo"):
@@ -137,13 +160,11 @@ def conferir_lancamentos(agora: datetime | None = None) -> int:
         venceram = [
             (obra.id, obra.catalogo_id)
             for obra in db.scalars(select(Obra).where(Obra.catalogo_id.is_not(None)))
-            if obra.catalogo_em is None
-            or agora - obra.catalogo_em
-            > (CONFERIR_ACABADA if json.loads(obra.catalogo_json or "{}").get("acabou") else CONFERIR)
+            if _venceu(obra, agora)
         ]
     for obra_id, serie_id in venceram:
         try:
-            serie = catalogo.buscar(serie_id)
+            serie = catalogo.com_a_novel(catalogo.buscar(serie_id))
         except SemEssaObra:
             serie = None  # fica o que já se sabia
         with SessionLocal() as db:
@@ -152,6 +173,7 @@ def conferir_lancamentos(agora: datetime | None = None) -> int:
                 continue
             if serie is None:
                 obra.catalogo_em = agora
+                obra.catalogo_json = json.dumps({"novel": None, **json.loads(obra.catalogo_json or "{}")}, ensure_ascii=False)
             else:
                 _guardar(obra, serie)
             db.commit()

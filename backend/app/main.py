@@ -18,6 +18,7 @@ from app.api import (
     textos,
     traducao,
 )
+from app.core.arquivos import NOME_DO_APP
 from app.core.db import Base, engine, migrar
 from app.models import tabelas  # noqa: F401  (registra as tabelas)
 from app.services import capas, catalogo, configuracoes, copias, meus_sites, no_ipad, no_site, pasta_automatica, tarefas
@@ -50,7 +51,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Tradutor de Manhwas e Mangás", lifespan=lifespan)
+app = FastAPI(title=NOME_DO_APP, lifespan=lifespan)
 app.include_router(biblioteca.router)
 app.include_router(textos.router)
 app.include_router(traducao.router)

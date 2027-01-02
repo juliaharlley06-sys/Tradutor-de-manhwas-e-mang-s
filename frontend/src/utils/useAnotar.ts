@@ -2,7 +2,7 @@ import { useLiAte, useMudarLista } from "../api/consultas";
 import type { MudancaNaLista, ObraResumo } from "../api/tipos";
 import { avisarMudanca } from "../components/AvisoApagado";
 import { formatarNumero } from "./formatar";
-import { nomeDaParte } from "./leitura";
+import { nomeDaNota, nomeDaParte } from "./leitura";
 
 type ParteEscolhida = MudancaNaLista["situacao"];
 
@@ -55,5 +55,15 @@ export function useAnotar() {
     });
   }
 
-  return { liAte, mudarDeParte, ocupado: li.isPending || mudar.isPending, erro: li.error ?? mudar.error };
+  /** De 0 a 5 estrelas (null = tira a nota). */
+  async function darNota(obra: ObraResumo, nota: number | null) {
+    if (nota === obra.nota) return;
+    await mudar.mutateAsync({ obraId: obra.id, nota });
+    avisarMudanca({
+      texto: nota === null ? `Tirei a sua nota de ${obra.titulo}.` : `Anotado: ${nomeDaNota(nota)} para ${obra.titulo} ♡`,
+      desfazer: () => mudar.mutateAsync({ obraId: obra.id, nota: obra.nota }),
+    });
+  }
+
+  return { liAte, mudarDeParte, darNota, ocupado: li.isPending || mudar.isPending, erro: li.error ?? mudar.error };
 }

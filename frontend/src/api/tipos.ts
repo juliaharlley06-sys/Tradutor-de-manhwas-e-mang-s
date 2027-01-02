@@ -14,6 +14,8 @@ export interface ObraResumo {
   capa_url: string | null;
   /** true = a usuária escolheu a capa (dá para voltar à automática). */
   capa_personalizada: boolean;
+  /** As estrelas dela, de 0 a 5. null = ainda não deu. */
+  nota: number | null;
   leitura: LeituraDaObra;
 }
 
@@ -103,9 +105,24 @@ export interface NoCatalogo {
   /** O nome dela lá (em inglês ou no original). */
   titulo: string;
   url: string;
-  estado: "completa" | "em_andamento" | "em_pausa" | "cancelada" | null;
-  /** Quem a publica em inglês, oficialmente (pode ser vazio). */
-  oficiais: string[];
+  estado: EstadoDaObra | null;
+  /** O idioma do original. null = outro. */
+  idioma: Idioma | null;
+  /** Quem a publica oficialmente no original (pode ser vazio). */
+  originais: string[];
+  /** A light novel em que ela foi inspirada. null = o app ainda não sabe. */
+  novel: NovelDaObra | null;
+}
+
+export type EstadoDaObra = "completa" | "em_andamento" | "em_pausa" | "cancelada";
+
+export interface NovelDaObra {
+  /** false = a obra não veio de uma light novel (e o resto é null). */
+  veio: boolean;
+  estado: EstadoDaObra | null;
+  volumes: number | null;
+  /** Só quando o catálogo não conta os volumes. */
+  capitulos: number | null;
 }
 
 /** O que ela muda na lista à mão (PATCH /api/obras/{id}): só o que for enviado. */
@@ -118,6 +135,8 @@ export interface MudancaNaLista {
   completa?: boolean | null;
   /** Vale quando o app não consegue ver o site dela. */
   ultimo_lancado?: number | null;
+  /** De 0 a 5 estrelas; null tira. */
+  nota?: number | null;
 }
 
 /** Uma obra achada no catálogo (na busca ou em "Parecidas com esta"). */

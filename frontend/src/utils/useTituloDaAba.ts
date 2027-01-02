@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-const NOME_DO_APP = "Tradutor de Manhwas e Mangás";
+const NOME_DO_APP = "Mangá Lab";
 
 /** Muda o texto da aba do navegador enquanto a tela estiver aberta. */
 export function useTituloDaAba(titulo?: string) {

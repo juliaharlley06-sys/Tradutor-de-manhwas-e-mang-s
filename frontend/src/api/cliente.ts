@@ -501,7 +501,7 @@ export const apagarDeVez = (id: string) =>
 // ---------- Mensagens ----------
 
 export const MENSAGEM_DESLIGADO =
-  "Parece que o app foi desligado. Feche esta aba e abra o Tradutor de novo pelo atalho “Abrir Tradutor”.";
+  "Parece que o app foi desligado. Feche esta aba e abra o Mangá Lab de novo pelo ícone da Área de Trabalho.";
 
 /** Texto amigável para mostrar na tela a partir de qualquer erro. */
 /** true quando o capítulo já tem outra tarefa rodando (ler, traduzir, limpar, colocar ou processar): 409. */

@@ -1,14 +1,15 @@
 import { Link } from "react-router-dom";
 import type { ObraResumo } from "../api/tipos";
 import { plural } from "../utils/formatar";
-import { ateOndeLeu, ePalpite } from "../utils/leitura";
+import { ateOndeLeu } from "../utils/leitura";
 import { BarraLeitura } from "./BarraLeitura";
 import { Capa } from "./Capa";
+import { NotaDaObra } from "./Estrelas";
+import { SeloEstado } from "./SeloEstado";
 
-/** Cartão de uma obra na estante: capa, título, até onde ela leu e a barrinha do quanto falta. */
+/** Cartão de uma obra na estante: a capa, se ela já terminou de sair, o título, até onde ela leu, a nota e a barrinha. */
 export function CartaoObra({ obra }: { obra: ObraResumo }) {
   const { leitura } = obra;
-  const novos = ePalpite(leitura) ? 0 : (leitura.para_baixar?.quantos ?? 0);
   return (
     <Link
       to={`/obras/${obra.id}`}
@@ -24,11 +25,9 @@ export function CartaoObra({ obra }: { obra: ObraResumo }) {
           enquadramento={obra.capa_personalizada ? "centro" : "topo"}
           className="size-full transition-transform duration-300 group-hover:scale-[1.03]"
         />
-        {novos > 0 && (
-          <span className="absolute top-2.5 right-2.5 rotate-2 rounded-xl border-2 border-white bg-peonia px-2 py-0.5 text-xs font-medium text-espresso shadow-suave">
-            {plural(novos, "novo", "novos")}
-          </span>
-        )}
+        <span className="absolute top-2.5 right-2.5 inline-flex rounded-full border-2 border-white shadow-suave empty:hidden">
+          <SeloEstado leitura={leitura} />
+        </span>
       </div>
       <div className="flex flex-1 flex-col gap-1 px-4 pt-3 pb-4">
         <h3 className="line-clamp-2 leading-snug font-medium text-espresso">{obra.titulo}</h3>
@@ -36,6 +35,7 @@ export function CartaoObra({ obra }: { obra: ObraResumo }) {
           {ateOndeLeu(leitura)?.split(",")[0] ??
             (obra.total_capitulos === 0 ? "Ainda sem capítulos" : plural(obra.total_capitulos, "capítulo", "capítulos"))}
         </p>
+        <NotaDaObra nota={obra.nota} className="mb-1" />
         <BarraLeitura leitura={leitura} className="mt-auto h-1.5" />
       </div>
     </Link>

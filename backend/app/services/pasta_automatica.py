@@ -1,4 +1,4 @@
-"""A pasta automática: em Documentos\\Tradutor de Manhwas, cada obra da lista tem a sua. O capítulo que ela salva ali entra
+"""A pasta automática: em Documentos\\Mangá Lab, cada obra da lista tem a sua. O capítulo que ela salva ali entra
 sozinho na biblioteca e na fila, e o arquivo vai para "Já no app", dentro da mesma pasta (nada dela é apagado).
 
 Serve CBZ, ZIP, PDF ou uma pasta com as imagens de um capítulo. Imagens soltas na pasta da obra não entram, porque não dá
@@ -21,6 +21,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.arquivos import pasta_do_app
 from app.core.db import SessionLocal
 from app.models.tabelas import Obra
 from app.pipeline import sites
@@ -55,14 +56,18 @@ _log = logging.getLogger(__name__)
 
 # ---------- As pastas ----------
 
-def raiz() -> Path:
+def _documentos() -> Path:
     if dados := os.environ.get("TRADUTOR_DATA_DIR"):  # testes: longe dos Documentos dela
-        return Path(dados) / "pasta-automatica"
+        return Path(dados)
     with winreg.OpenKey(
         winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
     ) as chave:
         documentos = winreg.QueryValueEx(chave, "Personal")[0]
-    return Path(os.path.expandvars(documentos)) / "Tradutor de Manhwas"
+    return Path(os.path.expandvars(documentos))
+
+
+def raiz() -> Path:
+    return pasta_do_app(_documentos())
 
 
 def nome_curto(titulo: str) -> str:
@@ -82,6 +87,7 @@ def nome_livre(titulo: str, usados: set[str]) -> str:
 
 def arrumar_pastas(db: Session) -> None:
     """Cada obra com a sua pasta, com o nome da obra (se ela muda o nome da obra, a pasta muda junto)."""
+    pasta_do_app(_documentos(), mudar_o_nome=True)
     usados: set[str] = set()
     for obra in db.scalars(select(Obra).order_by(Obra.id)):
         nome = nome_livre(obra.titulo, usados)

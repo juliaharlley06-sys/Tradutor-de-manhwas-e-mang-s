@@ -14,6 +14,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from app.core import icloud
+from app.core.arquivos import NOME_DE_ANTES, NOME_DO_APP
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.main import app
@@ -49,7 +50,11 @@ def icloud_vazio(monkeypatch):
 
 def _la() -> list[str]:
     """O que está no iPad."""
-    return sorted(f.relative_to(ICLOUD / no_ipad.NOME).as_posix() for f in ICLOUD.rglob("*") if f.is_file())
+    return sorted(f.relative_to(ICLOUD / NOME_DO_APP).as_posix() for f in ICLOUD.rglob("*") if f.is_file())
+
+
+def _numeros_e_mudancas() -> tuple[list[float], int]:
+    return _numeros(), no_ipad.estado()["mudancas"]
 
 
 def _numeros() -> list[float]:
@@ -99,7 +104,7 @@ def test_os_prontos_vao_e_ficam_com_ela(client):
     assert leitura["no_ipad"] and leitura["vao_sozinhos"]
     assert client.get("/api/no-ipad").json()["mudancas"] == mudancas + 1  # a tela olha de novo
     assert _no_diario() == []  # ela não fez nada
-    with zipfile.ZipFile(ICLOUD / no_ipad.NOME / _la()[0]) as cbz:
+    with zipfile.ZipFile(ICLOUD / NOME_DO_APP / _la()[0]) as cbz:
         assert "ComicInfo.xml" in cbz.namelist()
 
     estado = client.get("/api/no-ipad").json()
@@ -218,7 +223,7 @@ def test_os_proximos_de_cada_obra_ate_encher(client):
         _obra(client, *numeros, titulo=titulo)
     no_ipad.arrumar()
     pesam = {f.parent.name: f.stat().st_size for f in ICLOUD.rglob("*.cbz")}
-    shutil.rmtree(ICLOUD / no_ipad.NOME)
+    shutil.rmtree(ICLOUD / NOME_DO_APP)
     client.patch("/api/configuracoes", json={"no_ipad": True})  # o que sumiu volta
     configuracoes.escolher_ipad(espaco=2 * pesam["A"] + 2 * pesam["B"] + pesam["C"] - 1)  # falta um pouco para o segundo de B
     no_ipad.arrumar()
@@ -294,7 +299,7 @@ def test_com_menos_espaco_os_mais_distantes_saem(client):
     _obra(client, 1, 2, 3, 4)
     no_ipad.arrumar()
     pesa = sum(f.stat().st_size for f in ICLOUD.rglob("*.cbz"))
-    with open(ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 4.cbz", "ab") as arquivo:
+    with open(ICLOUD / NOME_DO_APP / "A obra" / "Capítulo 4.cbz", "ab") as arquivo:
         arquivo.write(b"uma anotacao dela")  # este agora é dela: fica
     configuracoes.escolher_ipad(espaco=pesa * 4 // 5)
     no_ipad.arrumar()
@@ -313,7 +318,7 @@ def test_disco_quase_cheio(client, monkeypatch):
 def test_o_que_ela_leu_sai_e_volta_se_ela_errou(client):
     obra_id = _obra(client, 1, 2, 3)
     no_ipad.arrumar()
-    (ICLOUD / no_ipad.NOME / "A obra" / "dela.pdf").write_bytes(b"uma coisa dela")
+    (ICLOUD / NOME_DO_APP / "A obra" / "dela.pdf").write_bytes(b"uma coisa dela")
     _li(client, obra_id, 3)
     no_ipad.arrumar()
     assert _la() == ["A obra/dela.pdf"]
@@ -321,29 +326,29 @@ def test_o_que_ela_leu_sai_e_volta_se_ela_errou(client):
     no_ipad.arrumar()
     assert _numeros() == [2, 3]
     _li(client, obra_id, 3)
-    (ICLOUD / no_ipad.NOME / "A obra" / "dela.pdf").unlink()
+    (ICLOUD / NOME_DO_APP / "A obra" / "dela.pdf").unlink()
     no_ipad.arrumar()
-    assert not (ICLOUD / no_ipad.NOME / "A obra").exists()
+    assert not (ICLOUD / NOME_DO_APP / "A obra").exists()
 
 
 def test_o_arquivo_que_ela_mudou_nao_e_do_app(client):
     obra_id = _obra(client, 1, 2)
     no_ipad.arrumar()
     for nome in _la():
-        with open(ICLOUD / no_ipad.NOME / nome, "ab") as arquivo:
+        with open(ICLOUD / NOME_DO_APP / nome, "ab") as arquivo:
             arquivo.write(b"uma anotacao dela")
     _pagina(2, insercao_feita_em=datetime.now() + timedelta(hours=1))
     _li(client, obra_id, 1)
     no_ipad.arrumar()
     assert len(_la()) == 2
-    assert all((ICLOUD / no_ipad.NOME / nome).read_bytes().endswith(b"dela") for nome in _la())
+    assert all((ICLOUD / NOME_DO_APP / nome).read_bytes().endswith(b"dela") for nome in _la())
 
 
 def test_o_que_ela_apaga_no_ipad_so_volta_se_ela_ligar_de_novo(client):
     obra_id = _obra(client, 1, 2)
     no_ipad.arrumar()
     no_ipad.ver_o_icloud()
-    (ICLOUD / no_ipad.NOME / _la()[0]).unlink()
+    (ICLOUD / NOME_DO_APP / _la()[0]).unlink()
     no_ipad.arrumar()
     assert _la() == ["A obra/Capítulo 2.cbz"]
     assert _marcas(client, obra_id) == [False, True]
@@ -366,7 +371,7 @@ def test_feito_de_novo_ou_noutro_formato_vai_no_lugar(client):
     configuracoes.escolher_ipad(formato="pdf")
     no_ipad.arrumar()
     assert _la() == ["A obra/Capítulo 1.pdf"]
-    with pymupdf.open(ICLOUD / no_ipad.NOME / _la()[0]) as pdf:
+    with pymupdf.open(ICLOUD / NOME_DO_APP / _la()[0]) as pdf:
         assert len(pdf) == 2
 
 
@@ -375,7 +380,7 @@ def test_noutro_formato_os_antigos_saem_ja_e_todos_vao_de_novo_na_ordem(client, 
     obra_id = _obra(client, *range(1, 7))
     no_ipad.arrumar()
     no_ipad.ver_o_icloud()
-    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 2.cbz").unlink()
+    (ICLOUD / NOME_DO_APP / "A obra" / "Capítulo 2.cbz").unlink()
     no_ipad.arrumar()
     assert _grupos(client, obra_id) == {"com_ela": 6}
     monkeypatch.setattr(icloud, "subiu", lambda _arquivo: False)
@@ -415,7 +420,7 @@ def test_o_nome_muda_junto(client):
     client.patch(f"/api/capitulos/{um}", json={"titulo": "O começo"})
     no_ipad.arrumar()
     assert _la() == ["Outro nome/Capítulo 1 - O começo.cbz", "Outro nome/Capítulo 2.cbz"]
-    assert [p.name for p in (ICLOUD / no_ipad.NOME).iterdir()] == ["Outro nome"]
+    assert [p.name for p in (ICLOUD / NOME_DO_APP).iterdir()] == ["Outro nome"]
     with SessionLocal() as db:  # troca um com o outro
         db.get(Capitulo, um).numero, db.get(Capitulo, um).titulo = 2, None
         db.get(Capitulo, dois).numero = 1
@@ -431,13 +436,13 @@ def test_o_nome_muda_junto(client):
 
 def test_um_com_o_mesmo_nome_que_ela_pos_la_fica(client):
     obra_id = _obra(client, 1)
-    (ICLOUD / no_ipad.NOME / "A obra").mkdir(parents=True)
-    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").write_bytes(b"dela")
+    (ICLOUD / NOME_DO_APP / "A obra").mkdir(parents=True)
+    (ICLOUD / NOME_DO_APP / "A obra" / "Capítulo 1.cbz").write_bytes(b"dela")
     no_ipad.arrumar()
     assert _grupos(client, obra_id) == {"com_ela": 1}
     _li(client, obra_id, 1)
     no_ipad.arrumar()
-    assert (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").read_bytes() == b"dela"
+    assert (ICLOUD / NOME_DO_APP / "A obra" / "Capítulo 1.cbz").read_bytes() == b"dela"
 
 
 def test_o_que_sai_do_app_continua_no_ipad(client):
@@ -462,7 +467,7 @@ def test_o_que_sai_do_app_continua_no_ipad(client):
     with SessionLocal() as db:
         novo = la.capitulo_id
     client.delete(f"/api/capitulos/{novo}")
-    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 2.cbz").unlink()
+    (ICLOUD / NOME_DO_APP / "A obra" / "Capítulo 2.cbz").unlink()
     _capitulo(client, obra_id, 2)
     no_ipad.arrumar()
     assert len(_la()) == 2
@@ -566,7 +571,7 @@ def test_o_que_some_antes_de_chegar_ela_pode_baixar(client, monkeypatch):
     obra_id = _obra(client, 1, 2)
     monkeypatch.setattr(icloud, "subiu", lambda _arquivo: False)
     no_ipad.arrumar()
-    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 1.cbz").unlink()
+    (ICLOUD / NOME_DO_APP / "A obra" / "Capítulo 1.cbz").unlink()
     no_ipad.arrumar()
     no_ipad.ver_o_icloud()
     assert _la() == ["A obra/Capítulo 2.cbz"] and _grupos(client, obra_id) == {"a_caminho": 1, "para_baixar": 1}
@@ -699,3 +704,16 @@ def test_as_paginas_vao_em_jpeg_so_se_ficam_menores(tmp_path):
         assert cbz.read("001.png") == (tmp_path / "desenho.png").read_bytes()
     with pymupdf.open(stream=montar(capitulo, "pdf", leve=True)) as pdf:
         assert [pdf.extract_image(folha.get_images()[0][0])["ext"] for folha in pdf] == ["jpeg", "png", "png", "jpeg"]
+
+def test_a_pasta_com_o_nome_de_antes_do_app_muda_sozinha(client):
+    _obra(client, 1, 2)
+    no_ipad.arrumar()
+    antes, la = _numeros_e_mudancas(), _la()
+    (ICLOUD / NOME_DO_APP).rename(ICLOUD / NOME_DE_ANTES)
+    with open(ICLOUD / NOME_DE_ANTES / la[0], "rb"):  # aberto: o Windows não deixa mudar o nome, e ela continua servindo
+        no_ipad.arrumar()
+        assert no_ipad.pasta() == ICLOUD / NOME_DE_ANTES
+        assert _numeros_e_mudancas() == antes
+    no_ipad.arrumar()
+    assert [p.name for p in ICLOUD.iterdir()] == [NOME_DO_APP]
+    assert (_numeros_e_mudancas(), _la()) == (antes, la)  # nenhum foi de novo

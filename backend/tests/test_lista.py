@@ -121,6 +121,20 @@ def test_obra_nova_ja_comeca_com_o_idioma_de_costume(client):
     assert [nova(), nova(idioma_original="ko"), nova(idioma_original=None)] == ["en", "ko", None]
 
 
+def test_as_estrelas_dela(client):
+    obra_id = _obra(client, 1)
+
+    def dar(nota):
+        resposta = client.patch(f"/api/obras/{obra_id}", json={"nota": nota})
+        return resposta.status_code, resposta.json().get("nota")
+
+    assert client.get(f"/api/obras/{obra_id}").json()["nota"] is None
+    assert [dar(nota) for nota in (4, 0, None, 5)] == [(200, 4), (200, 0), (200, None), (200, 5)]
+    assert [dar(nota)[0] for nota in (6, -1, 2.5)] == [422, 422, 422]
+    client.patch(f"/api/obras/{obra_id}", json={"titulo": "Outro nome"})
+    assert client.get("/api/obras").json()[0]["nota"] == 5
+
+
 def test_dados_escritos_por_ela_quando_o_catalogo_nao_tem_a_obra(client):
     obra_id = _obra(client, 1, 2)
     client.patch(f"/api/obras/{obra_id}", json={"completa": True, "ultimo_lancado": 5})

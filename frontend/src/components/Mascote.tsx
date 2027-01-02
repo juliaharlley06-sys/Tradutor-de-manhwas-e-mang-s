@@ -107,14 +107,22 @@ function Rostinho({ humor }: { humor: HumorMascote }) {
   }
 }
 
-/** Estrelinha amarela de enfeite (ref.: image-8). */
-export function Estrelinha({ tamanho = 18, className = "" }: { tamanho?: number; className?: string }) {
+/** Estrelinha amarela, de enfeite ou nas notas (ref.: image-8). `vazia`: só o contorno, na cor do texto. */
+export function Estrelinha({
+  tamanho = 18,
+  vazia = false,
+  className = "",
+}: {
+  tamanho?: number;
+  vazia?: boolean;
+  className?: string;
+}) {
   return (
     <svg width={tamanho} height={tamanho} viewBox="0 0 24 24" aria-hidden="true" className={className}>
       <path
         d="M12 2.8l2.6 5.6 6 .7-4.5 4.1 1.2 6-5.3-3-5.3 3 1.2-6L3.4 9.1l6-.7Z"
-        fill={ESTRELA}
-        stroke={TRACO}
+        fill={vazia ? "white" : ESTRELA}
+        stroke={vazia ? "currentColor" : TRACO}
         strokeWidth={1.6}
         strokeLinejoin="round"
       />

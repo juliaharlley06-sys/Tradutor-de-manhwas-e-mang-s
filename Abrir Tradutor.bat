@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title Tradutor de Manhwas e Mangas
+title Manga Lab
 cd /d "%~dp0"
 
 echo ==========================================
-echo   Tradutor de Manhwas e Mangas
+echo   Manga Lab
 echo ==========================================
 echo.
 
@@ -23,10 +23,10 @@ call npm install --no-audit --no-fund --loglevel=error || (popd & goto erro)
 popd
 
 echo Ligando o backend...
-start "Tradutor - Backend (nao feche)" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --port 8000"
+start "Manga Lab - Backend (nao feche)" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --port 8000"
 
 echo Ligando a interface...
-start "Tradutor - Interface (nao feche)" /min cmd /k "cd /d "%~dp0frontend" && npm run dev -- --port 5173 --strictPort"
+start "Manga Lab - Interface (nao feche)" /min cmd /k "cd /d "%~dp0frontend" && npm run dev -- --port 5173 --strictPort"
 
 echo Abrindo o navegador...
 timeout /t 6 /nobreak >nul
@@ -34,7 +34,7 @@ start "" http://localhost:5173
 
 echo.
 echo Pronto! O app esta aberto no navegador.
-echo Para desligar, feche as duas janelas "Tradutor - Backend" e "Tradutor - Interface".
+echo Para desligar, feche as duas janelas "Manga Lab - Backend" e "Manga Lab - Interface".
 echo.
 timeout /t 10 >nul
 exit /b 0

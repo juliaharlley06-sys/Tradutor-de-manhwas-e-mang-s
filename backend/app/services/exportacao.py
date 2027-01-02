@@ -22,6 +22,7 @@ from xml.sax.saxutils import escape
 import pymupdf
 from PIL import Image
 
+from app.core.arquivos import NOME_DO_APP
 from app.core.config import DATA_DIR
 from app.models.tabelas import Capitulo, Pagina
 from app.services.capitulos import formatar_numero, paginas_da_historia
@@ -170,7 +171,7 @@ def montar_pdf(capitulo: CapituloParaExportar, leve: bool = False) -> bytes:
             folha = documento.new_page(width=largura_da_folha, height=altura * largura_da_folha / largura)
             folha.insert_image(folha.rect, stream=dados)
         documento.set_metadata(
-            {"title": f"{capitulo.obra_titulo} - Capítulo {formatar_numero(capitulo.numero)}", "creator": "Tradutor de Manhwas e Mangás"}
+            {"title": f"{capitulo.obra_titulo} - Capítulo {formatar_numero(capitulo.numero)}", "creator": NOME_DO_APP}
         )
         # Compressão sem perda (sem ela, as imagens PNG ficam umas 5 vezes maiores dentro do PDF).
         return documento.tobytes(garbage=3, deflate=True, deflate_images=True)
