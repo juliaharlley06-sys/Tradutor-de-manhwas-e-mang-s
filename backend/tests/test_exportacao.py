@@ -95,8 +95,9 @@ def test_exporta_pdf_com_uma_folha_por_pagina():
         assert resposta.headers["content-type"] == "application/pdf"
         with pymupdf.open(stream=resposta.content, filetype="pdf") as pdf:
             assert pdf.page_count == 3
-            assert (pdf[0].rect.width, pdf[0].rect.height) == (800, 1200)
-            assert max(pdf[2].rect.width, pdf[2].rect.height) <= 14400
+            assert len({round(folha.rect.width, 2) for folha in pdf}) == 1  # no iPad, nenhuma aparece menor que as outras
+            assert [round(folha.rect.height / folha.rect.width, 2) for folha in pdf] == [1.5, 1.43, 27.78]
+            assert 14399 < pdf[2].rect.height <= 14400.01
             imagem = pdf.extract_image(pdf[2].get_images()[0][0])
             assert (imagem["width"], imagem["height"]) == (720, 20000)  # a resolução continua inteira
 

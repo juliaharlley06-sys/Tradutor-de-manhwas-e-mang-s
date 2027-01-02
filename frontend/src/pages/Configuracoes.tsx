@@ -225,12 +225,15 @@ function OQueEstaLa({ noIpad, ligado }: { noIpad: NoIpad; ligado: boolean }) {
             <Segmentos
               rotulo="Formato dos capítulos no iPad"
               opcoes={[
-                { valor: "cbz", rotulo: "CBZ" },
                 { valor: "pdf", rotulo: "PDF" },
+                { valor: "cbz", rotulo: "CBZ" },
               ]}
               valor={formato}
               aoTrocar={(novo) => escolher({ formato: novo })}
             />
+            <p className="mt-1.5 max-w-60 text-[0.8rem] leading-relaxed text-cacau">
+              O PDF abre direto no iPad. O CBZ só abre em apps de leitura de mangá, como o Panels.
+            </p>
           </dd>
         </div>
         <div>

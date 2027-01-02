@@ -614,7 +614,7 @@ export function useAbrirPastaDoIpad() {
 }
 
 /** O formato em que ela costuma baixar (o navegador lembra). */
-export const useFormato = () => useGuardado<FormatoExportacao>("tradutor.formatoExportacao", ["cbz", "pdf"]);
+export const useFormato = () => useGuardado<FormatoExportacao>("tradutor.formato", ["pdf", "cbz"]);
 
 /**
  * Mantém as telas em dia quando um capítulo vai para o iPad ou sai dele (chame uma vez só, no App). Da primeira vez, diz ao

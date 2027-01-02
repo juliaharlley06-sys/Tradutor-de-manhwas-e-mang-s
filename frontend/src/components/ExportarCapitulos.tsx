@@ -1,4 +1,4 @@
-// Diálogo "Exportar": baixa capítulos em CBZ (apps de leitura de mangá) ou PDF (abre em qualquer lugar).
+// Diálogo "Exportar": baixa capítulos em PDF (abre em qualquer lugar) ou CBZ (apps de leitura de mangá).
 // Na obra: escolhe o formato e quais capítulos (já vêm marcados os novos, que ela ainda não baixou; sem eles, os
 // prontos). Um capítulo só (menu "⋯" ou fim do leitor): só o formato. O download é feito pelo próprio navegador, com a
 // barra de downloads dele (os arquivos podem ser enormes); aqui só mostramos "Preparando o arquivo…" enquanto ele não
@@ -22,15 +22,15 @@ const semTraducao = (c: CapituloResumo) => Math.max(0, c.total_paginas - c.pagin
 
 const FORMATOS: { valor: FormatoExportacao; titulo: string; explicacao: string; recomendado?: boolean }[] = [
   {
-    valor: "cbz",
-    titulo: "CBZ",
-    explicacao: "Para apps de leitura de mangá, como o Panels, no iPad. Fica pronto mais rápido.",
+    valor: "pdf",
+    titulo: "PDF",
+    explicacao: "Abre direto no iPad, sem instalar nada. Demora uns segundos a mais.",
     recomendado: true,
   },
   {
-    valor: "pdf",
-    titulo: "PDF",
-    explicacao: "Abre em qualquer lugar, até no app Livros do iPad. Demora uns segundos a mais.",
+    valor: "cbz",
+    titulo: "CBZ",
+    explicacao: "Só abre em apps de leitura de mangá, como o Panels. Fica pronto mais rápido.",
   },
 ];
 
@@ -209,7 +209,7 @@ function Conteudo({
   );
 }
 
-/** CBZ (recomendado) ou PDF, em dois cartõezinhos de rádio (setas do teclado funcionam sozinhas). */
+/** PDF (recomendado) ou CBZ, em dois cartõezinhos de rádio (setas do teclado funcionam sozinhas). */
 function EscolhaFormato({
   valor,
   aoEscolher,

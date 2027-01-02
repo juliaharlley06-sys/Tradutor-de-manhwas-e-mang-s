@@ -370,6 +370,42 @@ def test_feito_de_novo_ou_noutro_formato_vai_no_lugar(client):
         assert len(pdf) == 2
 
 
+def test_noutro_formato_os_antigos_saem_ja_e_todos_vao_de_novo_na_ordem(client, monkeypatch):
+    """O iPad dela não abre CBZ: os que já tinham chegado não contam como com ela, e até os que ela apagou voltam."""
+    obra_id = _obra(client, *range(1, 7))
+    no_ipad.arrumar()
+    no_ipad.ver_o_icloud()
+    (ICLOUD / no_ipad.NOME / "A obra" / "Capítulo 2.cbz").unlink()
+    no_ipad.arrumar()
+    assert _grupos(client, obra_id) == {"com_ela": 6}
+    monkeypatch.setattr(icloud, "subiu", lambda _arquivo: False)
+    client.patch("/api/no-ipad", json={"formato": "pdf"})
+    no_ipad.arrumar()
+    assert _la() == [f"A obra/Capítulo {n}.pdf" for n in (1, 2, 3)]
+    assert _grupos(client, obra_id) == {"a_caminho": 6}
+
+
+def test_so_os_pdf_de_paginas_desiguais_mudam_com_a_regra_das_larguras(client, monkeypatch):
+    _obra(client, 1, 2)
+    with SessionLocal() as db:
+        db.query(Pagina).update({Pagina.largura: 80, Pagina.altura: 120})
+        db.commit()
+    _pagina(2, largura=90)
+    configuracoes.escolher_ipad(formato="pdf")
+    regra = no_ipad.REGRA_DAS_LARGURAS
+    monkeypatch.setattr(no_ipad, "REGRA_DAS_LARGURAS", no_ipad.REGRA)
+    no_ipad.arrumar()
+
+    def versoes() -> list[str]:
+        with SessionLocal() as db:
+            return list(db.scalars(select(NoIpad.versao).join(Capitulo).order_by(Capitulo.numero)))
+
+    antes = versoes()
+    monkeypatch.setattr(no_ipad, "REGRA_DAS_LARGURAS", regra)
+    no_ipad.arrumar()
+    assert [a == b for a, b in zip(antes, versoes(), strict=True)] == [True, False]
+
+
 def test_o_nome_muda_junto(client):
     obra_id = _obra(client, 1, 2)
     no_ipad.arrumar()

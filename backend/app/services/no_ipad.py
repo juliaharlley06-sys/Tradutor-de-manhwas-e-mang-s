@@ -8,7 +8,7 @@ eles aparecem no app Arquivos do iPad, numa pasta para cada obra.
 - Vão poucos de cada vez (`POR_VEZ`): com muitos na pasta, o iCloud os manda fora de ordem, e o 50 chegaria antes do 33.
 - As páginas vão em JPEG, que pesa um quarto do que o app guarda, sem diferença que se veja.
 - O que ela marca como lido sai de lá, e o app continua com o capítulo. Ele só tira o que ele mesmo pôs.
-- O que ela apaga no iPad não volta (a não ser que ela desligue e ligue de novo).
+- O que ela apaga no iPad não volta (a não ser que ela desligue e ligue de novo, ou troque o formato).
 - Quem manda é o iCloud: o capítulo só passa a estar com ela quando ele o manda (até lá, está a caminho). E ele para sem dizer
   nada quando a conta pede a senha de novo ou o espaço acaba: o app percebe e avisa.
 """
@@ -50,6 +50,7 @@ ICLOUD_PARADO = (
     "espaço acabou."
 )
 REGRA = 1  # sobe quando muda o jeito de montar os arquivos: os que estão lá são trocados
+REGRA_DAS_LARGURAS = 2  # só nos PDF com páginas de larguras diferentes (os outros saíram iguais)
 
 _trava = threading.Lock()
 _acordar = threading.Event()
@@ -117,7 +118,10 @@ def _tirar_pasta_vazia(da_obra: Path) -> None:
 def _versao(capitulo: Capitulo, formato: str) -> str:
     """Muda quando uma página é feita de novo, entra, sai ou troca de lugar."""
     paginas = [(p.arquivo, exportacao.arquivo_da_pagina(p), str(p.insercao_feita_em)) for p in paginas_da_historia(capitulo)]
-    return hashlib.sha1(json.dumps([REGRA, formato, paginas]).encode()).hexdigest()
+    tamanhos = [(p.largura, p.altura) for p in paginas_da_historia(capitulo)]
+    desiguais = formato == "pdf" and any(largura != exportacao.largura_das_folhas(tamanhos) for largura, _ in tamanhos)
+    regra = REGRA_DAS_LARGURAS if desiguais else REGRA
+    return hashlib.sha1(json.dumps([regra, formato, paginas]).encode()).hexdigest()
 
 
 def _pode_ir(capitulo: Capitulo) -> bool:
@@ -169,7 +173,9 @@ def _conferir(db: Session, raiz: Path, formato: str) -> tuple[list[_Vai], list[t
             if la is not None:
                 la.sumiu = not (raiz / la.arquivo).exists()
                 lido = capitulo.numero <= leitura.lido_ate
-                if lido or (la.sumiu and apagados_voltam) or not _acertar_nome(db, raiz, la, nomes[capitulo.id]):
+                outro_formato = not la.arquivo.endswith(f".{formato}")  # o iPad dela pode nem abrir este: saem todos já
+                sai = lido or outro_formato or (la.sumiu and apagados_voltam)
+                if sai or not _acertar_nome(db, raiz, la, nomes[capitulo.id]):
                     _tirar(raiz, la)
                     la = _esquecer(db, capitulo, la)
                     _mudancas += 1
@@ -205,7 +211,7 @@ def _esquecer(db: Session, capitulo: Capitulo, la: NoIpad) -> None:
 def _acertar_nome(db: Session, raiz: Path, la: NoIpad, nome: str) -> bool:
     """Se ela mudou o nome da obra ou o número do capítulo, o do arquivo muda junto. False = já há outro com esse nome."""
     atual = Path(la.arquivo)
-    novo = Path(f"{nome}{atual.suffix}")  # o formato só muda quando o arquivo é feito de novo
+    novo = Path(f"{nome}{atual.suffix}")
     if la.sumiu or novo == atual:
         return True
     if (raiz / novo).exists():
@@ -322,8 +328,6 @@ def _mandar(raiz: Path, vai: _Vai, formato: str, espaco: int, estao: list[tuple[
                 destino.unlink()
             return True
         if la := capitulo.no_ipad:
-            if la.arquivo != vai.arquivo:  # o formato mudou
-                _tirar(raiz, la)
             db.delete(la)
             db.flush()
         if dela:

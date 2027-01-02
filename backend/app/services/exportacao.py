@@ -13,6 +13,7 @@
 import io
 import re
 import zipfile
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +28,7 @@ from app.services.capitulos import formatar_numero, paginas_da_historia
 
 FORMATOS = ("cbz", "pdf")
 # Maior lado de uma página de PDF que os leitores de PDF aceitam (14.400 pontos, limite do Acrobat).
-# Tiras longas de manhwa passam disso: a página do PDF encolhe, a imagem continua inteira.
+# Tiras longas de manhwa passam disso: as folhas do PDF encolhem, a imagem continua inteira.
 _LADO_MAXIMO_PDF = 14400
 # Formatos que o PDF recebe como estão.
 _ACEITOS_NO_PDF = {".png", ".jpg", ".jpeg"}
@@ -145,8 +146,16 @@ def montar_cbz(capitulo: CapituloParaExportar, leve: bool = False) -> bytes:
     return saida.getvalue()
 
 
+def largura_das_folhas(tamanhos: list[tuple[int, int]]) -> float:
+    """Todas as folhas do PDF têm a mesma largura, a mais comum no capítulo: senão, no iPad, umas páginas aparecem menores que as
+    outras."""
+    comum = Counter(largura for largura, _ in tamanhos).most_common(1)[0][0]
+    return min(comum, _LADO_MAXIMO_PDF / max(altura / largura for largura, altura in tamanhos))
+
+
 def montar_pdf(capitulo: CapituloParaExportar, leve: bool = False) -> bytes:
     documento = pymupdf.open()
+    largura_da_folha = largura_das_folhas([(p.largura, p.altura) for p in capitulo.paginas])
     try:
         for pagina in capitulo.paginas:
             dados, extensao = _imagem(pagina.caminho, leve)
@@ -158,8 +167,7 @@ def montar_pdf(capitulo: CapituloParaExportar, leve: bool = False) -> bytes:
                         dados = _gravar(imagem.convert("RGBA" if imagem.mode in ("RGBA", "LA", "P") else "RGB"), "PNG")
             with Image.open(io.BytesIO(dados)) as imagem:
                 largura, altura = imagem.size
-            escala = min(1.0, _LADO_MAXIMO_PDF / max(largura, altura))
-            folha = documento.new_page(width=largura * escala, height=altura * escala)
+            folha = documento.new_page(width=largura_da_folha, height=altura * largura_da_folha / largura)
             folha.insert_image(folha.rect, stream=dados)
         documento.set_metadata(
             {"title": f"{capitulo.obra_titulo} - Capítulo {formatar_numero(capitulo.numero)}", "creator": "Tradutor de Manhwas e Mangás"}

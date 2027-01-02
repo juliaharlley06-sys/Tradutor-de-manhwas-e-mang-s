@@ -574,5 +574,5 @@ export interface Apagado {
 
 // ---------- Exportação ----------
 
-/** "cbz" = zip de imagens para apps de leitura de mangá (mais rápido); "pdf" = abre em qualquer lugar. */
+/** "pdf" = abre em qualquer lugar (o iPad dela não abre CBZ); "cbz" = zip de imagens para apps de leitura de mangá. */
 export type FormatoExportacao = "cbz" | "pdf";
